@@ -1,0 +1,9 @@
+scaffolded: {run-worktree}/.test-sync/brief/data/auto/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+scaffolded: {run-worktree}/.test-sync/brief/data/manual/brief.md (ship, mode=no-mistakes pr=manual; replace {TASK} and {FIRSTMATE_SPEC})
+auto generated delivery contract
+Delivery contract: mode=no-mistakes closes=8504
+This task closes issue #8504: pass `--closes 8504` on every `no-mistakes axi run` that starts a run, including a new run after a failed or cancelled one, because a run started without it drops the closing reference from the PR body.
+manual generated delivery contract
+Delivery contract: mode=no-mistakes closes=8504 pr=manual
+This task closes issue #8504: put a plain `Closes #8504` line in the PR body you write, because the skipped `pr` step writes no closing reference.
+error: fm-brief.sh --closes: a linked issue is carried by the no-mistakes pipeline only, not mode=local-only

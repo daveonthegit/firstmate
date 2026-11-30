@@ -1,0 +1,99 @@
+Live Claude Code session with Calm plugin
+▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /…/.test-sync/claude-calm-world
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically.
+▎ Claude checks each tool call for risky actions and prompt injection
+▎ before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                 ◐ medium · /effort
+──────────────────────────────────────────────────── Fixture review ─
+❯
+─────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · gh auth login for PR status · ← for agents
+Calm command available from the loaded plugin
+▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /…/.test-sync/claude-calm-world
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically.
+▎ Claude checks each tool call for risky actions and prompt injection
+▎ before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /calm                      Toggle Firstmate's Calm transcript
+                               presentation and working ship.
+──────────────────────────────────────────────────── Fixture review ─
+❯ /calm
+─────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · gh auth login for PR status
+After enabling Calm
+╭─────────╮
+ ▐▛███▛█   Claude Code v2.1.332                           │ fm      │
+▝▜██████▀  Opus 5.5 · API Usage Billing                   │ Calm on │
+ ▝▝   ▝▝   /…/.test-sync/claude-calm-world                ╰─────────╯
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically.
+▎ Claude checks each tool call for risky actions and prompt injection
+▎ before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                 ◐ medium · /effort
+──────────────────────────────────────────────────── Fixture review ─
+❯
+─────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · gh auth login for PR status · ← for agents
+Claude Code persisted config/calm=on through /calm.
+Claude Code persisted config/calm=off through /calm.

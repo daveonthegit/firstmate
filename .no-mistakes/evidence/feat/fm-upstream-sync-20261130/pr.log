@@ -1,0 +1,15 @@
+
+same status and registration
+done: PR https://github.com/synthetic-owner/synthetic-repo/pull/7 checks green
+paused: waiting on **https://github.com/synthetic-owner/synthetic-repo/pull/7**
+paused: [review](https://github.com/synthetic-owner/synthetic-repo/pull/7/files#diff-1)
+pr=https://github.com/synthetic-owner/synthetic-repo/pull/7
+Merge poll present
+
+different status and registration
+done: PR https://github.com/synthetic-owner/synthetic-repo/pull/7 checks green
+paused: waiting on https://github.com/synthetic-owner/synthetic-repo/pull/7 and https://github.com/synthetic-owner/synthetic-repo/pull/8
+
+resumed status and registration
+done: PR https://github.com/synthetic-owner/synthetic-repo/pull/7 checks green
+working: addressing review

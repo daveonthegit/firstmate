@@ -1,0 +1,2 @@
+signal: {run-worktree}/.test-sync/coalesce/state/w1.status {run-worktree}/.test-sync/coalesce/state/w1.turn-ended
+Samples: 27 maximum beacon age: 3.78 seconds; watcher exit: 0

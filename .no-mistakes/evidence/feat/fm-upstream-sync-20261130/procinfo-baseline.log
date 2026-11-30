@@ -1,0 +1,8 @@
+Baseline comparison for tests/fm-session-lock-ps-denied.test.sh
+The test compares process args for a launch with one final empty argv element.
+Original target 5ef28ec4: Provider ending '', ps ending ' '
+Repaired worktree: Provider ending '', ps ending ' '
+
+Separate intermittent Codex Stop test result
+not ok - the woken turn's Stop must rearm once the delivering park releases its claim (expected '1', got '0')
+The first full repaired suite and the final isolated rerun passed this rearm case.

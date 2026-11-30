@@ -1,0 +1,21 @@
+registered: source (lavish)
+registered: source (lavish)
+Parent before retirement
+SOURCE                       ADAPTER      OWNER      PENDING
+source                       lavish       none       0
+state: unknown · source: none · backend target gone: firstmate:fm-domain
+fm-gate-refuse: gate agent lifecycle permitted only against lab home {run-worktree}/.u
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+retired: source
+swept: attempted=1
+teardown domain complete (window firstmate:fm-domain, worktree {run-worktree}/.test-sync/retire-target)
+Parent after retirement
+SOURCE                       ADAPTER      OWNER      PENDING
+source                       lavish       none       0
+Retiring secondmate home removed and parent source unchanged.

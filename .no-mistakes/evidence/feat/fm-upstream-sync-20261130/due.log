@@ -1,0 +1,20 @@
+count: 5
+tasks[5]{id,state,kind,repo,title,hold_kind,hold_until,held}:
+  due-a,queued,task,"-","Due, with comma",captain,2020-01-02,no
+  future-b,queued,task,"-",Future,captain,2099-01-01,yes
+  undated-c,queued,task,"-",Undated,captain,"-",yes
+  external-d,queued,task,"-",External,external,2020-01-02,no
+  done-e,done,task,"-",Answered,captain,2020-01-02,no
+help[2]:
+  - Run `tasks-axi show <id>` for full notes on a task
+  - Run `tasks-axi ready` to see unblocked queued work
+Opt-in absent, due hold already present
+Watcher stayed active with no queued wake.
+Opt-in enabled
+check: captain hold due-a recheck due 2020-01-02
+1796063483	1	check	captain-hold-due:due-a:2020-01-02	check: captain hold due-a recheck due 2020-01-02
+due-a	2020-01-02
+1796063483	1	check	captain-hold-due:due-a:2020-01-02	check: captain hold due-a recheck due 2020-01-02
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 96511.1796063484.GPCDe5
+Restart, fresh backlog read, prior wake consumed
+Watcher stayed active with no queued wake.

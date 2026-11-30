@@ -1,0 +1,65 @@
+Total loopback requests: 3
+Traceback (most recent call last):
+  File "{run-worktree}/.test-sync/codex-park.py", line 96, in <module>
+    wait_until(receipt.exists,30,"the native Codex session registration")
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "{run-worktree}/.test-sync/codex-park.py", line 83, in wait_until
+    raise RuntimeError(f"Timed out waiting for {desc}\n"+frame())
+RuntimeError: Timed out waiting for the native Codex session registration
+
+  >_ OpenAI Codex (v0.172.0)
+     {run-worktree}
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+
+› Reply with the local fixture result.
+
+
+• loopback response 1
+
+• Blocked by hook
+  └ ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: never).
+    ●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+• loopback response 3
+
+  Worked for 15s • 1:39 PM
+
+
+› Ask Codex to do anything
+
+  fixture default · {run-worktree} · Reply with the local fixture result.
+  ← for agents · ? for shortcuts                                                                                  ⚠ 3 warnings · f2 to view
+
+
+
+
+
+
+
+
+
+
+
+
+SessionStart ancestry trace
+++ '[' 0 -eq 1 ']'
+++ break
+++ '[' 1 -eq 0 ']'
+++ '[' 1 -eq 1 ']'
++ '[' -L /proc/57024/exe ']'
+++ ps -o comm= -p 57024
+++ sed 's/^[[:space:]]*//'
++ executable=codex
++ case "$executable" in
++ continue
++ IFS=
++ read -r pid
++ return 1
++ routed the native payload to ordinary SessionStart
++ {run-worktree}/.test-sync/codex-native/firstmate/bin/fm-sessionstart-run.sh
++ rc=0

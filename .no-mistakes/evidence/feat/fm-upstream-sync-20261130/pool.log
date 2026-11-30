@@ -1,0 +1,57 @@
+🌳 Setting up worktree...
+🌳 Leased worktree at {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project. Run 'treehouse return {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project' to release it.
+keep before teardown
+base  main  (repository default)
+1     leased       {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project  (detached)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home {run-worktree}/.test-sync/pool
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision with a foreground checkpoint: bin/fm-watch-checkpoint.sh --seconds 180.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+🌳 Worktree returned to pool.
+teardown keep complete (window firstmate:fm-keep, worktree {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project)
+Backlog: keep just finished (this home keeps no markdown backlog at {run-worktree}/.test-sync/pool/data/backlog.md). Update {run-worktree}/.test-sync/pool/data/backlog.md - move keep to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+keep after teardown
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+base  main  (repository default)
+1     available    {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project  (detached)
+Ignored build output retained
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+🌳 Setting up worktree...
+🌳 Leased worktree at {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project. Run 'treehouse return {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project' to release it.
+reclaim before teardown
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+base  main  (repository default)
+1     leased       {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project  (detached)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home {run-worktree}/.test-sync/pool
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+🌳 Worktree returned to pool.
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+🌳 Destroyed 1 worktree in {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project and freed 504 B.
+  1     [disposable]  504 B  {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project
+teardown reclaim complete (window firstmate:fm-reclaim, worktree {run-worktree}/.test-sync/pool/worktrees/.treehouse/project-97ebce/1/project)
+Backlog: reclaim just finished (this home keeps no markdown backlog at {run-worktree}/.test-sync/pool/data/backlog.md). Update {run-worktree}/.test-sync/pool/data/backlog.md - move reclaim to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+reclaim after teardown
+A new version of treehouse is available: v3.1.2 → v3.1.8
+Run "treehouse update" to update
+
+base  main  (repository default)
+🌳 No worktrees in pool.
+Returned slot and ignored build output removed
