@@ -408,6 +408,34 @@ watcher_checkpoint() {
     watcher_beat_touch
   fi
 }
+
+watcher_coalesce_signals() {
+  local whole fraction slice=$WATCHER_CHECKPOINT_LIMIT sleep_secs reserve
+  local duration_pattern='^([0-9]*)(\.[0-9]+)?$'
+  if ! [[ "$SIGNAL_GRACE" =~ $duration_pattern ]]; then
+    sleep "$SIGNAL_GRACE"
+    return
+  fi
+  whole=$((10#${BASH_REMATCH[1]:-0}))
+  fraction=${BASH_REMATCH[2]:-}
+  sleep_secs=$slice
+  while [ "$whole" -ge "$slice" ]; do
+    if [ "$WATCHER_CHECKPOINT_GRACE" -le 1 ]; then
+      watcher_checkpoint 1
+      sleep 0.5 || return
+      sleep_secs=0.5
+    fi
+    watcher_checkpoint "$slice"
+    sleep "$sleep_secs" || return
+    whole=$((whole - slice))
+  done
+  reserve=$whole
+  [ -z "$fraction" ] || reserve=$((reserve + 1))
+  if [ "$reserve" -gt 0 ]; then
+    watcher_checkpoint "$reserve"
+    sleep "$whole$fraction"
+  fi
+}
 HEARTBEAT=${FM_HEARTBEAT:-600}        # base seconds between heartbeat scans
 HEARTBEAT_MAX=${FM_HEARTBEAT_MAX:-7200}  # heartbeat backoff cap
 CHECK_INTERVAL=${FM_CHECK_INTERVAL:-300}  # seconds between *.check.sh sweeps
@@ -4732,7 +4760,7 @@ EOF
   reconcile_overdue_pauses
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
-    sleep "$SIGNAL_GRACE"
+    watcher_coalesce_signals
     reconcile_overdue_pauses
     pending=$(printf '%s\n%s' "$pending" "$(scan_signals)")
     # The final coalesced signal set is the watcher-carried status-change

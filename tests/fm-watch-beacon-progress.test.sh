@@ -27,7 +27,7 @@ GRACE=6
 CAPTURE_SECONDS=1
 
 file_mtime() {
-  if [ "$(uname)" = Darwin ]; then stat -f %m "$1" 2>/dev/null; else stat -c %Y "$1" 2>/dev/null; fi
+  if [ "$(uname)" = Darwin ]; then /usr/bin/stat -f %m "$1" 2>/dev/null; else stat -c %Y "$1" 2>/dev/null; fi
 }
 
 # A tmux whose pane capture takes <seconds> and counts its calls. A capture
@@ -135,8 +135,16 @@ test_slow_cycle_keeps_beacon_fresh() {
 # The fifth capture never returns inside the observation, so no checkpoint is
 # reached after it: the beacon must go stale and the guard must say so.
 test_wedged_step_still_reads_down() {
+  local i captures=0
   start_case wedged-step 14 4
-  observe "$CASE_DIR" 18 || { stop_case; fail "the watcher exited before the wedge could be observed: $(cat "$CASE_DIR/watch.out")"; }
+  for i in $(seq 1 250); do
+    captures=$(cat "$CASE_DIR/captures" 2>/dev/null || echo 0)
+    [ "${captures:-0}" -lt 5 ] || break
+    kill -0 "$CASE_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ "${captures:-0}" -ge 5 ] || { stop_case; fail "the watcher never reached the stalled capture: $(cat "$CASE_DIR/watch.out")"; }
+  observe "$CASE_DIR" 12 || { stop_case; fail "the watcher exited before the wedge could be observed: $(cat "$CASE_DIR/watch.out")"; }
   kill -0 "$CASE_PID" 2>/dev/null || { stop_case; fail "the wedged watcher should still be alive"; }
   stop_case
   [ "$OBSERVED_MAX_AGE" -ge "$GRACE" ] \
@@ -144,6 +152,38 @@ test_wedged_step_still_reads_down() {
   [ "$OBSERVED_DOWN" -eq 1 ] \
     || fail "the guard never reported a watcher stuck inside one step as down"
   pass "a watcher stuck inside one step still goes stale and reads down (max age ${OBSERVED_MAX_AGE}s)"
+}
+
+test_signal_coalescing_keeps_beacon_fresh() {
+  local state fakebin started i
+  CASE_DIR=$(make_case signal-coalescing)
+  state="$CASE_DIR/state"
+  fakebin="$CASE_DIR/fakebin"
+  printf 'window=sb:fm-w1\nkind=ship\n' > "$state/w1.meta"
+  printf 'done: coalescing fixture finished\n' > "$state/w1.status"
+  started=$(date +%s)
+  PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=12 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
+    env -u FM_WATCHER_STALE_GRACE -u FM_WATCHER_CHECKPOINT_SECS FM_GUARD_GRACE="$GRACE" \
+    "$WATCH" > "$CASE_DIR/watch.out" 2>&1 &
+  CASE_PID=$!
+  for i in $(seq 1 100); do
+    [ ! -f "$state/.last-watcher-beat" ] || break
+    sleep 0.1
+  done
+  observe "$CASE_DIR" 9 || { stop_case; fail "the watcher exited during its coalescing window: $(cat "$CASE_DIR/watch.out")"; }
+  : > "$state/w1.turn-ended"
+  for i in $(seq 1 150); do
+    kill -0 "$CASE_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  stop_case
+  [ "$OBSERVED_MAX_AGE" -lt "$GRACE" ] || fail "the beacon went stale during signal coalescing"
+  [ "$OBSERVED_DOWN" -eq 0 ] || fail "the guard called the coalescing watcher down"
+  [ "$(($(date +%s) - started))" -ge 12 ] || fail "the watcher ended the coalescing window early"
+  assert_grep 'w1.status' "$CASE_DIR/watch.out" "the watcher lost the original status signal"
+  assert_grep 'w1.turn-ended' "$CASE_DIR/watch.out" "the watcher lost the coalesced turn-end signal"
+  pass "the watcher stays fresh while coalescing a status and its later turn end"
 }
 
 # Zero uses the default interval, so this short cycle keeps the cycle-top
@@ -177,5 +217,6 @@ test_zero_checkpoint_uses_default() {
 
 test_slow_cycle_keeps_beacon_fresh
 test_wedged_step_still_reads_down
+test_signal_coalescing_keeps_beacon_fresh
 test_zero_checkpoint_uses_default
 printf 'ok - all watcher beacon progress tests passed\n'

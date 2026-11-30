@@ -15,7 +15,7 @@ export FM_BACKEND=tmux
 
 file_mode() {
   if [ "$(uname)" = Darwin ]; then
-    stat -f %Lp "$1"
+    /usr/bin/stat -f %Lp "$1"
   else
     stat -c %a "$1"
   fi

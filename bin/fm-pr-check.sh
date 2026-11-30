@@ -99,6 +99,15 @@ DEGRADED_WATCH_ENABLED=0
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
+pr_check_wait_reference() {
+  local reference=$1
+  while [[ "$reference" == https://*/* ]]; do
+    fm_pr_url_parse "$reference" && return 0
+    reference=${reference%/*}
+  done
+  return 1
+}
+
 pr_check_fold_reported_url() {
   local line verb ready='' decisive=0 url wait word edge named words waits=() annotations legacy_re
   fm_status_crew_annotation_pattern annotations
@@ -133,7 +142,7 @@ pr_check_fold_reported_url() {
         word=${word%%#*}
         edge=${word##*[!.:]}
         word=${word%"$edge"}
-        fm_pr_url_parse "$word" || continue
+        pr_check_wait_reference "$word" || continue
         [ "$FM_PR_URL" = "$url" ] || return 1
         named=1
       done
