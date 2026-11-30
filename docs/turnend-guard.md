@@ -38,7 +38,7 @@ The guard acts at that boundary when both of these hold:
 - Work, a process-event source, a registered custom check, or Relay polling needs supervision.
 - No identity-matched watcher has a fresh beacon.
 
-The beacon is `state/.last-watcher-beat`, which `bin/fm-watch.sh` touches every cycle, as [Guard grace and the poll cadence](#guard-grace-and-the-poll-cadence) describes.
+The beacon is `state/.last-watcher-beat`, which `bin/fm-watch.sh` touches at cycle start and at bounded step boundaries, as [Guard grace and the poll cadence](#guard-grace-and-the-poll-cadence) describes.
 When the guard acts, the harness integration must do one of two things:
 
 - Block the turn end.
@@ -207,8 +207,18 @@ With `state/.afk` absent the daemon lock proves nothing and the strict watcher p
 
 ### Guard grace and the poll cadence
 
-`bin/fm-watch.sh` touches `state/.last-watcher-beat` once per cycle, immediately before its terminal wait (`event_wait_or_sleep`) as well as at the top of the next cycle.
-A healthy watcher's beacon can therefore legitimately age up to `FM_POLL` seconds between touches.
+`bin/fm-watch.sh` touches `state/.last-watcher-beat` at the top of every cycle.
+It calls `watcher_checkpoint` between items in multi-item steps, after process-event reconcile, and before the terminal wait.
+The per-item steps are the pane check of each window, each registered state check, each remote secondmate probe, and each pending-reply record.
+The checkpoint interval starts at `FM_WATCHER_CHECKPOINT_SECS` (default 30) and is capped at half the shorter of the watcher and guard grace periods, with a one-second minimum.
+The watcher limits the poll sleep to less than the shorter grace period and refreshes the beacon before a wait when the current beacon would expire during that wait.
+The native event wait has its own deadline within that bound, including window enumeration, capability probing, and adapter reads.
+When native discovery falls back to polling, the fallback starts a fresh bounded poll sleep.
+Signal coalescing keeps its configured duration and checks the beacon between sleep slices.
+Between terminal waits, the beacon's age depends on the longest single step and the checkpoint interval.
+A cycle grows with the fleet (workers, registered process-event sources, remote secondmates), so a busy home can legitimately spend longer than the grace in one cycle while every step still returns.
+A watcher stuck inside one step reaches no checkpoint, so its beacon still goes stale, the guard still reports it, and the re-arm still evicts it past `FM_WATCHER_STALL_BOUND`.
+A single check can still outlast the remaining grace before the next checkpoint.
 
 A fixed 300-second grace default stops correctly bounding staleness once a home's `FM_POLL` reaches or exceeds it.
 A perfectly healthy watcher mid-wait would then read stale at the edge of every full poll cycle by definition.

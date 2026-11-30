@@ -573,11 +573,15 @@ mkdir -p "$SPAWN_FAKEBIN"
 printf '#!/bin/sh\nexit 1\n' > "$SPAWN_FAKEBIN/tmux"
 chmod +x "$SPAWN_FAKEBIN/tmux"
 
-write_ship_brief() {  # <home> <id> [<contract-extras>]
-  local home=$1 id=$2 extras=${3:-}
+write_ship_brief() {  # <home> <id> [<contract-extras>] [<quoted-issue>]
+  local home=$1 id=$2 extras=${3:-} quoted_issue=${4:-}
   mkdir -p "$home/data/$id"
   {
-    printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nExercise the role gate.\n\n## Firstmate spec\nVerify the boundary.\n\n# Definition of done\n'
+    printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nExercise the role gate.\n\n## Firstmate spec\nVerify the boundary.\n'
+    if [ -n "$quoted_issue" ]; then
+      printf '\n%s\n# Definition of done\nDelivery contract: mode=no-mistakes closes=%s\n%s\n' '```text' "$quoted_issue" '```'
+    fi
+    printf '\n# Definition of done\n'
     printf 'Delivery contract: mode=no-mistakes%s\nShip branch: fm/%s\n' "$extras" "$id"
   } > "$home/data/$id/brief.md"
 }
@@ -672,6 +676,41 @@ test_spawn_consent_agreement() {
 
 # --- fm-promote.sh ----------------------------------------------------------
 
+test_spawn_closes_agreement() {
+  local home out rc
+  home=$(make_role_home spawn-closes)
+
+  write_ship_brief "$home" spawn-closes-b1
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b1 "$ROOT" claude --mode no-mistakes --yolo off --closes 8504) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a flag-without-brief linked issue must refuse"
+  assert_contains "$out" "closes mismatch for spawn-closes-b1" "a flag without a matching brief token must refuse"
+  assert_absent "$home/state/spawn-closes-b1.meta" "a mismatched spawn must write no metadata"
+
+  write_ship_brief "$home" spawn-closes-b2 " closes=8504"
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b2 "$ROOT" claude --mode no-mistakes --yolo off) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a brief-without-flag linked issue must refuse"
+  assert_contains "$out" "closes mismatch for spawn-closes-b2" "a brief token without the flag must refuse"
+
+  write_ship_brief "$home" spawn-closes-b3 " closes=8517" 8504
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8504) || rc=$?
+  expect_code 1 "$rc" "the quoted issue must not be accepted"
+  assert_contains "$out" "records closes=8517" "the mismatch must use the actual delivery contract"
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8517) || rc=$?
+  expect_code 1 "$rc" "a matching issue must still be subject to the publication gate"
+  assert_contains "$out" "spawn refused for spawn-closes-b3" "a matching issue must reach the publication gate"
+  assert_contains "$out" "user/operator" "the publication gate must refuse the operator role"
+
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b4 "$ROOT" claude --mode direct-PR --yolo off --closes 8504) || rc=$?
+  [ "$rc" -ne 0 ] || fail "--closes on direct-PR must refuse"
+  assert_contains "$out" "no-mistakes pipeline only" "the direct-PR refusal must name the pipeline"
+  pass "fm-spawn.sh: a linked issue must agree between the brief and the flag and ships on no-mistakes only"
+}
+
 test_promote_gate_on_self_repo() {
   local home meta out rc
   home=$(make_role_home promote-user)
@@ -736,6 +775,7 @@ test_brief_consent_flag_bounds
 test_brief_self_repo_pre_gate
 test_spawn_gate_on_self_repo
 test_spawn_consent_agreement
+test_spawn_closes_agreement
 test_promote_gate_on_self_repo
 test_secondmate_spawn_refuses_consent_flag
 

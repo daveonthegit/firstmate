@@ -986,6 +986,7 @@ _fm_composer_titled_rule_row() {  # <trimmed-row> <plain-rule-spaces>
     ────────*) ;;
     *) return 1 ;;
   esac
+  case "${row//─/}" in *[![:space:]]*) ;; *) return 1 ;; esac
   spaces=${row//─/ }
   spaces=$(printf '%s' "$spaces" | LC_ALL=C sed 's/[!-~]/ /g')
   case "$spaces" in
@@ -1985,28 +1986,56 @@ _fm_composer_bare_is_popup_selection() {  # <plain-screen> <screen> <styled> <ro
 
 # _fm_composer_bare_rule_sandwich: 0 when bare agent-glyph <row> sits in its
 # own titled composer: a titled rule directly above it and the screen's only
-# unmatched separator directly below it, which is that composer's closing rule.
+# unmatched separator below it, which is that composer's closing rule. Input
+# longer than the pane wraps, so the rows between the glyph row and the
+# closing rule may be its wrap rows: contiguous, non-blank, edge-free, and no
+# more than the FM_COMPOSER_PI_MAX_LINES bound a separator pair accepts.
 #
 # The cursorless staleness rule reads an unmatched separator BELOW a candidate
 # as proof the candidate is scrollback. A titled top rule never opens the
 # separator pair, so the composer's own closing rule becomes that unmatched
-# separator and a genuinely idle composer read `unknown`. Adjacency on BOTH
-# edges keeps the staleness rule intact everywhere else: a glyph stranded in
-# scrollback has transcript rows, not its own rules, around it.
-_fm_composer_bare_rule_sandwich() {  # <plain-screen> <row>
-  local plain=$1 row=$2 above below
-  [ "$row" -ge 1 ] || return 1
-  [ "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" -eq "$((row + 1))" ] || return 1
-  below=$(_fm_composer_screen_row "$((row + 1))" "$plain")
+# separator and a genuinely idle composer read `unknown`. The titled rule
+# directly above and an unbroken wrap region down to the rule keep the
+# staleness rule intact everywhere else: a glyph stranded in scrollback has
+# transcript rows, not its own rules, around it.
+_fm_composer_bare_rule_sandwich() {  # <plain-screen> <last-glyph-row>
+  local plain=$1 last_glyph=$2 row input above below close max glyph
+  close=$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR
+  max=$FM_COMPOSER_PI_MAX_LINES
+  case "$max" in ''|*[!0-9]*|0) max=8 ;; esac
+  [ "$last_glyph" -ge 1 ] && [ "$close" -gt "$last_glyph" ] || return 1
+  below=$(_fm_composer_screen_row "$close" "$plain")
   fm_composer_normalize_trim_var below
   _fm_composer_pi_separator_row "$below" || return 1
-  above=$(_fm_composer_screen_row "$((row - 1))" "$plain")
-  fm_composer_normalize_trim_var above
-  _fm_composer_titled_rule_row "$above" "${below//─/ }"
+  row=$((close - 1))
+  while [ "$row" -ge 1 ] && [ "$((close - row))" -le "$max" ]; do
+    input=$(_fm_composer_screen_row "$row" "$plain")
+    fm_composer_normalize_trim_var input
+    [ -n "$input" ] || return 1
+    if [ "$row" -le "$last_glyph" ] && fm_composer_leading_agent_glyph_var glyph "$input"; then
+      above=$(_fm_composer_screen_row "$((row - 1))" "$plain")
+      fm_composer_normalize_trim_var above
+      if _fm_composer_titled_rule_row "$above" "${below//─/ }"; then
+        printf '%s' "$row"
+        return 0
+      fi
+    fi
+    fm_composer_row_has_edge "$input" && return 1
+    row=$((row - 1))
+  done
+  return 1
 }
 
-_fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
-  local plain=$1 screen=$2 styled=$3 generic=-1 next boundary raw trimmed glyph bare footer=0
+_fm_composer_titled_overlaps_pair() {
+  local anchor=$1 identity=$2
+  [ "${identity%%$'\t'*}" != claude ] \
+    && [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+    && [ "$FM_COMPOSER_SCAN_PI_OPEN" -lt "$((anchor - 1))" ] \
+    && [ "$FM_COMPOSER_SCAN_PI_CLOSE" -eq "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" ]
+}
+
+_fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled> [identity]
+  local plain=$1 screen=$2 styled=$3 identity=${4:-} generic=-1 next boundary raw trimmed glyph bare anchor footer=0
   FM_COMPOSER_SELECTED_KIND=
   FM_COMPOSER_SELECTED_FIRST=-1
   FM_COMPOSER_SELECTED_LAST=-1
@@ -2051,24 +2080,27 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
     FM_COMPOSER_SELECTED_KIND=
     return 1
   fi
-  if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+  if [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
+     && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
+     && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$generic"); then
+    generic=$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))
+    FM_COMPOSER_SELECTED_KIND=titled
+    FM_COMPOSER_SELECTED_FIRST=$anchor
+    FM_COMPOSER_SELECTED_LAST=$generic
+    if _fm_composer_titled_overlaps_pair "$anchor" "$identity"; then
+      generic=$FM_COMPOSER_SCAN_PI_CLOSE
+    fi
+  elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
      && [ "$FM_COMPOSER_SCAN_PI_CLOSE" -gt "$generic" ] \
      && [ "$generic" -lt "$FM_COMPOSER_SCAN_PI_OPEN" ]; then
     generic=$FM_COMPOSER_SCAN_PI_CLOSE
     FM_COMPOSER_SELECTED_KIND=pi
     FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
     FM_COMPOSER_SELECTED_LAST=$((FM_COMPOSER_SCAN_PI_CLOSE - 1))
-  fi
-  if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 0 ] \
+  elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 0 ] \
      && [ "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" -gt "$generic" ]; then
-    # Spare only a bare glyph inside its own titled composer rules; see
-    # _fm_composer_bare_rule_sandwich for why that shape is not scrollback.
-    if ! { [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
-           && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
-           && _fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW"; }; then
-      FM_COMPOSER_SELECTED_KIND=
-      return 1
-    fi
+    FM_COMPOSER_SELECTED_KIND=
+    return 1
   fi
   if [ "$FM_COMPOSER_SCAN_SHELL_ROW" -gt "$generic" ]; then
     FM_COMPOSER_SELECTED_KIND=
@@ -2132,8 +2164,8 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
   [ -n "$FM_COMPOSER_SELECTED_KIND" ]
 }
 
-fm_composer_extract_selected_content() {  # <caps> <screen>
-  local caps=$1 screen=$2 styled=0 kv plain row raw content glyph joined='' footer_re prompt_row=-1
+fm_composer_extract_selected_content() {  # <caps> <screen> [identity]
+  local caps=$1 screen=$2 identity=${3:-} styled=0 kv plain row raw content glyph joined='' footer_re prompt_row=-1
   local leading_blank=1 placeholder_position=0 prompt_is_shell=0 cwd_start
   footer_re=${FM_COMPOSER_LEFTBAR_FOOTER_RE:-$FM_COMPOSER_LEFTBAR_FOOTER_RE_DEFAULT}
   while IFS= read -r kv; do
@@ -2143,7 +2175,12 @@ $caps
 EOF
   plain=$(printf '%s\n' "$screen" | fm_composer_strip_ansi)
   _fm_composer_scan_screen "$plain" '' 1
-  _fm_composer_select_cursorless "$plain" "$screen" "$styled" || return 1
+  _fm_composer_select_cursorless "$plain" "$screen" "$styled" "$identity" || return 1
+  if [ "$FM_COMPOSER_SELECTED_KIND" = titled ] \
+     && _fm_composer_titled_overlaps_pair "$FM_COMPOSER_SELECTED_FIRST" "$identity"; then
+    FM_COMPOSER_SELECTED_KIND=pi
+    FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
+  fi
   row=$FM_COMPOSER_SELECTED_FIRST
   cwd_start=-1
   if [ "$FM_COMPOSER_SELECTED_KIND" = leftbar ]; then
@@ -2155,7 +2192,7 @@ EOF
     content=$(_fm_composer_row_content "$raw" "$styled")
     placeholder_position=0
     case "$FM_COMPOSER_SELECTED_KIND" in
-      bare)
+      bare|titled)
         if [ "$row" -eq "$FM_COMPOSER_SELECTED_FIRST" ] \
            && fm_composer_leading_agent_glyph_var glyph "$content"; then
           content=${content#*"$glyph"}
@@ -2313,9 +2350,23 @@ _fm_composer_hermes_state() {  # <screen> <styled>
     }'
 }
 
+_fm_composer_classify_titled() {
+  local screen=$1 styled=$2 has_identity=$3 identity=$4 anchor=$5 verdict
+  if [ "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - anchor))" -gt 1 ]; then
+    verdict=$(_fm_composer_classify_bare_wrap "$screen" "$styled" "$anchor" "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))")
+  else
+    verdict=$(_fm_composer_classify_bare_row "$screen" "$styled" "$anchor")
+  fi
+  if _fm_composer_titled_overlaps_pair "$anchor" "$identity" && [ "$verdict" != pending ]; then
+    _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+  else
+    printf '%s' "$verdict"
+  fi
+}
+
 fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity]
   local caps=$1 screen=$2 cy=${3:-} identity=${4:-}
-  local styled=0 cursor=0 has_identity=0 cortex_proven=0 cortex_ask=0 kv plain
+  local styled=0 cursor=0 has_identity=0 cortex_proven=0 cortex_ask=0 kv plain anchor
   # Note the dialog before any early return so a pending picker is still named.
   fm_composer_note_blocking_dialog "$screen" || true
   while IFS= read -r kv; do
@@ -2376,6 +2427,12 @@ EOF
         "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
       return 0
     fi
+    if [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" ] \
+       && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW") \
+       && [ "$cy" -ge "$anchor" ]; then
+      _fm_composer_classify_titled "$screen" "$styled" "$has_identity" "$identity" "$anchor"
+      return 0
+    fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
       if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
@@ -2416,7 +2473,7 @@ EOF
   # No cursor: the bottom-most shape wins, with the pi-separator staleness
   # rules layered on (a live pi composer pair below the generic candidate
   # proves that candidate stale).
-  if ! _fm_composer_select_cursorless "$plain" "$screen" "$styled"; then
+  if ! _fm_composer_select_cursorless "$plain" "$screen" "$styled" "$identity"; then
     printf 'unknown'
     return 0
   fi
@@ -2427,6 +2484,9 @@ EOF
     box)
       _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
         "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
+      ;;
+    titled)
+      _fm_composer_classify_titled "$screen" "$styled" "$has_identity" "$identity" "$FM_COMPOSER_SELECTED_FIRST"
       ;;
     bare)
       if [ "$FM_COMPOSER_SELECTED_LAST" -gt "$FM_COMPOSER_SELECTED_FIRST" ]; then

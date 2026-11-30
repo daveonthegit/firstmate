@@ -43,6 +43,7 @@ config/obsidian-vault config/obsidian-vault-git  optional home-local vault path 
 config/grokbot-watch  optional bot-reply polling cadence and bot selectors; LOCAL, gitignored; bin/fm-procevent-grokbot.sh owns read-only config and cursor mechanics (docs/configuration.md "Process-to-event sources")
 config/agent-board  optional agent board opt-in, board target and poster tag, cadence, and gh account; LOCAL, gitignored; bin/fm-board-lib.sh owns the format and bin/fm-procevent-board.sh the cursor under state/agent-board-watch/ (docs/configuration.md "Process-to-event sources")
 config/calm     Calm presentation preference shared by the Pi extension and the Claude Code mod; LOCAL, gitignored, and not inherited; see docs/configuration.md "Calm preference"
+config/calm-ship  optional Pi-only Calm working-presentation variant, "spaceship" for the saucer and anything else for the default boat; LOCAL, gitignored, and not inherited; see docs/configuration.md "Working-presentation variant"
 config/keep-ai-trailers  optional presence flag to keep AI co-author trailers in this home's fleet commits; LOCAL, gitignored; inherited by secondmate homes; see docs/configuration.md "Commit attribution"
 config/supervision-branch-model config/supervision-branch-effort  Pi supervision-branch model and reasoning-effort pins written by /supervision-model; LOCAL, gitignored, independently settable, and not inherited; see docs/configuration.md "Pi supervision branch model and effort"
 config/supervision-host  optional supervision-host engine setting: the host runs the supervision branch's contract on a headless engine beside a non-Pi primary, away and, on a Claude or Cursor primary, attended; absent runs it on a Claude primary and nowhere else; LOCAL, gitignored, not inherited; see docs/configuration.md "Supervision host"
@@ -65,6 +66,7 @@ config/wait-no-turns  optional presence flag opting this home into default-off w
 config/pr-health-monitor  optional presence flag opting this home into the default-off monitor of its owned PRs; LOCAL, gitignored, and not inherited; see docs/configuration.md "PR health monitor"
 config/pr-follow  optional presence flag opting this home into default-off direct outcome lines for PRs and merge requests the captain explicitly asked to follow; LOCAL, gitignored, and not inherited; see docs/configuration.md "Explicit PR follows"
 config/park-on-review config/auto-land  optional presence flags: the first opts this home into default-off parking of idle ship lanes whose PR only awaits human review, the second opts this home into merge-time cleanup of unparked ship lanes; LOCAL, gitignored, and not inherited; see docs/configuration.md "Park on review"
+config/reclaim-pool-slots  optional presence flag opting this home in to destroying a finished task's returned Treehouse pool slot at teardown (default: slot is kept); LOCAL, gitignored, and not inherited; see docs/configuration.md "Pool slot reclaim"
 config/hold-pr-settle  optional presence flag opting this home into default-off settlement of captain holds that declare a PR policy; LOCAL, gitignored, and not inherited; see docs/configuration.md "PR hold settlement"
 config/hold-answer-words  optional presence flag opting this home into default-off refusal of a captain-hold answer that is only an option letter, plus a Selected answer: line in resolution records; LOCAL, gitignored, and not inherited; see docs/configuration.md "Answer words"
 config/contribution-review-bots  optional exact GitHub-login allowlist for review-bot signals on owned pull requests; LOCAL, gitignored, and not inherited; see docs/configuration.md "Contribution review bots"
@@ -190,7 +192,7 @@ state/               runtime records and signals; gitignored
   lane-footprint.json  auto lane budget's per-lane footprint ledger, written only by bin/fm-capacity.sh --publish in auto mode, whose header owns the format
   .lane-vitals-host  cached Windows host view for the auto budget under WSL2 and on native Windows, written only by bin/fm-capacity.sh --publish; safe to delete
   .lane-admission.lock  bin/fm-spawn.sh's machine-wide lane admission lock in the local root home, taken only with admit-spawns; never touch
-  .last-watcher-beat watcher liveness beacon, touched every poll (including while absorbing benign wakes); guard scripts read it
+  .last-watcher-beat watcher liveness beacon, touched at cycle start and bounded step boundaries; guard scripts read it (see docs/turnend-guard.md)
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
 ```

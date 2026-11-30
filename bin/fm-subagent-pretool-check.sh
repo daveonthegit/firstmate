@@ -54,7 +54,7 @@ set -u
 
 # Lowercase substrings that mark a tool name as delegation-shaped: it creates
 # work, an agent, a schedule, or an isolated workspace that firstmate would not
-# know about. This list is the single owner of the shipped classification.
+# know about.
 DELEGATION_STEMS='agent subagent task workflow cron schedul worktree delegate spawn dispatch handoff remote sendmessage monitor'
 
 # Exact lowercase tool names that match a stem above but only OBSERVE or STOP
@@ -163,6 +163,9 @@ for allowed in $OBSERVE_ONLY_TOOLS $PLAN_ONLY_TOOLS; do
 done
 
 MATCHED=""
+if [ "$AGY_MODE" -eq 1 ] && [ "$TOOL" = swarm ]; then
+  MATCHED=swarm
+fi
 for stem in $DELEGATION_STEMS; do
   case "$NORMALIZED" in
     *"$stem"*) MATCHED=$stem; break ;;

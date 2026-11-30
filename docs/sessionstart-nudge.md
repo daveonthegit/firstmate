@@ -26,10 +26,8 @@ The tier is a property of the harness surface, not of the home.
 
 | Tier | What the adapter does | Used by |
 | --- | --- | --- |
-| Run | Executes `bin/fm-session-start.sh` through the native session-open adapter and gates its ordered digest into model context before the first turn. | Claude, `codex exec`, verified native Codex TUI, Pi / pi-signed, omp, Cursor, Antigravity (agy) |
+| Run | Executes `bin/fm-session-start.sh` through the native session-open adapter and gates its ordered digest into model context before the first turn. | Claude, `codex exec`, [Codex interactive TUI](#codex-interactive-tui), Pi / pi-signed, omp, Cursor, Antigravity (agy) |
 | Nudge | Asks the agent to run the digest through the native adapter or the tracked session-start instruction. | Grok, OpenCode, and run-tier sources routed to the nudge |
-
-Codex's interactive TUI has verified session-open delivery only on the native version selected by `bin/fm-codex-stop-park.sh`; its compaction and re-emit surfaces remain unverified.
 
 ### Tier by harness
 
@@ -37,7 +35,7 @@ Codex's interactive TUI has verified session-open delivery only on the native ve
 | --- | --- | --- |
 | Claude | Run | [Claude](#claude) |
 | Codex exec | Run | [Codex exec](#codex-exec) |
-| Codex interactive TUI | Run on the verified native version; otherwise uncovered | [Codex interactive TUI](#codex-interactive-tui) |
+| Codex interactive TUI | Run with native project SessionStart hooks; otherwise uncovered | [Codex interactive TUI](#codex-interactive-tui) |
 | Pi / pi-signed | Run | [Pi and pi-signed](#pi-and-pi-signed) |
 | OpenCode | Nudge | [OpenCode](#opencode) |
 | Grok | Nudge | [Grok](#grok) |
@@ -64,7 +62,7 @@ The run wrapper learns the source in one of two ways:
 - It takes `--source <name>` when the adapter knows the source natively.
 - Otherwise it reads the `source` field from a Claude/Codex-shaped JSON hook payload on stdin.
 
-A re-emit (`--reemit`) reprints the digest for a process that already has the helm and lost only its context.
+A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointers to their files, for a process that already has the helm and lost only its context.
 
 | Source | Action | Why |
 | --- | --- | --- |
@@ -116,6 +114,8 @@ The requested session start remains idempotent.
 
 ### Re-emit mechanics
 
+The fleet listing includes task IDs and points to `bin/fm-crew-state.sh <id>` for current state on demand.
+
 `bin/fm-session-start.sh --reemit` owns these re-emit details:
 
 - Which work a re-emit skips.
@@ -147,8 +147,8 @@ Some digest work remains local but unbounded:
 
 So the whole digest still runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 
-Each per-task endpoint liveness read runs serially in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
-So a read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
+On full startup, each per-task endpoint liveness read runs serially in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
+A read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
 With a wedged backend the stage's ceiling is tasks times that per-read bound and can itself reach the digest bound.
 
 The per-item backlog row reads inside bootstrap's reconcile and close-replay sweeps are the exception.
@@ -245,7 +245,8 @@ The wrapper reads `source` from the hook payload.
 Native stdout context injection is supported.
 Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
-A context re-emit therefore prints a short `RE-EMIT CUE` first, which tells the model to read the saved file.
+A context re-emit uses file pointers and limits the task and orphan listings to reduce output.
+If Claude saves the output to a file, the preview's `RE-EMIT CUE` directs the model to read the saved supervision digest before acting.
 
 ### Codex exec
 
@@ -260,9 +261,10 @@ Native stdout context injection is supported under `codex exec`.
 
 ### Codex interactive TUI
 
-The verified native version fires the tracked project `SessionStart` hook and delivers the ordered digest before the first model call.
-The transport delegates through `bin/fm-codex-stop-park.sh --session-start`, whose [opt-in](configuration.md#codex-native-stop-park-configcodex-stop-park), version, and native-session receipt select the [Codex supervision protocol](supervision-protocols/codex.md).
-Earlier versions where project hooks do not fire retain the uncovered behavior and manual session start.
+For an eligible Firstmate primary, the tracked project `SessionStart` hook delivers the ordered startup digest before the first model call regardless of whether the [native Stop park](configuration.md#codex-native-stop-park-configcodex-stop-park) is enabled.
+The digest uses the native Codex process in its ancestry to identify the harness and render its supervision instructions.
+See the [native TUI verification](verification/runtime-backends.md#native-codex-supervision-park) and the [SessionStart ancestry regression](verification/runtime-backends.md#ancestry-reach-across-the-codex-sessionstart-hook) for measured coverage.
+Run the digest manually when the project hook does not fire.
 Firstmate ships no global hook and does not claim compaction, re-emit, or instruction-refresh delivery for this surface.
 
 ### Pi and pi-signed

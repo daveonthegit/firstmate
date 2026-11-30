@@ -42,12 +42,11 @@
 #
 # scan records every task whose status reports a PR that nobody recorded, so
 # merge monitoring never depends on the supervisor remembering this command.
-# bin/fm-watch.sh runs it at the start of each check sweep. A task reports a PR
-# only when its newest crew-declared status line (last_crew_status_line in
-# bin/fm-classify-lib.sh) is a done: line in a ready shape
-# (fm_dod_ready_note_url in bin/fm-dod-lib.sh) naming a supported PR URL, so
-# prose around the URL, a line saying the PR is not ready, and any later crew
-# line each leave nothing to record. A candidate is a task record that is not a
+# bin/fm-watch.sh runs it at the start of each check sweep. See the PR
+# registration scan section in docs/configuration.md for the ready report and
+# review-wait rules. Discovery and publication share pr_check_reported_url so
+# they interpret review waits the same way.
+# A candidate is a task record that is not a
 # secondmate or scout and has no pr= line, has the reported pr= but no valid
 # published poll, or has a pr= that its status log named and the reported PR now
 # replaces; a pr= the log never named is the supervisor's own choice and stays,
@@ -95,18 +94,66 @@ DEGRADED_WATCH_ENABLED=0
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
-pr_check_reported_url() {  # <status-file>
-  local line url
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  line=$(last_crew_status_line "$1")
-  [ "$(status_line_verb "$line")" = "done" ] || return 1
-  url=$(fm_dod_ready_note_url "$(status_line_note "$line")") || return 1
-  fm_pr_url_parse "$url" || return 1
-  printf '%s\n' "$FM_PR_URL"
+pr_check_wait_reference() {
+  local reference=$1
+  while [[ "$reference" == https://*/* ]]; do
+    fm_pr_url_parse "$reference" && return 0
+    reference=${reference%/*}
+  done
+  return 1
 }
+
+pr_check_reported_url() (  # <status-file>
+  local line url private rest='' n wait word edge named words waits=()
+  [ -f "$1" ] && [ ! -L "$1" ] || exit 1
+  [ -r "$1" ] || exit 2
+  line=$(last_crew_status_line "$1")
+  if [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; then
+    private=$(mktemp -d) || exit 2
+    rest="$private/status"
+    trap 'rm -rf -- "$private"' EXIT
+    cp -- "$1" "$rest" || exit 2
+    line=$(last_crew_status_line "$rest")
+    while [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; do
+      waits+=("$(status_line_note "$line")")
+      n=$(grep -nFx -- "$line" "$rest" | tail -1 | cut -d: -f1)
+      [ -n "$n" ] && head -n "$((n - 1))" "$rest" > "$rest.next" && mv -f -- "$rest.next" "$rest" || exit 2
+      line=$(last_crew_status_line "$rest")
+    done
+  fi
+  [ "$(status_line_verb "$line")" = "done" ] || exit 1
+  url=$(fm_dod_ready_note_url "$(status_line_note "$line")") || exit 1
+  fm_pr_url_parse "$url" || exit 1
+  url=$FM_PR_URL
+  # A later wait keeps the ready report only when every PR it names is this one.
+  if [ -n "${waits[0]+x}" ]; then
+    for wait in "${waits[@]}"; do
+      named=0
+      read -r -a words <<< "$(printf '%s\n' "$wait" | tr '()[]<>"\047\140,;!?' ' ')" || exit 1
+      [ -n "${words[0]+x}" ] || exit 1
+      for word in "${words[@]}"; do
+        word=${word%%#*}
+        word=${word#"${word%%[!*_~]*}"}
+        edge=${word##*[!.:*_~]}
+        word=${word%"$edge"}
+        pr_check_wait_reference "$word" || continue
+        [ "$FM_PR_URL" = "$url" ] || exit 1
+        named=1
+      done
+      [ "$named" = 1 ] || exit 1
+    done
+  fi
+  printf '%s\n' "$url"
+)
 
 pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line for last-id, wrapping
   awk -v last="$1" '{ a[NR] = $0; split($0, f, " "); if (f[1] == last) s = NR } END { for (i = 0; i < NR; i++) print a[(i + s) % NR + 1] }'
+}
+
+pr_check_report_still_ready() {
+  local reported
+  reported=$(pr_check_reported_url "$1") || return "$?"
+  [ "$reported" = "$2" ]
 }
 
 pr_check_pr_retired() {  # <id> <recorded-url>
@@ -117,7 +164,7 @@ pr_check_pr_retired() {  # <id> <recorded-url>
 
 pr_check_scan() {
   local budget start meta id kind url recorded replaces left refused timed_out marker note line err rc tmp candidates='' cursor_file cursor
-  local refresh_deadline attempted now
+  local refresh_deadline attempted now scan_rc=0
   budget=${FM_CHECK_TIMEOUT:-30}
   case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
   budget=$((budget - 5))
@@ -130,7 +177,10 @@ pr_check_scan() {
     fm_pr_task_id_valid "$id" || continue
     kind=$(sed -n 's/^kind=//p' "$meta" | tail -1)
     case "$kind" in secondmate|scout) continue ;; esac
-    url=$(pr_check_reported_url "$STATE/$id.status") || continue
+    url=$(pr_check_reported_url "$STATE/$id.status") || {
+      [ "$?" -ne 2 ] || scan_rc=2
+      continue
+    }
     recorded=$(grep '^pr=' "$meta" | tail -1 | cut -d= -f2- || true)
     pr_check_pr_retired "$id" "$recorded" && continue
     replaces=
@@ -179,7 +229,8 @@ pr_check_scan() {
       continue
     fi
     line="$id reported $url in a done line, but $note"
-    fm_wake_append check pr-register "check: pr-register: $line" || continue
+    fm_wake_append_guarded pr_check_report_still_ready check pr-register "check: pr-register: $line" \
+      "$STATE/$id.status" "$url" || continue
     if tmp=$(mktemp "$STATE/.pr-register-refused.XXXXXX"); then
       { printf '%s\n' "$url" > "$tmp" && mv -f -- "$tmp" "$marker"; } || rm -f -- "$tmp"
     fi
@@ -187,11 +238,12 @@ pr_check_scan() {
   done <<EOF_SCAN
 $candidates
 EOF_SCAN
+  return "$scan_rc"
 }
 
 if [ "$#" -eq 1 ] && [ "$1" = scan ]; then
   pr_check_scan
-  exit 0
+  exit "$?"
 fi
 
 
@@ -469,10 +521,6 @@ if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
     fm_lock_acquire_wait "$MERGE_NOTICE_LOCK"
     MERGE_NOTICE_LOCK_HELD=1
     pr_check_pr_retired "$ID" "$RECORDED_PR" && exit 0
-    if [ "$RECORDED_PR" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ]; then
-      reported=$(pr_check_reported_url "$STATE/$ID.status") || exit 0
-      [ "$reported" = "$URL" ] || exit 0
-    fi
   fi
   [ -z "$RECORDED_PR" ] || [ "$RECORDED_PR" = "$URL" ] \
     || [ "$RECORDED_PR" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ] || exit 0
@@ -496,6 +544,16 @@ fm_pr_metadata_identity_parse "$META_TMP" || exit 1
   && [ "$FM_PR_META_HOST" = "$HOST" ] && [ "$FM_PR_META_PATH" = "$PROJECT_PATH" ] \
   && [ "$FM_PR_META_NUMBER" = "$NUMBER" ] || exit 1
 fm_pr_regular_destination_on_device_or_absent "$META" "$STATE_DEVICE" || exit 1
+
+PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
+if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
+  fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
+  PR_POLL_PUBLISH_LOCK_HELD=1
+  pr_check_report_still_ready "$STATE/$ID.status" "$URL" || {
+    [ "$?" -ne 2 ] || exit 75
+    exit 0
+  }
+fi
 
 # Keep the current registration recoverable until all replacement files commit.
 if [ "${FM_PR_CHECK_MERGE:-}" != 1 ] && { [ "$DEGRADED_WATCH_ENABLED" = 1 ] || { [ "${FM_PR_CHECK_SCAN:-}" = 1 ] && [ "${RECORDED_PR:-}" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ] && [ -n "${RECORDED_PR:-}" ]; }; }; then
@@ -540,9 +598,10 @@ if [ "$MERGE_NOTICE_LOCK_HELD" = 1 ]; then
   MERGE_NOTICE_LOCK_HELD=0
 fi
 
-PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
-fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
-PR_POLL_PUBLISH_LOCK_HELD=1
+if [ "$PR_POLL_PUBLISH_LOCK_HELD" = 0 ]; then
+  fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
+  PR_POLL_PUBLISH_LOCK_HELD=1
+fi
 if [ -n "${BASELINE_BACKUP:-}" ]; then
   for artifact in "$STATE/$ID.check.sh" "$STATE/$ID.pr-poll" "$STATE/$ID.pr-poll-registration"; do
     [ -e "$artifact" ] || [ -L "$artifact" ] || continue

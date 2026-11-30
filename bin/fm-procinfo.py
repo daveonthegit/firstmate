@@ -13,18 +13,19 @@ process argv region - the same region ps itself reports. That is a
 correctness requirement, not a preference: the session lock compares a
 process's identity across routes, and any process ps calls a verified
 harness while this route calls it a non-harness turns a foreign
-owner's fail-closed refusal into a lock takeover. A resolved exec path
-(libproc proc_pidpath) is deliberately NOT reported - it is a
-different fact that disagrees with ps for renamed, symlinked, or
-argv[0]-wrapping harnesses, which is precisely the population the
-denied-ps hosts are expected to run.
+owner's fail-closed refusal into a lock takeover. The identity response
+uses argv[0] even for renamed, symlinked, or wrapped harnesses, where a
+resolved executable path can give a different answer.
 
 Fail-closed by design: every read is verified against the requested pid
 before anything is printed, and an argv that cannot be read to exactly
 its declared length yields no identity rather than a partial one. No
 pid, no verification, no output - exit 1.
 
-Usage: fm-procinfo.py <pid>
+`--executable` is a separate query for the kernel-recorded exec path,
+used when a caller needs the running binary rather than its argv[0].
+
+Usage: fm-procinfo.py [--executable] <pid>
 """
 import ctypes
 import ctypes.util
@@ -112,7 +113,7 @@ def ppid_of(pid, offsets_verified):
 
 
 def _procargs(pid):
-    """Return this pid's full argv via KERN_PROCARGS2, or None.
+    """Return this pid's exec path and full argv via KERN_PROCARGS2, or None.
 
     Layout: int32 argc, exec path (NUL), NUL padding, argc NUL-terminated
     argv strings (argv[0] is the invoked name - the same fact
@@ -141,7 +142,7 @@ def _procargs(pid):
             collecting = True
         argv.append(raw)
         if len(argv) == argc:
-            return argv
+            return strings[0], argv
     return None
 
 
@@ -170,21 +171,31 @@ def _ps_visible(raw):
 
 
 def main():
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
-        print("usage: fm-procinfo.py <pid>", file=sys.stderr)
+    args = sys.argv[1:]
+    executable = args[:1] == ["--executable"]
+    if executable:
+        args = args[1:]
+    if len(args) != 1 or not args[0].isdigit():
+        print("usage: fm-procinfo.py [--executable] <pid>", file=sys.stderr)
         return 2
-    pid = int(sys.argv[1])
+    pid = int(args[0])
     verified = _self_kinfo()
     ppid = ppid_of(pid, verified)
     if ppid is None:
         return 1
-    argv = _procargs(pid)
-    if not argv or not argv[0]:
+    info = _procargs(pid)
+    if not info or not info[1][0]:
         # No argv means no identity. ps gets its comm/args from this
         # same region, so a process unreadable here is unreadable
         # there - substituting a resolved path from elsewhere would
         # hand the two routes different facts about one process.
         return 1
+    exec_path, argv = info
+    if executable:
+        if not exec_path.startswith(b"/") or b"\n" in exec_path or b"\r" in exec_path:
+            return 1
+        sys.stdout.buffer.write(exec_path + b"\n")
+        return 0
     comm = _ps_visible(argv[0])
     while argv and not argv[-1]:
         argv.pop()

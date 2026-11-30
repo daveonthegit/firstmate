@@ -3072,11 +3072,13 @@ test_lost_send_reply_to_secondmate_names_armed_correlation() {
 }
 
 # t3_watch_cycles <state-dir> <n>: source the real watcher (its guard returns
-# before the lock and loop) and run <n> of its event-wait cycles at a one-second
-# interval, recording each wake reason in $CASE_DIR/wakes.
+# before the lock and loop) and run <n> event-wait cycles, recording each wake
+# reason in $CASE_DIR/wakes. The poll budget covers discovery and MCP setup
+# even on a contended runner. The fake server caps the run wait independently.
 t3_watch_cycles() {
-  FM_STATE_OVERRIDE="$1" FM_CONFIG_OVERRIDE="$CONFIG" FM_ROOT_OVERRIDE="$ROOT" WAKES="$CASE_DIR/wakes" \
-    bash -c '. "$0/bin/fm-watch.sh"; POLL=1; wake() { printf "%s\n" "$1" >> "$WAKES"; }; for _ in $(seq "$1"); do event_wait_or_sleep; done' "$ROOT" "$2"
+  FM_STATE_OVERRIDE="$1" FM_CONFIG_OVERRIDE="$CONFIG" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_POLL=15 FM_GUARD_GRACE=60 FM_WATCHER_STALE_GRACE=60 WAKES="$CASE_DIR/wakes" \
+    bash -c '. "$0/bin/fm-watch.sh"; wake() { printf "%s\n" "$1" >> "$WAKES"; }; for _ in $(seq "$1"); do event_wait_or_sleep; done' "$ROOT" "$2"
 }
 
 # A pending question surfaces through the watcher's push splice at once, once
@@ -3085,6 +3087,7 @@ test_push_wait_escalates_pending_question_once() {
   local thread=mcp:6d7e8f9a-1b2c-4d3e-8f4a-3456789abcde state
   t3_case push-pending running
   t3_world "$(t3_thread_json "$thread" running false)"
+  t3_world_set 'w.waitCapMs = 100'
   FM_T3_T="$thread" t3_world_set 'w.threads[process.env.FM_T3_T].runtimeRequests = [{ id: "req-q1", kind: "user_input", status: "pending", questions: [{ id: "q1", header: "h", question: "Which?", options: [] }] }, { id: "req-perm", kind: "approval", status: "pending" }]'
   state="$CASE_DIR/state"
   mkdir -p "$state"

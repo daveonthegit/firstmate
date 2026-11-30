@@ -307,7 +307,7 @@ target_preflight() {
 # --- request ----------------------------------------------------------------
 
 request_preflight() {
-  local kind branch forge open copy
+  local kind branch forge open copy contract
   [ -f "$META" ] || die "task $ID has no record at $META"
   kind=$(meta_get "$META" kind)
   case "${kind:-ship}" in
@@ -318,7 +318,8 @@ request_preflight() {
   if [ "${kind:-ship}" = ship ]; then
     [ -z "$(meta_get "$META" pr)" ] ||
       die "task $ID already has a pull request ($(meta_get "$META" pr)); H1 only continues work that has not reached one"
-    forge=$(sed -n 's/^Delivery contract: .* forge=\([^ ]*\).*$/\1/p' "$DATA/$ID/brief.md" 2>/dev/null | head -n 1)
+    contract=$(fm_brief_delivery_contract "$DATA/$ID/brief.md") || die "could not read the delivery contract for $ID"
+    forge=$(fm_brief_delivery_field "$contract" forge)
     [ -z "$(meta_get "$META" forge)" ] || forge=$(meta_get "$META" forge)
     case "$forge" in
       gerrit|external) die "task $ID publishes through forge=$forge, whose push rules H1 does not handle" ;;
@@ -524,11 +525,15 @@ write_handoff_doc() {
 }
 
 scaffold_brief() {
-  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent base
+  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract
   local -a args
+  closes=$(request_get closes)
   if [ -e "$brief" ]; then
     fm_brief_continued_from "$brief" | grep -qxF -- "$ID" ||
       die "$brief exists but does not continue $ID"
+    contract=$(fm_brief_delivery_contract "$brief") || die "could not read the delivery contract for $NEW_ID"
+    [ "$(fm_brief_delivery_field "$contract" closes)" = "$closes" ] ||
+      die "$brief has a different linked issue from the hand-off request; correct its delivery contract before retrying"
     return 0
   fi
   repo=$(project_name)
@@ -544,14 +549,16 @@ scaffold_brief() {
     branch=$(meta_get "$META" branch)
     prefix=$(fm_ship_branch_prefix "$branch" "$ID")
     [ "$prefix$ID" = "$branch" ] || die "task $ID's branch $branch does not end in its id, so the continuation's branch prefix is unknown"
-    forge=$(sed -n 's/^Delivery contract: .* forge=\([^ ]*\).*$/\1/p' "$old_brief" | head -n 1)
-    pr=$(sed -n 's/^Delivery contract: .* pr=\([^ ]*\).*$/\1/p' "$old_brief" | head -n 1)
+    contract=$(fm_brief_delivery_contract "$old_brief") || die "could not read the delivery contract for $ID"
+    forge=$(fm_brief_delivery_field "$contract" forge)
+    pr=$(fm_brief_delivery_field "$contract" pr)
     consent=$(meta_get "$META" upstream_consent)
     args+=(--mode "$mode" --branch-prefix "$prefix")
     [ ! -d "$project" ] || args+=(--project "$project")
     [ -z "$forge" ] || args+=(--forge "$forge")
     [ -z "$pr" ] || args+=(--pr "$pr")
     [ -z "$consent" ] || args+=(--upstream-consent "$consent")
+    [ -z "$closes" ] || args+=(--closes "$closes")
   fi
   [ -z "$base" ] || args+=(--base-branch "$base")
   ! grep -Fq '# Herdr isolation - HARD SAFETY CONTRACT' "$old_brief" || args+=(--herdr-lab)
@@ -611,7 +618,7 @@ note_old_item() {
 }
 
 spawn_continuation() {
-  local project mode yolo branch prefix base consent key value rc=0 out
+  local project mode yolo branch prefix base consent closes key value rc=0 out
   local -a args
   project=$(request_get project)
   if [ "$TO" != local ]; then
@@ -636,6 +643,8 @@ spawn_continuation() {
     args+=(--mode "$mode" --yolo "$yolo" --branch-prefix "$prefix")
     consent=$(request_get upstream_consent)
     [ -z "$consent" ] || args+=(--upstream-consent "$consent")
+    closes=$(request_get closes)
+    [ -z "$closes" ] || args+=(--closes "$closes")
   fi
   base=$(request_get base_branch)
   [ -z "$base" ] || args+=(--base-branch "$base")
@@ -663,7 +672,7 @@ spawn_continuation() {
 # Copy the old task's delivery record into the request before cleanup removes it.
 remember_task_record() {
   local key value
-  for key in project remote_project mode yolo branch base_branch upstream_consent; do
+  for key in project remote_project mode yolo branch base_branch upstream_consent closes; do
     grep -q "^$key=" "$REQUEST" && continue
     value=$(meta_get "$META" "$key")
     [ -z "$value" ] || printf '%s=%s\n' "$key" "$value" >> "$REQUEST"

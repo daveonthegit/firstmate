@@ -194,7 +194,8 @@
 //     whose pending requests changed from its --escalated signature reports
 //     event:blocked with that signature (as requests computes it), its
 //     question ids, and its approval count; a thread given --escalated with
-//     nothing pending is listed in cleared. Otherwise it waits on the exact
+//     nothing pending is listed in cleared, returning event:cleared instead
+//     of waiting on active runs. Otherwise it waits on the exact
 //     active run of every thread at once and reports event:run-ended for the
 //     first that turns terminal, event:timeout when none does, or event:none
 //     when no thread has an active run (the caller sleeps instead of
@@ -1784,6 +1785,7 @@ async function watch(flags) {
     if (t.activeRunId) runs.push({ threadId, runId: t.activeRunId });
   }
   if (!runs.length) return { ok: true, event: "none", cleared };
+  if (cleared.length) return { ok: true, event: "cleared", cleared };
   const abort = new AbortController();
   const notEnded = new Error("not ended");
   try {

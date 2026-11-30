@@ -46,8 +46,8 @@ mkdir -p "$FAKE_DIR/bin"
 cat > "$FAKE_DIR/impl.sh" <<'SH'
 case "${1:-}" in
   --version)
-    printf 'codex-cli %s\n' "${FM_FAKE_CODEX_VERSION:-0.163.0}"
-    exit 0
+    printf '%s\n' "${FM_FAKE_CODEX_OUTPUT-codex-cli ${FM_FAKE_CODEX_VERSION:-0.163.0}}"
+    exit "${FM_FAKE_CODEX_VERSION_RC:-0}"
     ;;
   queue)
     printf '%s\n' "$*" >> "$FM_HOME/queue.log"
@@ -89,7 +89,7 @@ mkdir -p "$CODE/bin"
 git init -q "$CODE"
 git -C "$CODE" commit -q --allow-empty -m init
 : > "$CODE/AGENTS.md"
-cp "$ROOT/bin/fm-codex-stop-park.sh" "$ROOT/bin/fm-harness.sh" "$ROOT"/bin/*-lib.sh "$CODE/bin/"
+cp "$ROOT/bin/fm-codex-stop-park.sh" "$ROOT/bin/fm-harness.sh" "$ROOT/bin/fm-procinfo.py" "$ROOT"/bin/*-lib.sh "$CODE/bin/"
 PARK="$CODE/bin/fm-codex-stop-park.sh"
 
 # The arm fixture reads its behavior from the home: `wake` reports a signal at
@@ -139,10 +139,10 @@ make_home() {  # <name> <opted-in|plain>
 # Run driver text under one fake codex that holds the home's session lock.
 # PARK, PAYLOAD, and SESSION_ID are available to the driver.
 under_codex() {  # <home> <driver> [VAR=VAL ...]
-  local home=$1 driver=$2
+  local home=$1 driver=$2 command=${FM_TEST_CODEX_COMMAND:-$FAKE_CODEX}
   shift 2
   env FM_HOME="$home" PARK="$PARK" PAYLOAD="$PAYLOAD" SESSION_ID="$SESSION_ID" "$@" \
-    "$FAKE_CODEX" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
+    "$command" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
 '"$driver"
 }
 
@@ -181,7 +181,7 @@ test_unconfigured_home_keeps_the_foreground_checkpoint() {
     "the session start must receive the native payload unchanged"
   assert_equals "" "$(cat "$home/sessionstart-park-session")" \
     "a home without the opt-in must not select the park for its session start"
-  assert_contains "$out" "capable=1" "a home without the opt-in must not report a capable park: $out"
+  grep -qxF 'capable=1' <<< "$out" || fail "a home without the opt-in must not report a capable park: $out"
   assert_contains "$out" "stop=0" "the asynchronous Stop hook must exit at once without the opt-in: $out"
   assert_equals 0 "$(arm_count "$home")" "a home without the opt-in must not arm a park"
   assert_absent "$home/state/.codex-park.lock" "a home without the opt-in must not take the park claim"
@@ -189,36 +189,81 @@ test_unconfigured_home_keeps_the_foreground_checkpoint() {
   assert_contains "$out" "guard=0" "the synchronous guard must defer to the turn-end guard without the opt-in: $out"
   assert_equals ran "$(cat "$home/turnend-guard-ran" 2>/dev/null)" "the turn-end guard must run exactly once"
   assert_absent "$home/state/.codex-park-fallback" "a home without the opt-in must not latch a fallback"
-  assert_contains "$out" "opted-in-capable=0" "the same session must be capable once opted in, or the gate is untested: $out"
+  grep -qxF 'opted-in-capable=0' <<< "$out" || fail "the same session must be capable once opted in: $out"
   pass "an unconfigured home keeps the foreground checkpoint and every park hook is inert"
 }
 
-test_version_gate_selects_only_the_verified_cli() {
-  local home out version
-  for version in 0.163.0 0.164.0; do
-    home=$(make_home "version-$version" opted-in)
+test_path_launch_versions_the_running_codex() {
+  local home out decoy="$TMP_ROOT/decoy-bin"
+  if [ "$(uname -s)" = Darwin ]; then
+    command -v python3 >/dev/null 2>&1 || { pass "skipped: python3 is required for the macOS executable query"; return; }
+  fi
+  home=$(make_home path-launch opted-in)
+  mkdir -p "$decoy"
+  printf '#!/bin/sh\nprintf "codex-cli 0.1.0\\n"\n' > "$decoy/codex"
+  chmod +x "$decoy/codex"
+  out=$(PATH="$FAKE_DIR/bin:$PATH" FM_TEST_CODEX_COMMAND=codex under_codex "$home" '
+    if [ "$(uname -s)" = Darwin ] && [ "$(ps -o comm= -p "$PPID")" != codex ]; then
+      echo "expected a bare argv[0]"
+      exit 1
+    fi
+    PATH="$FM_TEST_CODEX_DECOY:${PATH#*:}"
+    export PATH
+    printf "%s" "{\"session_id\":\"$SESSION_ID\",\"transcript_path\":\"$FM_HOME/transcript.jsonl\"}" |
+      "$PARK" --session-start
+  ' FM_FAKE_CODEX_VERSION=0.172.0 FM_TEST_CODEX_DECOY="$decoy" 2>&1) || fail "Codex invoked through PATH: $out"
+  assert_equals "$(printf '%s\n%s\n' "$SESSION_ID" "$(cat "$home/state/.lock")")" \
+    "$(cat "$home/state/.codex-park-session" 2>/dev/null)" \
+    "a bare PATH launch registers using the actual running executable"
+  pass "a bare Codex launch versions the running executable after PATH changes"
+}
+
+test_version_gate_selects_supported_numeric_releases() {
+  local home out version expected case_id=0
+  for version in 0.163.0 0.164.0 0.165.0 0.166.0 0.167.0 0.163.1 0.166.1 0.1000.0 1.0.0 2.0.1 \
+    999999999999999999999999.0.0 0.999999999999999999999999.0 \
+    0.162.999 0.99.0 0.0.0 0.163 0.166.0.1 00.166.0 0.0166.0 0.166.00 \
+    0.163.0-alpha 0.166.0-alpha.1 1.0.0-rc.1 0.166.0+build unknown ''; do
+    case_id=$((case_id + 1))
+    case "$case_id" in 1|2|3|4|5|6|7|8|9|10|11|12) expected=0 ;; *) expected=1 ;; esac
+    home=$(make_home "version-$case_id" opted-in)
     out=$(under_codex "$home" '
       printf "%s" "{\"session_id\":\"$SESSION_ID\",\"transcript_path\":\"$FM_HOME/transcript.jsonl\"}" \
         | "$PARK" --session-start; echo "session-start=$?"
+      if [ -f "$FM_HOME/state/.codex-park-session" ]; then
+        cp "$FM_HOME/state/.codex-park-session" "$FM_HOME/native-park-receipt"
+      fi
       "$PARK" --capable; echo "capable=$?"
       '"$REGISTER"'
       "$PARK" --capable; echo "registered-capable=$?"
-    ' FM_FAKE_CODEX_VERSION="$version" 2>&1)
-    assert_contains "$out" "session-start=0" "session start under codex-cli $version: $out"
-    if [ "$version" = 0.163.0 ]; then
-      assert_equals "$SESSION_ID" "$(sed -n 1p "$home/state/.codex-park-session" 2>/dev/null)" \
-        "the verified CLI's native session start must register the session"
+    ' FM_FAKE_CODEX_OUTPUT="codex-cli $version" 2>&1)
+    grep -qxF 'session-start=0' <<< "$out" || fail "session start under codex-cli $version: $out"
+    grep -qxF "capable=$expected" <<< "$out" || fail "native capability under codex-cli $version: $out"
+    grep -qxF "registered-capable=$expected" <<< "$out" || fail "seeded capability under codex-cli $version: $out"
+    if [ "$expected" = 0 ]; then
+      assert_equals "$(printf '%s\n%s\n' "$SESSION_ID" "$(cat "$home/state/.lock")")" \
+        "$(cat "$home/native-park-receipt" 2>/dev/null)" \
+        "the supported CLI's native session start must register the session"
       assert_equals "$SESSION_ID" "$(cat "$home/sessionstart-park-session")" \
-        "the verified CLI's session start must select the park"
-      assert_contains "$out" "capable=0" "a registered verified session must be capable: $out"
+        "the supported CLI's session start must select the park"
     else
+      assert_absent "$home/native-park-receipt" "an unsupported CLI must not register a native receipt"
       assert_equals "" "$(cat "$home/sessionstart-park-session")" \
-        "an unverified CLI's session start must not select the park"
-      assert_contains "$out" "capable=1" "an unverified CLI must not be capable: $out"
-      assert_contains "$out" "registered-capable=1" "an unverified CLI must not be capable even when registered: $out"
+        "an unsupported CLI's session start must not select the park"
     fi
   done
-  pass "the park is selected only for the verified codex-cli version"
+  for version in 'Codex 0.166.0' 'codex-cli v0.166.0' 'codex-cli 0.166.0 extra' $'codex-cli 0.166.0\nwarning' ''; do
+    home=$(make_home "bad-output-$case_id" opted-in)
+    case_id=$((case_id + 1))
+    out=$(under_codex "$home" "$REGISTER"'"$PARK" --capable; echo "capable=$?"' \
+      FM_FAKE_CODEX_OUTPUT="$version" 2>&1)
+    grep -qxF 'capable=1' <<< "$out" || fail "malformed output must fail closed: $out"
+  done
+  home=$(make_home failed-version opted-in)
+  out=$(under_codex "$home" "$REGISTER"'"$PARK" --capable; echo "capable=$?"' \
+    FM_FAKE_CODEX_VERSION_RC=1 2>&1)
+  grep -qxF 'capable=1' <<< "$out" || fail "a failed version command must fail closed: $out"
+  pass "the park admits numeric releases >=0.163.0 and fails closed on other version output"
 }
 
 test_single_flight_claim_admits_one_park() {
@@ -530,7 +575,8 @@ test_host_quiet_boundary_retains_the_watcher() {
 }
 
 test_unconfigured_home_keeps_the_foreground_checkpoint
-test_version_gate_selects_only_the_verified_cli
+test_path_launch_versions_the_running_codex
+test_version_gate_selects_supported_numeric_releases
 test_single_flight_claim_admits_one_park
 test_stop_rearms_after_a_delivering_park_releases_its_claim delivered 1
 test_stop_rearms_after_a_delivering_park_releases_its_claim delivering 4

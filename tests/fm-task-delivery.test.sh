@@ -155,6 +155,15 @@ EOF
   out=$(run_spawn "$home" "$fakebin" delivery-legacy-b3 "$proj" claude --mode local-only --yolo off)
   assert_contains "$out" "records no delivery contract line" "a legacy brief did not warn about its missing contract"
   assert_not_contains "$out" "delivery mismatch" "a legacy brief was treated as a mismatch"
+  printf '%s\n' '# Definition of done' 'Include the reproduction steps in the report.' \
+    > "$home/config/brief-include.md"
+  FM_HOME="$home" "$BRIEF" delivery-included-b4 proj --mode no-mistakes >/dev/null \
+    || fail "ordinary brief additions should be accepted"
+  fill_brief_subsections "$home/data/delivery-included-b4/brief.md" "Report the reproduction." "Keep the existing contract."
+  out=$(run_spawn "$home" "$fakebin" delivery-included-b4 "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "the brief says mode=no-mistakes but this spawn passed --mode direct-PR" \
+    "home additions must leave the generated delivery contract in force"
+  assert_absent "$home/state/delivery-included-b4.meta" "a mode mismatch with home additions wrote task metadata"
   pass "fm-spawn: the brief's recorded mode and the spawn's explicit mode must agree"
 }
 

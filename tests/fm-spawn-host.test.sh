@@ -209,22 +209,32 @@ test_capacity_deferral_stays_queued() {
 test_unconfirmed_result_reruns_safely() {
   local out rc=0
   make_case rerun
-  make_brief r1 --mode local-only
+  make_brief r1 --mode no-mistakes --closes 8504
   add_item r1
-  out=$(FM_FAKE_SSH_LOSE_RESULT=1 primary "$SPAWN" r1 sample --host mbp --mode local-only --yolo off \
-    --harness claude 2>&1) || rc=$?
+  out=$(primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off --harness claude 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "placement accepted a linked brief without a matching flag: $out"
+  assert_contains "$out" "closes mismatch for r1" "placement did not explain the mismatch"
+  assert_absent "$CASE/ssh.log" "a linked issue mismatch was sent to the worker host"
+
+  rc=0
+  out=$(FM_FAKE_SSH_LOSE_RESULT=1 primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off \
+    --closes 8504 --harness claude 2>&1) || rc=$?
   [ "$rc" -eq 255 ] || fail "a lost host answer did not exit 255 (rc=$rc): $out"
   assert_contains "$out" "re-run this same spawn" "the unknown outcome did not say how to repair it"
   assert_absent "$PARENT/state/r1.meta" "an unconfirmed placement left a record"
   assert_equals queued "$(row_state r1)" "an unconfirmed placement moved its backlog item"
   assert_present "$HOST_HOME/state/r1.meta" "the host did not launch before the answer was lost"
+  grep -qxF 'closes=8504' "$HOST_HOME/state/r1.meta" || fail "the worker host lost the linked issue"
+  grep -qxF 'Delivery contract: mode=no-mistakes closes=8504' "$HOST_HOME/data/r1/brief.md" \
+    || fail "the worker's generated delivery contract lost the linked issue"
   assert_equals 1 "$(new_windows)" "the host did not launch exactly one worker"
 
-  out=$(primary "$SPAWN" r1 sample --host mbp --mode local-only --yolo off --harness claude 2>&1) \
+  out=$(primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off --closes 8504 --harness claude 2>&1) \
     || fail "re-running the unconfirmed placement failed: $out"
   assert_contains "$out" "already placed" "the re-run did not reuse the host's existing worker"
   assert_equals 1 "$(new_windows)" "the re-run launched a second worker"
   assert_equals firstmate:fm-r1 "$(meta_value r1 remote_target)" "the re-run did not record the existing route"
+  assert_equals 8504 "$(meta_value r1 closes)" "the recovered parent record lost the linked issue"
   assert_equals in_flight "$(row_state r1)" "the re-run did not move the backlog item In flight"
   pass "an unconfirmed SSH placement records nothing, and re-running it records the one existing worker"
 }

@@ -5,7 +5,8 @@ It is for operators who run a remote second mate and for anyone checking its tra
 
 Remote second mates place a whole persistent Firstmate home on another SSH-reachable host.
 The primary still owns routing and supervision, while the remote home owns its own projects, backlog, and workers.
-Firstmate does not support placing an individual worker remotely or failing a remote route over to a local replacement.
+Individual ships and scouts can use [worker hosts](remote-workers.md).
+A remote second-mate route never fails over to a local replacement.
 
 ## Find a topic
 
@@ -48,9 +49,9 @@ Provisioning uses the [default readiness selection](#check-a-host); launch check
 `fm-on.sh` adds its own protections:
 
 - On every call, it also disables agent forwarding, forwarding setup, and configured `SendEnv` patterns.
-- It arms bounded SSH dead-peer detection, so a vanished host (a reboot, a dropped link) fails within a bounded window instead of hanging indefinitely.
+- It arms a bounded SSH connect timeout and dead-peer detection, so an unreachable or vanished host fails within a bounded window instead of hanging indefinitely.
 
-Its [script header](../bin/fm-on.sh) owns the keepalive defaults and environment overrides.
+Its [script header](../bin/fm-on.sh) owns the connect timeout and keepalive defaults and environment overrides.
 
 ### Remote clone and entrypoint
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--continue-from <old-id>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--continue-from <old-id>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--continue-from <old-id>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #        fm-spawn.sh <task-id> <project> {--mode <mode> --yolo <on|off>|--scout} --host <worker-host-id|local> [--branch-prefix <prefix>] [--base-branch <branch>] [--upstream-consent <scope>] [--continue-from <old-id>] [--harness <name>] [--model <name>] [--effort <level>] [--backend <name>]
@@ -62,6 +62,12 @@
 #   base_branch= in state/<id>.meta, which a relaunch reuses and later review and
 #   cleanup read; it is refused on secondmates and relaunches, and without it
 #   nothing changes.
+#   --closes is the optional issue number a no-mistakes ship fixes, stated by the
+#   caller and never inferred. It must agree with the brief's `closes=` token on
+#   the Delivery contract line (bin/fm-brief.sh --closes writes one), is recorded
+#   as closes= in state/<id>.meta, which a relaunch reuses, and is refused on
+#   scouts, secondmates, relaunches, and any delivery but no-mistakes; without it
+#   nothing changes (bin/fm-dod-lib.sh's fm_closes_valid owns the check).
 #   --continue-from <old-id> starts a fresh ship or scout that continues task
 #   <old-id> in a new thread (bin/fm-handoff.sh runs it). It
 #   reads the continuation record bin/fm-continuation-lib.sh owns at
@@ -528,7 +534,7 @@
 #   TMUX TMUX_PANE HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID
 #   CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_TAB_ID CMUX_PANEL_ID CMUX_SOCKET_PATH
 #   ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID FM_ZELLIJ_SESSION TERM_PROGRAM
-#   REX_SESSION REX_BLOCK REX_SERVER REX_BIN_DIR TERN_IDENTITY TERN_PANE
+#   REX_BLOCK REX_SERVER REX_BIN_DIR TERN_IDENTITY TERN_PANE
 #   TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET HC_SESSION
 #   HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE, plus the task
 #   marker FM_TASK_ID that ship and scout panes receive above, plus the
@@ -1135,6 +1141,8 @@ BASE_BRANCH=
 BASE_BRANCH_SET=0
 UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
+CLOSES=
+CLOSES_SET=0
 TRACEPARENT_SET=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
@@ -1198,6 +1206,10 @@ for a in "$@"; do
     upstream-consent)
       UPSTREAM_CONSENT=$a
       UPSTREAM_CONSENT_SET=1
+      ;;
+    closes)
+      CLOSES=$a
+      CLOSES_SET=1
       ;;
     traceparent)
       TRACEPARENT_ARG=$a
@@ -1278,6 +1290,11 @@ for a in "$@"; do
     BASE_BRANCH=${a#--base-branch=}
     BASE_BRANCH_SET=1
     ;;
+  --closes) want_value="closes" ;;
+  --closes=*)
+    CLOSES=${a#--closes=}
+    CLOSES_SET=1
+    ;;
   --upstream-consent) want_value="upstream-consent" ;;
   --upstream-consent=*)
     UPSTREAM_CONSENT=${a#--upstream-consent=}
@@ -1344,6 +1361,10 @@ fi
 }
 [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || [ -n "$UPSTREAM_CONSENT" ] || {
   echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
+  exit 1
+}
+[ "$CLOSES_SET" -eq 0 ] || [ -n "$CLOSES" ] || {
+  echo "error: --closes requires a positive issue number" >&2
   exit 1
 }
 [ "$TRACEPARENT_SET" -eq 0 ] || [ -n "$TRACEPARENT_ARG" ] || {
@@ -1464,6 +1485,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded upstream consent; --upstream-consent cannot override it" >&2
     exit 1
   }
+  [ "$CLOSES_SET" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded linked issue; --closes cannot override it" >&2
+    exit 1
+  }
 else
   # Delivery contract (AGENTS.md section 7). A ship task's mode and yolo are
   # firstmate's per-task decision, so they are required and closed-set validated
@@ -1507,6 +1532,7 @@ else
       }
       UPSTREAM_CONSENT=$(fm_role_scope_norm "$UPSTREAM_CONSENT")
     fi
+    fm_closes_valid "$CLOSES" "$MODE" none "fm-spawn.sh --closes" || exit 1
   else
     [ "$MODE_SET" -eq 0 ] || {
       echo "error: --mode applies only to ship spawns; a scout delivers a report and a secondmate records its own fixed posture" >&2
@@ -1526,6 +1552,10 @@ else
     }
     [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || {
       echo "error: --upstream-consent applies only to ship spawns; a scout publishes nothing and a secondmate records no delivery contract" >&2
+      exit 1
+    }
+    [ "$CLOSES_SET" -eq 0 ] || {
+      echo "error: --closes applies only to ship spawns; a scout publishes nothing and a secondmate records no delivery contract" >&2
       exit 1
     }
   fi
@@ -1653,8 +1683,14 @@ spawn_remote_secondmate() {
   fi
   case "${backend:--}" in
   -) backend=herdr ;;
-  herdr | rex) ;;
-  t3code)
+  esac
+  if ! fm_backend_capable "$backend" remote-secondmate; then
+    fm_lock_release "$registry_lock" || true
+    fm_lock_release "$SPAWN_TASK_LOCK" || true
+    echo "error: a remote secondmate runs only on the herdr, rex, or t3code backend, not '$backend'" >&2
+    return 1
+  fi
+  if [ "$backend" = t3code ]; then
     # T3 runs only claude and codex second mates; refuse here, before the
     # host is synced or sent inherited material, rather than on the host.
     case "$harness" in
@@ -1666,14 +1702,7 @@ spawn_remote_secondmate() {
       return 1
       ;;
     esac
-    ;;
-  *)
-    fm_lock_release "$registry_lock" || true
-    fm_lock_release "$SPAWN_TASK_LOCK" || true
-    echo "error: a remote secondmate runs only on the herdr, rex, or t3code backend, not '$backend'" >&2
-    return 1
-    ;;
-  esac
+  fi
   # Gate the host before anything is published or transferred, so a host that
   # cannot hold a durable endpoint refuses here rather than half-way
   # through a launch. This is also the readiness gate every liveness relaunch
@@ -1942,6 +1971,15 @@ worker_host_route_value() {  # <route> <key>
   printf '%s\n' "$1" | sed -n "s/^$2=//p" | tail -1
 }
 
+spawn_check_brief_closes() {
+  local brief=$1 contract=$2 brief_closes
+  brief_closes=$(fm_brief_delivery_field "$contract" closes)
+  if [ "$brief_closes" != "$CLOSES" ]; then
+    echo "error: closes mismatch for $ID: $brief records closes=${brief_closes:-none} but this spawn passed ${CLOSES:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
+    return 1
+  fi
+}
+
 # Stage one continuation document on the host before its spawn (header).
 spawn_worker_host_stage() {  # <handoff|report> <file>
   local which=$1 file=$2 out rc=0
@@ -1962,7 +2000,7 @@ spawn_worker_host_stage() {  # <handoff|report> <file>
 # capacity, worktree, or launch-brief step, then exit.
 spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
-  local brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
+  local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
   local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp
   local -a host_args
@@ -2059,12 +2097,14 @@ spawn_worker_host() {
   if [ "$KIND" = scout ]; then
     host_args+=(--scout)
   else
-    brief_mode=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
+    brief_contract=$(fm_brief_delivery_contract "$brief") || exit 1
+    spawn_check_brief_closes "$brief" "$brief_contract" || exit 1
+    brief_mode=$(fm_brief_delivery_field "$brief_contract" mode)
     brief_branch=$(sed -n 's/^Ship branch: //p' "$brief" | head -n 1)
-    brief_consent=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_forge=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_shape=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]shape=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_pr=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]pr=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
+    brief_consent=$(fm_brief_delivery_field "$brief_contract" upstream-consent)
+    brief_forge=$(fm_brief_delivery_field "$brief_contract" forge)
+    brief_shape=$(fm_brief_delivery_field "$brief_contract" shape)
+    brief_pr=$(fm_brief_delivery_field "$brief_contract" pr)
     if [ -n "$brief_mode" ] && [ "$brief_mode" != "$MODE" ]; then
       echo "error: delivery mismatch for $ID: the brief says mode=$brief_mode but this spawn passed --mode $MODE" >&2
       exit 1
@@ -2080,6 +2120,7 @@ spawn_worker_host() {
     host_args+=(--mode "$MODE" --yolo "$YOLO")
     [ "$BRANCH_PREFIX_SET" -eq 0 ] || host_args+=(--branch-prefix "$BRANCH_PREFIX")
     [ -z "$UPSTREAM_CONSENT" ] || host_args+=(--upstream-consent "$UPSTREAM_CONSENT")
+    [ -z "$CLOSES" ] || host_args+=(--closes "$CLOSES")
     [ -z "$brief_forge" ] || [ "$brief_forge" = none ] || host_args+=(--forge "$brief_forge")
     [ -z "$brief_shape" ] || host_args+=(--shape "$brief_shape")
     [ -z "$brief_pr" ] || [ "$brief_pr" = auto ] || host_args+=(--pr "$brief_pr")
@@ -2135,6 +2176,10 @@ spawn_worker_host() {
       [ "$(fm_meta_get "$meta" remote_root)" != "$WORKER_HOST_ROOT" ] ||
       [ "$(fm_meta_get "$meta" remote_home)" != "$WORKER_HOST_HOME" ]; then
       echo "error: task $ID has an incomplete or changed worker host route; refusing placement recovery" >&2
+      exit 1
+    fi
+    if [ "$(fm_meta_get "$meta" closes)" != "$CLOSES" ]; then
+      echo "error: task $ID already has a worker host record with a different linked issue; refusing placement recovery" >&2
       exit 1
     fi
   fi
@@ -2210,6 +2255,7 @@ spawn_worker_host() {
   [ -z "$harness" ] || [ "$route_harness" = "$harness" ] || value="harness"
   if [ "$KIND" = ship ]; then
     [ "$(worker_host_route_value "$out" mode)" = "$MODE" ] && [ "$(worker_host_route_value "$out" yolo)" = "$YOLO" ] || value="delivery"
+    [ "$(worker_host_route_value "$out" closes)" = "$CLOSES" ] || value="linked issue"
   fi
   [ -z "$existing_target" ] || [ "$existing_target" = "$route_target" ] || value="existing endpoint"
   for key in "$route_backend" "$route_target" "$route_worktree" "$route_project" "$route_harness" \
@@ -2234,6 +2280,7 @@ spawn_worker_host() {
         echo "yolo=$YOLO"
         echo "branch=$route_branch"
         [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+        [ -z "$CLOSES" ] || echo "closes=$CLOSES"
       fi
       [ -z "$route_base" ] || echo "base_branch=$route_base"
       echo "model=$route_model"
@@ -3234,24 +3281,8 @@ if [ "$RELAUNCH" -eq 0 ]; then
   fi
   fm_backend_validate_spawn "$BACKEND" || exit 1
   fm_backend_source "$BACKEND" || exit 1
-  if [ "$BACKEND" = orca ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=orca does not support --secondmate spawns yet" >&2
-    exit 1
-  fi
-  if [ "$BACKEND" = cmux ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=cmux does not support --secondmate spawns yet" >&2
-    exit 1
-  fi
-  if [ "$BACKEND" = paseo ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=paseo does not support --secondmate spawns yet" >&2
-    exit 1
-  fi
-  if [ "$BACKEND" = tern ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=tern does not support --secondmate spawns yet" >&2
-    exit 1
-  fi
-  if [ "$BACKEND" = hc ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=hc does not support --secondmate spawns yet" >&2
+  if [ "$KIND" = secondmate ] && ! fm_backend_capable "$BACKEND" secondmate; then
+    echo "error: backend=$BACKEND does not support --secondmate spawns yet" >&2
     exit 1
   fi
   fm_backend_runtime_check "$BACKEND" || exit 1
@@ -3331,7 +3362,8 @@ if [ "$RELAUNCH" -eq 1 ]; then
   fm_backend_source "$BACKEND" || exit 1
   # A relaunch must PROVE the previous agent is gone before it launches another
   # one into the same endpoint, and only a backend with a recovery-grade
-  # classifier can (bin/fm-control-lib.sh owns that capability table).
+  # classifier can (its state-verified answer in bin/fm-backend.sh's
+  # capability table).
   fm_control_backend_state_verified "$BACKEND" || {
     echo "error: backend '$BACKEND' has no recovery-grade agent-state classifier, so a relaunch cannot prove the previous agent exited; refusing rather than risking two agents in one endpoint" >&2
     exit 1
@@ -3415,6 +3447,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
+  CLOSES=$(fm_meta_get "$RELAUNCH_META" closes)
   if [ "$KIND" = ship ]; then
     BRANCH=$(fm_meta_get "$RELAUNCH_META" branch)
     [ -n "$BRANCH" ] || BRANCH="fm/$ID"
@@ -5393,8 +5426,9 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_FORGE" ] || STANDING_FORGE=none
   STANDING_MODE=$("$FM_ROOT/bin/fm-project-mode.sh" --raw "$PROJ_NAME" 2>/dev/null | cut -d' ' -f1) || STANDING_MODE=
-  BRIEF_MODE=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
-  BRIEF_FORGE=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_CONTRACT=$(fm_brief_delivery_contract "$SOURCE_BRIEF") || exit 1
+  BRIEF_MODE=$(fm_brief_delivery_field "$BRIEF_CONTRACT" mode)
+  BRIEF_FORGE=$(fm_brief_delivery_field "$BRIEF_CONTRACT" forge)
   [ -n "$BRIEF_FORGE" ] || BRIEF_FORGE=none
   BRIEF_BRANCH=$(sed -n 's/^Ship branch: //p' "$BRIEF" | head -n 1)
   if [ -n "$BRIEF_BRANCH" ]; then
@@ -5425,11 +5459,13 @@ if [ "$KIND" = ship ]; then
   # as an upstream-consent= token on that same line; like mode and forge, the
   # brief and the spawn flag must agree so the worker's contract and the task
   # record carry the same authority.
-  BRIEF_CONSENT=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_CONSENT=$(fm_brief_delivery_field "$BRIEF_CONTRACT" upstream-consent)
   if [ "$BRIEF_CONSENT" != "$UPSTREAM_CONSENT" ]; then
     echo "error: upstream-consent mismatch for $ID: $BRIEF records upstream-consent=${BRIEF_CONSENT:-none} but this spawn passed ${UPSTREAM_CONSENT:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
     exit 1
   fi
+  spawn_check_brief_closes "$SOURCE_BRIEF" "$BRIEF_CONTRACT" || exit 1
+  fm_closes_valid "$CLOSES" "$MODE" "$BRIEF_FORGE" "fm-spawn.sh --closes" || exit 1
   # The registered forge is the captain's confirmed binding (bin/fm-project-mode.sh)
   # and is never inferred here from a remote, host, or protocol. A brief that
   # disagrees with it would tell the worker to open a pull request a Gerrit
@@ -5454,7 +5490,7 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_PR" ] || STANDING_PR=auto
   [ "$MODE" = no-mistakes ] || STANDING_PR=auto
-  BRIEF_PR=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]pr=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_PR=$(fm_brief_delivery_field "$BRIEF_CONTRACT" pr)
   [ -n "$BRIEF_PR" ] || BRIEF_PR=auto
   if [ "$BRIEF_PR" != "$STANDING_PR" ]; then
     pr_scaffold="fm-brief.sh $ID $PROJ_NAME --mode $MODE"
@@ -8444,7 +8480,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent forge backup_remote backup_prefix model effort opencode_version account account_provider gh_account omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id t3_instance t3_instance_basis tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version account account_provider gh_account omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id t3_instance t3_instance_basis tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -8471,6 +8507,7 @@ preserve_relaunch_meta() {
   # A relaunch keeps the recorded value through preserve_relaunch_meta.
   [ "$RELAUNCH" -eq 1 ] || [ -z "$CONTINUE_FROM" ] || echo "continued_from=$CONTINUE_FROM"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+  [ -z "$CLOSES" ] || echo "closes=$CLOSES"
   # Read by bin/fm-dod-lib.sh's ready-report gate; absent on every other forge.
   [ "$EXTERNAL_REVIEW" = 0 ] || echo "forge=external"
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || echo "backup_remote=$EXTERNAL_BACKUP_REMOTE"
@@ -9083,7 +9120,7 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     TMPDIR TMP TEMP GOTMPDIR TMUX TMUX_PANE HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH \
     HERDR_PANE_ID CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_TAB_ID CMUX_PANEL_ID \
     CMUX_SOCKET_PATH ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID FM_ZELLIJ_SESSION \
-    TERM_PROGRAM REX_SESSION REX_BLOCK REX_SERVER REX_BIN_DIR \
+    TERM_PROGRAM REX_BLOCK REX_SERVER REX_BIN_DIR \
     TERN_IDENTITY TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET \
     HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE \
     FM_TASK_ID COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \

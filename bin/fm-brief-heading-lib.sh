@@ -11,14 +11,19 @@
 # Parse an exact ATX heading outside fenced blocks. Body mode prints through
 # the next unfenced heading at the same or a higher level; present mode reports
 # whether the heading exists.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present>
-  local file=$1 heading=$2 mode=$3 input=$1
+# Last-first-line mode takes the last matching heading whose first nonblank
+# body line starts with the supplied prefix. This lets the generated ship
+# contract supersede a scout's earlier contract while ignoring fenced examples.
+# Fence-close mode emits the closing marker needed before appending a section
+# to a brief with an open fence.
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close> [prefix]
+  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
-    [ -f "$file" ] || { [ "$mode" = body ]; return; }
+    [ -f "$file" ] || { [ "$mode" != present ]; return; }
   fi
-  awk -v heading="$heading" -v mode="$mode" '
+  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" '
     BEGIN {
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
@@ -50,7 +55,8 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present>
         }
       }
 
-      if (!found && !was_fenced && line == heading) {
+      if (mode == "fence-close") next
+      if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
         grab = 1
@@ -58,17 +64,35 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present>
       }
       if (mode == "present" || !grab) next
       if (is_fence || was_fenced) {
+        if (mode == "last-first-line") {
+          if (is_fence && !was_fenced) grab = 0
+          next
+        }
         print line
         next
       }
 
       level = 0
       while (substr(scan, level + 1, 1) == "#") level++
-      if (level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/) exit
-      print line
+      if (level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/) {
+        if (mode != "last-first-line") exit
+        grab = 0
+        next
+      }
+      if (mode == "last-first-line") {
+        if (line ~ /[^[:space:]]/) {
+          if (index(line, prefix) == 1) first = line
+          grab = 0
+        }
+      } else print line
     }
     END {
+      if (mode == "fence-close" && fenced) {
+        for (i = 0; i < fence_len; i++) printf "%s", fence_marker
+        printf "\n"
+      }
       if (mode == "present" && !found) exit 1
+      if (mode == "last-first-line" && first != "") print first
     }
   ' "$input"
 }

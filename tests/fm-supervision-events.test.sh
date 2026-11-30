@@ -20,15 +20,18 @@ mkdir -p "$STATE_DIR"
 # lock/loop, so only the functions load.
 export FM_STATE_OVERRIDE="$STATE_DIR"
 export FM_ROOT_OVERRIDE="$ROOT"
+export FM_POLL=8 FM_GUARD_GRACE=10 FM_WATCHER_STALE_GRACE=10
+unset FM_WATCHER_CHECKPOINT_SECS
 # Production modules are independently linted canonical roots. Keep this test's
 # ShellCheck context local while preserving its unchanged runtime source path.
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-watch.sh"
 
-# Overrides: capture wake reasons and neutralize real sleeps (POLL is 15s).
+# Overrides: capture wake reasons and neutralize real sleeps.
 WAKE_LOG="$TMP/wakes"
 SLEEP_LOG="$TMP/sleeps"
 wake() { printf '%s\n' "$1" >> "$WAKE_LOG"; return 0; }
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 sleep() { printf 'SLEEP\n' >> "$SLEEP_LOG"; }
 
 reset_state() {
@@ -141,9 +144,9 @@ pass "event_wait_or_sleep: herdr keeps the push wait in a mixed home; T3's wait 
 
 reset_state
 fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
-CAP_CALLS=0
+: > "$TMP/cap-calls"
 # shellcheck disable=SC2329 # Runtime overrides called by the isolated watcher.
-fm_backend_events_capable() { CAP_CALLS=$((CAP_CALLS + 1)); return 0; }
+fm_backend_events_capable() { printf 'probe\n' >> "$TMP/cap-calls"; }
 # shellcheck disable=SC2329 # Runtime overrides called by the isolated watcher.
 fm_backend_wait_transition() {
   # The wait runs in its own process, so record what it saw for the assertion.
@@ -153,17 +156,29 @@ fm_backend_wait_transition() {
 : > "$TMP/wtcalls"
 event_wait_or_sleep
 event_wait_or_sleep
-[ "$CAP_CALLS" = 1 ] || fail "capability probe must be memoized across waits, got $CAP_CALLS calls"
+assert_equals probe "$(cat "$TMP/cap-calls")" "the capability probe must be memoized across waits"
 [ "$(cat "$TMP/wtcalls")" = $'1\n1' ] || fail "cached capability verdict was not passed to each wait, got: $(cat "$TMP/wtcalls")"
 pass "event_wait_or_sleep: one cached capability probe owns validation across bounded waits"
+
+reset_state
+fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_wait_transition() { mkrec wG:pQ blocked; printf '\n'; }
+event_wait_or_sleep
+assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deliver an actionable native record"
 
 # --- event_wait_or_sleep: a tmux-only home never runs the event path ----------
 
 reset_state
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+mktemp() { printf 'mktemp\n' >> "$TMP/event-setup"; command mktemp "$@"; }
+event_wait_or_sleep
+assert_absent "$TMP/event-setup" "an empty home must never allocate native wait resources"
 fm_write_meta "$STATE_DIR/tk4.meta" "window=fmses:fm-tk4" "kind=ship"   # no backend= -> tmux
 # shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_wait_transition() { printf 'CALLED\n' > "$TMP/wtcalled"; return 1; }
 event_wait_or_sleep
+assert_absent "$TMP/event-setup" "a tmux-only home must never allocate native wait resources"
 [ ! -e "$TMP/wtcalled" ] || fail "a tmux-only home must never invoke the event wait path"
 grep -q 'SLEEP' "$SLEEP_LOG" || fail "a tmux-only home must sleep POLL exactly as before"
 pass "event_wait_or_sleep: a home with no push-capable window is inert (sleeps POLL, never touches the event path)"
@@ -180,9 +195,145 @@ fm_backend_wait_transition() { printf 'WT\n' >> "$TMP/wtcalls"; return 2; }
 : > "$TMP/wtcalls"
 event_wait_or_sleep   # fails=1
 event_wait_or_sleep   # fails=2 -> disable
+rm -f "$TMP/event-setup"
 event_wait_or_sleep   # disabled: sleeps without calling wait_transition
+assert_absent "$TMP/event-setup" "a disabled event path must never allocate native wait resources"
+unset -f mktemp
 WTN=$(wc -l < "$TMP/wtcalls" | tr -d '[:space:]')
 [ "$WTN" = 2 ] || fail "after EVENT_CAP_FAIL_MAX connect failures the event path must be disabled for the process (expected 2 wait_transition calls, got $WTN)"
 pass "event_wait_or_sleep: consecutive event-path failures disable the fast-path and revert to pure polling (fail-closed)"
+
+assert_terminal_wait_fits_grace() {
+  assert_equals 8 "$1" "the terminal wait should keep the requested eight-second poll"
+  [ $((SECONDS - WATCHER_BEAT_AT + 8)) -lt 10 ] || fail "the terminal wait can outlive the beacon"
+}
+
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+sleep() {
+  case "$1" in 0.01) command sleep "$@"; return ;; esac
+  assert_terminal_wait_fits_grace "$1"
+  printf 'sleep\n' >> "$SLEEP_LOG"
+}
+
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_wait_transition() {
+  assert_terminal_wait_fits_grace "$3"
+  printf 'native\n' >> "$SLEEP_LOG"
+  command sleep 3
+  return 2
+}
+
+reset_state
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals sleep "$(cat "$SLEEP_LOG")" "a plain poll must get a fresh enough beacon"
+
+fm_write_meta "$STATE_DIR/tk5.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_events_capable() { return 1; }
+: > "$SLEEP_LOG"
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals sleep "$(cat "$SLEEP_LOG")" "an unsupported event path must get a fresh enough beacon"
+
+_event_cap_key=""
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_events_capable() { return 0; }
+: > "$SLEEP_LOG"
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals $'native\nsleep' "$(cat "$SLEEP_LOG")" "the native wait and fallback sleep need separate reservations"
+pass "event_wait_or_sleep reserves beacon grace at every blocking wait"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+WATCHER_WAIT_SECS=3
+WATCHER_WAIT_RESERVE=3
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_events_capable() { command sleep 1; }
+fm_backend_wait_transition() {
+  printf '%s\n' "$3" >> "$TMP/wtcalls"
+  command sleep 8
+}
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "adapter setup and waiting ran beyond the shared three-second deadline"
+[ "$(cat "$TMP/wtcalls")" -lt 3 ] || fail "the capability probe consumed none of the native wait budget"
+assert_equals 0 "$_event_cap_fails" "a deadline cut must not count as a native adapter refusal"
+[ ! -s "$SLEEP_LOG" ] || fail "an expired native wait slept a second poll interval"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_events_capable() { command sleep 8; }
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "a capability probe held the watcher past the shared deadline"
+assert_absent "$TMP/wtcalls" "an expired capability probe proceeded to wait"
+
+reset_state
+fm_write_meta "$STATE_DIR/short.meta" "window=0a1b-c2:3d4e-f5" "backend=rex" "kind=ship"
+WATCHER_WAIT_SECS=0.5
+WATCHER_WAIT_RESERVE=1
+sleep() { printf '%s\n' "$1" >> "$SLEEP_LOG"; }
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+fm_backend_events_capable() { printf 'unexpected probe\n' >> "$TMP/wtcalls"; }
+event_wait_or_sleep
+assert_equals 0.5 "$(cat "$SLEEP_LOG")" "a fractional interval must use polling when Rex requires a whole second"
+assert_absent "$TMP/wtcalls" "a fractional interval reached the Rex capability or wait adapter"
+assert_equals 0 "$_event_cap_fails" "an unsupported timeout must not count as an event failure"
+
+mkdir -p "$TMP/wait-tools"
+real_sleep=$(type -P sleep)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' \
+  "$TMP/sleep-processes" "$real_sleep" > "$TMP/wait-tools/sleep"
+chmod +x "$TMP/wait-tools/sleep"
+export PATH="$TMP/wait-tools:$PATH"
+
+WATCHER_WAIT_SECS=2
+WATCHER_WAIT_RESERVE=2
+for frame in complete partial nonactionable; do
+  reset_state
+  fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+  # shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+  fm_backend_events_capable() { return 0; }
+  fm_backend_wait_transition() {
+    case "$frame" in
+      complete) mkrec wG:pQ blocked; printf '\n' ;;
+      partial) mkrec wG:pQ blocked ;;
+      nonactionable) mkrec wG:pQ working; printf '\n' ;;
+    esac
+    command sleep 8
+  }
+  event_wait_or_sleep
+  if [ "$frame" = complete ]; then
+    assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "deadline cleanup lost a complete actionable transition"
+  else
+    assert_absent "$STATE_DIR/.wake-queue" "deadline cleanup delivered a $frame transition"
+  fi
+done
+assert_no_grep '0.05' "$TMP/sleep-processes" "native waiting must not spawn periodic sleep processes"
+
+# shellcheck disable=SC2034 # Read by the sourced watcher.
+WATCHER_WAIT_SECS=3
+# shellcheck disable=SC2034 # Read by the sourced watcher.
+WATCHER_WAIT_RESERVE=3
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
+recorded_windows() { command sleep 8; }
+: > "$SLEEP_LOG"
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "window enumeration held the watcher past the shared deadline"
+assert_equals 3 "$(cat "$SLEEP_LOG")" "expired window discovery must fall back to polling"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=fm-slow" "backend=t3code" "t3_thread_id=mcp:thread-slow" "kind=ship"
+recorded_windows() { printf 'mcp:thread-slow\t%s\n' "$STATE_DIR/slow.meta"; }
+fm_backend_event_session() { command sleep 3; printf 'mcp\n'; }
+fm_backend_events_capable() { printf 'unexpected probe\n' >> "$TMP/wtcalls"; }
+event_wait_or_sleep
+assert_equals 3 "$(cat "$SLEEP_LOG")" "expired backend selection must fall back to polling"
+assert_absent "$TMP/wtcalls" "expired backend selection must skip the capability probe"
+pass "native window discovery and backend selection fall back to polling at the deadline"
 
 echo "# fm-supervision-events.test.sh: all assertions passed"
