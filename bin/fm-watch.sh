@@ -413,18 +413,18 @@ watcher_coalesce_signals() {
   local duration=$SIGNAL_GRACE whole fraction slice=$WATCHER_CHECKPOINT_LIMIT sleep_secs reserve
   local duration_pattern='^([0-9]*)(\.[0-9]+)?$'
   if ! [[ "$duration" =~ $duration_pattern ]]; then
-    duration=$(LC_ALL=C perl -MPOSIX=strtod -e '
-      my $raw = $ARGV[0];
-      my %scale = (s => 1, m => 60, h => 3600, d => 86400);
-      my $factor = $raw =~ s/([smhd])\z// ? $scale{$1} : 1;
-      my ($seconds, $unparsed) = strtod($raw);
-      exit 1 if !defined($seconds) || $unparsed;
-      $seconds *= $factor;
-      exit 1 unless $seconds >= 0 && $seconds < 2 ** 63;
-      my $decimal = sprintf "%.15f", $seconds;
-      $decimal =~ s/\.?0+\z//;
-      print $decimal;
-    ' -- "$duration") || return 1
+    duration=$(LC_ALL=C awk -v duration="$duration" '
+      BEGIN {
+        if (duration !~ /^\+?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?[smhd]?$/) exit 1
+        scale["s"] = 1; scale["m"] = 60; scale["h"] = 3600; scale["d"] = 86400
+        unit = substr(duration, length(duration), 1)
+        if (unit in scale) duration = substr(duration, 1, length(duration) - 1) * scale[unit]
+        if (duration + 0 >= 2 ^ 63) exit 1
+        decimal = sprintf("%.15f", duration + 0)
+        sub(/\.?0+$/, "", decimal)
+        print decimal
+      }
+    ') || return 1
     [[ "$duration" =~ $duration_pattern ]] || return 1
   fi
   whole=$((10#${BASH_REMATCH[1]:-0}))
@@ -3862,9 +3862,38 @@ watcher_poll_sleep() {
 }
 
 watcher_native_wait() {
-  local deadline=$1 w b session first_backend="" first_session="" key ok remaining timeout
+  local deadline=$1 first_backend=$2 first_session=$3 timeout=$4 ok remaining
+  shift 4
+  ok=$_event_cap_ok
+  if [ "$_event_cap_key" != "$first_backend:$first_session" ]; then
+    if fm_backend_events_capable "$first_backend" "$first_session" >/dev/null; then
+      ok=1
+    else
+      ok=0
+    fi
+  fi
+  printf '%s %s:%s\n' "$ok" "$first_backend" "$first_session"
+  [ "$ok" = 1 ] || return 3
+  remaining=$((deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || return 124
+  [ "$remaining" -ge "$WATCHER_WAIT_RESERVE" ] || timeout=$remaining
+  FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 \
+    fm_backend_wait_transition "$first_backend" "$first_session" "$timeout" "$STATE" "$@"
+}
+
+event_wait_or_sleep() {
+  local bound=$((WATCHER_CHECKPOINT_GRACE - 2)) deadline header key ok rec rc=0
+  local w b session first_backend="" first_session="" timeout remaining
   local windows=() t3_windows=()
-  while IFS= read -r w; do
+  local transition_shape=$'^[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*\t[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*$'
+  if [ "$bound" -le 0 ] || [ "$WATCHER_WAIT_RESERVE" -le 0 ]; then
+    watcher_poll_sleep
+    return
+  fi
+  [ "$bound" -le "$WATCHER_WAIT_RESERVE" ] || bound=$WATCHER_WAIT_RESERVE
+  watcher_checkpoint "$((bound + 1))"
+  deadline=$((SECONDS + bound))
+  while remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ] && IFS= read -r -t "$remaining" w; do
     b=$(window_backend "$w")
     fm_backend_has_push "$b" || continue
     # Secondmate endpoints are supervised via status writes, not pane/agent
@@ -3888,53 +3917,36 @@ watcher_native_wait() {
     fi
     windows+=("$w")
   done < <(recorded_windows)
+  [ "$SECONDS" -lt "$deadline" ] || return 0
   if [ "${#windows[@]}" -eq 0 ] && [ "${#t3_windows[@]}" -gt 0 ]; then
     first_backend=t3code
     first_session=$(fm_backend_event_session t3code "${t3_windows[0]}")
     windows=("${t3_windows[@]}")
   fi
 
-  [ "${#windows[@]}" -gt 0 ] || return 3
-  timeout=$WATCHER_WAIT_SECS
-  if [ "$first_backend" = rex ]; then
-    case "$timeout" in ''|*[!0-9]*|0) return 3 ;; esac
-  fi
-
-  key="$first_backend:$first_session"
-  ok=$_event_cap_ok
-  if [ "$_event_cap_key" != "$key" ]; then
-    if fm_backend_events_capable "$first_backend" "$first_session" >/dev/null; then
-      ok=1
-    else
-      ok=0
-    fi
-  fi
-  printf '%s %s\n' "$ok" "$key"
-  [ "$ok" = 1 ] || return 3
-  remaining=$((deadline - SECONDS))
-  [ "$remaining" -gt 0 ] || return 124
-  [ "$remaining" -ge "$WATCHER_WAIT_RESERVE" ] || timeout=$remaining
-  FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 \
-    fm_backend_wait_transition "$first_backend" "$first_session" "$timeout" "$STATE" "${windows[@]}"
-}
-
-event_wait_or_sleep() {
-  local bound=$((WATCHER_CHECKPOINT_GRACE - 2)) deadline header key ok rec rc=0
-  local transition_shape=$'^[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*\t[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*$'
-  if [ "$bound" -le 0 ] || [ "$WATCHER_WAIT_RESERVE" -le 0 ]; then
+  if [ "${#windows[@]}" -eq 0 ]; then
     watcher_poll_sleep
     return
   fi
-  [ "$bound" -le "$WATCHER_WAIT_RESERVE" ] || bound=$WATCHER_WAIT_RESERVE
-  watcher_checkpoint "$((bound + 1))"
-  deadline=$((SECONDS + bound))
+  timeout=$WATCHER_WAIT_SECS
+  if [ "$first_backend" = rex ]; then
+    case "$timeout" in ''|*[!0-9]*|0) watcher_poll_sleep; return ;; esac
+  fi
+
+  key="$first_backend:$first_session"
+  if [ "$_event_cap_key" = "$key" ] && [ "$_event_cap_ok" = 0 ]; then
+    watcher_poll_sleep
+    return
+  fi
+  [ "$SECONDS" -lt "$deadline" ] || return 0
   fm_wait_tmp_cleanup
   if ! WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX"); then
     watcher_poll_sleep
     return
   fi
   TMPDIR=$WATCHER_WAIT_TMP \
-    watcher_waited "$deadline" watcher_native_wait "$deadline" || rc=$?
+    watcher_waited "$deadline" watcher_native_wait "$deadline" \
+      "$first_backend" "$first_session" "$timeout" "${windows[@]}" || rc=$?
   fm_wait_tmp_cleanup
 
   header=${WATCHER_CAPTURE%%$'\n'*}
@@ -4771,7 +4783,7 @@ EOF
   reconcile_overdue_pauses
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
-    watcher_coalesce_signals
+    watcher_coalesce_signals || echo "watcher: could not coalesce signals with FM_SIGNAL_GRACE=$SIGNAL_GRACE" >&2
     reconcile_overdue_pauses
     pending=$(printf '%s\n%s' "$pending" "$(scan_signals)")
     # The final coalesced signal set is the watcher-carried status-change

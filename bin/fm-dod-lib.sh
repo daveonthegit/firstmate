@@ -276,10 +276,22 @@ fm_closes_valid() {  # <issue> <mode> <forge> <caller>
   return 0
 }
 
-fm_brief_closes() {
-  fm_brief_heading_body "$1" "# Definition of done" \
-    | awk 'NF && !seen++ && /^Delivery contract: mode=/ { print }' \
-    | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]closes=\([^ ]*\).*$/\1/p'
+fm_brief_delivery_contract() {  # <brief>
+  local line
+  line=$(fm_brief_heading_parse "$1" "# Definition of done" last-first-line) || return
+  case "$line" in
+    "Delivery contract: mode="*) printf '%s\n' "${line#Delivery contract: }" ;;
+  esac
+}
+
+fm_brief_delivery_field() {  # <contract> <field>
+  local contract=" $1 "
+  case "$contract" in
+    *" $2="*)
+      contract=${contract#*" $2="}
+      printf '%s\n' "${contract%% *}"
+      ;;
+  esac
 }
 
 # The task branch prefix: <branch> with its trailing <task-id> removed, or

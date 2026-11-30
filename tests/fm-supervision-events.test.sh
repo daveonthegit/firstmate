@@ -168,10 +168,14 @@ assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deli
 # --- event_wait_or_sleep: a tmux-only home never runs the event path ----------
 
 reset_state
+mktemp() { printf 'mktemp\n' >> "$TMP/event-setup"; command mktemp "$@"; }
+event_wait_or_sleep
+assert_absent "$TMP/event-setup" "an empty home must never allocate native wait resources"
 fm_write_meta "$STATE_DIR/tk4.meta" "window=fmses:fm-tk4" "kind=ship"   # no backend= -> tmux
 # shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_wait_transition() { printf 'CALLED\n' > "$TMP/wtcalled"; return 1; }
 event_wait_or_sleep
+assert_absent "$TMP/event-setup" "a tmux-only home must never allocate native wait resources"
 [ ! -e "$TMP/wtcalled" ] || fail "a tmux-only home must never invoke the event wait path"
 grep -q 'SLEEP' "$SLEEP_LOG" || fail "a tmux-only home must sleep POLL exactly as before"
 pass "event_wait_or_sleep: a home with no push-capable window is inert (sleeps POLL, never touches the event path)"
@@ -188,7 +192,10 @@ fm_backend_wait_transition() { printf 'WT\n' >> "$TMP/wtcalls"; return 2; }
 : > "$TMP/wtcalls"
 event_wait_or_sleep   # fails=1
 event_wait_or_sleep   # fails=2 -> disable
+rm -f "$TMP/event-setup"
 event_wait_or_sleep   # disabled: sleeps without calling wait_transition
+assert_absent "$TMP/event-setup" "a disabled event path must never allocate native wait resources"
+unset -f mktemp
 WTN=$(wc -l < "$TMP/wtcalls" | tr -d '[:space:]')
 [ "$WTN" = 2 ] || fail "after EVENT_CAP_FAIL_MAX connect failures the event path must be disabled for the process (expected 2 wait_transition calls, got $WTN)"
 pass "event_wait_or_sleep: consecutive event-path failures disable the fast-path and revert to pure polling (fail-closed)"

@@ -307,7 +307,7 @@ target_preflight() {
 # --- request ----------------------------------------------------------------
 
 request_preflight() {
-  local kind branch forge open copy
+  local kind branch forge open copy contract
   [ -f "$META" ] || die "task $ID has no record at $META"
   kind=$(meta_get "$META" kind)
   case "${kind:-ship}" in
@@ -318,7 +318,8 @@ request_preflight() {
   if [ "${kind:-ship}" = ship ]; then
     [ -z "$(meta_get "$META" pr)" ] ||
       die "task $ID already has a pull request ($(meta_get "$META" pr)); H1 only continues work that has not reached one"
-    forge=$(sed -n 's/^Delivery contract: .* forge=\([^ ]*\).*$/\1/p' "$DATA/$ID/brief.md" 2>/dev/null | head -n 1)
+    contract=$(fm_brief_delivery_contract "$DATA/$ID/brief.md") || die "could not read the delivery contract for $ID"
+    forge=$(fm_brief_delivery_field "$contract" forge)
     [ -z "$(meta_get "$META" forge)" ] || forge=$(meta_get "$META" forge)
     case "$forge" in
       gerrit|external) die "task $ID publishes through forge=$forge, whose push rules H1 does not handle" ;;
@@ -524,13 +525,14 @@ write_handoff_doc() {
 }
 
 scaffold_brief() {
-  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base
+  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract
   local -a args
   closes=$(request_get closes)
   if [ -e "$brief" ]; then
     fm_brief_continued_from "$brief" | grep -qxF -- "$ID" ||
       die "$brief exists but does not continue $ID"
-    [ "$(fm_brief_closes "$brief")" = "$closes" ] ||
+    contract=$(fm_brief_delivery_contract "$brief") || die "could not read the delivery contract for $NEW_ID"
+    [ "$(fm_brief_delivery_field "$contract" closes)" = "$closes" ] ||
       die "$brief has a different linked issue from the hand-off request; correct its delivery contract before retrying"
     return 0
   fi
@@ -547,8 +549,9 @@ scaffold_brief() {
     branch=$(meta_get "$META" branch)
     prefix=$(fm_ship_branch_prefix "$branch" "$ID")
     [ "$prefix$ID" = "$branch" ] || die "task $ID's branch $branch does not end in its id, so the continuation's branch prefix is unknown"
-    forge=$(sed -n 's/^Delivery contract: .* forge=\([^ ]*\).*$/\1/p' "$old_brief" | head -n 1)
-    pr=$(sed -n 's/^Delivery contract: .* pr=\([^ ]*\).*$/\1/p' "$old_brief" | head -n 1)
+    contract=$(fm_brief_delivery_contract "$old_brief") || die "could not read the delivery contract for $ID"
+    forge=$(fm_brief_delivery_field "$contract" forge)
+    pr=$(fm_brief_delivery_field "$contract" pr)
     consent=$(meta_get "$META" upstream_consent)
     args+=(--mode "$mode" --branch-prefix "$prefix")
     [ ! -d "$project" ] || args+=(--project "$project")

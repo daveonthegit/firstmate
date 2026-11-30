@@ -159,6 +159,8 @@ test_signal_coalescing_keeps_beacon_fresh() {
   CASE_DIR=$(make_case signal-coalescing)
   state="$CASE_DIR/state"
   fakebin="$CASE_DIR/fakebin"
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$fakebin/perl"
+  chmod +x "$fakebin/perl"
   printf 'window=sb:fm-w1\nkind=ship\n' > "$state/w1.meta"
   printf 'done: coalescing fixture finished\n' > "$state/w1.status"
   started=$(date +%s)

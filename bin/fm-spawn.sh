@@ -1972,8 +1972,8 @@ worker_host_route_value() {  # <route> <key>
 }
 
 spawn_check_brief_closes() {
-  local brief=$1 brief_closes
-  brief_closes=$(fm_brief_closes "$brief")
+  local brief=$1 contract=$2 brief_closes
+  brief_closes=$(fm_brief_delivery_field "$contract" closes)
   if [ "$brief_closes" != "$CLOSES" ]; then
     echo "error: closes mismatch for $ID: $brief records closes=${brief_closes:-none} but this spawn passed ${CLOSES:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
     return 1
@@ -2000,7 +2000,7 @@ spawn_worker_host_stage() {  # <handoff|report> <file>
 # capacity, worktree, or launch-brief step, then exit.
 spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
-  local brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
+  local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
   local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp
   local -a host_args
@@ -2097,13 +2097,14 @@ spawn_worker_host() {
   if [ "$KIND" = scout ]; then
     host_args+=(--scout)
   else
-    spawn_check_brief_closes "$brief" || exit 1
-    brief_mode=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
+    brief_contract=$(fm_brief_delivery_contract "$brief") || exit 1
+    spawn_check_brief_closes "$brief" "$brief_contract" || exit 1
+    brief_mode=$(fm_brief_delivery_field "$brief_contract" mode)
     brief_branch=$(sed -n 's/^Ship branch: //p' "$brief" | head -n 1)
-    brief_consent=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_forge=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_shape=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]shape=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
-    brief_pr=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]pr=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
+    brief_consent=$(fm_brief_delivery_field "$brief_contract" upstream-consent)
+    brief_forge=$(fm_brief_delivery_field "$brief_contract" forge)
+    brief_shape=$(fm_brief_delivery_field "$brief_contract" shape)
+    brief_pr=$(fm_brief_delivery_field "$brief_contract" pr)
     if [ -n "$brief_mode" ] && [ "$brief_mode" != "$MODE" ]; then
       echo "error: delivery mismatch for $ID: the brief says mode=$brief_mode but this spawn passed --mode $MODE" >&2
       exit 1
@@ -5425,8 +5426,9 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_FORGE" ] || STANDING_FORGE=none
   STANDING_MODE=$("$FM_ROOT/bin/fm-project-mode.sh" --raw "$PROJ_NAME" 2>/dev/null | cut -d' ' -f1) || STANDING_MODE=
-  BRIEF_MODE=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
-  BRIEF_FORGE=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_CONTRACT=$(fm_brief_delivery_contract "$SOURCE_BRIEF") || exit 1
+  BRIEF_MODE=$(fm_brief_delivery_field "$BRIEF_CONTRACT" mode)
+  BRIEF_FORGE=$(fm_brief_delivery_field "$BRIEF_CONTRACT" forge)
   [ -n "$BRIEF_FORGE" ] || BRIEF_FORGE=none
   BRIEF_BRANCH=$(sed -n 's/^Ship branch: //p' "$BRIEF" | head -n 1)
   if [ -n "$BRIEF_BRANCH" ]; then
@@ -5457,12 +5459,12 @@ if [ "$KIND" = ship ]; then
   # as an upstream-consent= token on that same line; like mode and forge, the
   # brief and the spawn flag must agree so the worker's contract and the task
   # record carry the same authority.
-  BRIEF_CONSENT=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_CONSENT=$(fm_brief_delivery_field "$BRIEF_CONTRACT" upstream-consent)
   if [ "$BRIEF_CONSENT" != "$UPSTREAM_CONSENT" ]; then
     echo "error: upstream-consent mismatch for $ID: $BRIEF records upstream-consent=${BRIEF_CONSENT:-none} but this spawn passed ${UPSTREAM_CONSENT:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
     exit 1
   fi
-  spawn_check_brief_closes "$SOURCE_BRIEF" || exit 1
+  spawn_check_brief_closes "$SOURCE_BRIEF" "$BRIEF_CONTRACT" || exit 1
   fm_closes_valid "$CLOSES" "$MODE" "$BRIEF_FORGE" "fm-spawn.sh --closes" || exit 1
   # The registered forge is the captain's confirmed binding (bin/fm-project-mode.sh)
   # and is never inferred here from a remote, host, or protocol. A brief that
@@ -5488,7 +5490,7 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_PR" ] || STANDING_PR=auto
   [ "$MODE" = no-mistakes ] || STANDING_PR=auto
-  BRIEF_PR=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]pr=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_PR=$(fm_brief_delivery_field "$BRIEF_CONTRACT" pr)
   [ -n "$BRIEF_PR" ] || BRIEF_PR=auto
   if [ "$BRIEF_PR" != "$STANDING_PR" ]; then
     pr_scaffold="fm-brief.sh $ID $PROJ_NAME --mode $MODE"

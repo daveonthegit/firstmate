@@ -555,7 +555,7 @@ fm_backend_validate_spawn() {  # <name>
 # A backend with no row, a capability outside this list, and a missing or
 # malformed answer are each refused: an error on stderr, nothing on stdout,
 # and return 1. There is no default answer.
-fm_backend_capability() {  # <backend> <cap>
+fm_backend_capability() {  # <backend> <cap> [--test]
   local backend=${1-} cap=${2-} kind answer
   local cap_visible_capture cap_push cap_keys cap_state_verified cap_exit cap_relaunch
   local cap_secondmate cap_remote_secondmate cap_supervisor cap_required_tools
@@ -645,7 +645,11 @@ fm_backend_capability() {  # <backend> <cap>
     echo "error: backend '$backend' has a missing or malformed '$cap' answer '$answer'; refusing rather than guessing" >&2
     return 1
   fi
-  printf '%s' "$answer"
+  if [ "${3-}" = --test ]; then
+    [ "$kind" = flag ] && [ "$answer" = yes ]
+  else
+    printf '%s' "$answer"
+  fi
 }
 
 # A flag answer is exactly yes or no. A list answer is one or more words of
@@ -1810,7 +1814,7 @@ fm_backend_agent_alive() {  # <backend> <target>
 # fm_backend_has_push: 0 if <backend> exposes a native transition push stream
 # (the push answer in fm_backend_capability's table).
 fm_backend_has_push() {  # <backend>
-  fm_backend_capable "${1-}" push
+  fm_backend_capability "${1-}" push --test
 }
 
 # fm_backend_events_capable: 0 if <backend>'s push path is usable for <session>

@@ -1908,7 +1908,10 @@ test_spawn_relaunch_of_promoted_scout_uses_the_recorded_branch() {
 
 test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
   local dir home id brief launch out mode rule
+  local -a closes
   for mode in no-mistakes direct-PR local-only; do
+    closes=()
+    [ "$mode" != no-mistakes ] || closes=(--closes 8517)
     id="rl-promoted-${mode}"
     dir=$(new_case "promoted-scout-$mode" "$id")
     home="$dir/home"
@@ -1918,7 +1921,12 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
     brief="$home/data/$id/brief.md"
     sed 's/{TASK}/Fix the promotion relaunch contract./; s/{FIRSTMATE_SPEC}/Preserve the current delivery mode./' \
       "$brief" > "$brief.filled"
-    mv "$brief.filled" "$brief"
+    {
+      printf '%s\n' '```text' '# Definition of done' \
+        'Delivery contract: mode=local-only forge=external shape=squash pr=manual upstream-consent=github.com/o/r closes=8504' '```'
+      cat "$brief.filled"
+    } > "$brief"
+    rm "$brief.filled"
     {
       echo "window=fmses:fm-$id"
       echo "endpoint_task_id=$id"
@@ -1926,7 +1934,7 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
       echo "project=$dir/proj"
       echo "harness=claude"
       echo "kind=scout"
-      echo "tasktmp=/tmp/fm-$id"
+      echo "tasktmp=$dir/tasktmp"
       echo "model=default"
       echo "effort=default"
     } > "$home/state/$id.meta"
@@ -1934,7 +1942,7 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
     printf '%s' "$dir/wt" > "$dir/fake/cwd"
 
     out=$(FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
-      "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) \
+      "$PROMOTE" "$id" --mode "$mode" --yolo off ${closes[@]+"${closes[@]}"} 2>&1) \
       || fail "$mode: scout promotion should succeed: $out"
     assert_grep 'This is a SCOUT task' "$brief" \
       "$mode: the reproduction fixture lost the original scout delivery text"
@@ -1949,6 +1957,10 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
       "$mode: the replacement launch did not receive the promoted task identity"
     assert_grep 'Any earlier "Never push" or scout-only delivery language in this file is superseded' "$launch" \
       "$mode: the replacement launch left the stale scout prohibition readable at face value"
+    if [ "$mode" = no-mistakes ]; then
+      assert_equals 8517 "$(meta_field "$dir" "$id" closes)" "the relaunched record must carry the promoted issue"
+      assert_grep 'This task closes issue #8517' "$launch" "the relaunched worker must receive the promoted issue"
+    fi
     case "$mode" in
       direct-PR)
         rule="1. Never push to the default branch (push only your \`fm/$id\` branch). Never merge a PR." ;;

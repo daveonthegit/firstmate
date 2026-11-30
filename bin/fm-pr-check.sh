@@ -109,24 +109,35 @@ pr_check_wait_reference() {
 }
 
 pr_check_reverse_status() {
-  perl -e '
-    open my $status, "<", $ARGV[0] or exit 1;
-    binmode $status;
-    my $offset = sysseek($status, 0, 2);
-    defined $offset or exit 1;
-    my $carry = "";
-    while ($offset > 0) {
-      my $size = $offset < 65536 ? $offset : 65536;
-      $offset -= $size;
-      defined sysseek($status, $offset, 0) or exit 1;
-      my $read = sysread($status, my $chunk, $size);
-      defined $read && $read == $size or exit 1;
-      my @lines = split /\n/, $chunk . $carry, -1;
-      $carry = shift @lines;
-      print "$_\n" for reverse @lines;
+  node -e '
+    const fs = require("node:fs");
+    try {
+      const fd = fs.openSync(process.argv[1], "r");
+      let offset = fs.fstatSync(fd).size;
+      let carry = Buffer.alloc(0);
+      const chunk = Buffer.alloc(65536);
+      while (offset > 0) {
+        const size = Math.min(offset, chunk.length);
+        offset -= size;
+        if (fs.readSync(fd, chunk, 0, size, offset) !== size) {
+          throw new Error("status file changed during read");
+        }
+        const bytes = Buffer.concat([chunk.subarray(0, size), carry]);
+        const boundary = bytes.indexOf(10);
+        carry = boundary < 0 ? bytes : bytes.subarray(0, boundary);
+        if (boundary >= 0) {
+          const lines = bytes.subarray(boundary + 1).toString().split("\n");
+          fs.writeFileSync(1, lines.reverse().join("\n") + "\n");
+        }
+      }
+      fs.writeFileSync(1, carry.toString() + "\n");
+      fs.closeSync(fd);
+    } catch (error) {
+      if (error.code === "EPIPE") process.exit(0);
+      console.error("error: could not read status: " + error.message);
+      process.exit(2);
     }
-    print "$carry\n";
-  ' "$1"
+  ' -- "$1"
 }
 
 pr_check_fold_reported_url() {
@@ -172,8 +183,16 @@ pr_check_fold_reported_url() {
 }
 
 pr_check_reported_url() (  # <status-file>
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || exit 1
-  pr_check_fold_reported_url < <(pr_check_reverse_status "$1")
+  [ -f "$1" ] && [ ! -L "$1" ] || exit 1
+  local result
+  local -a statuses
+  result=$(
+    pr_check_reverse_status "$1" | pr_check_fold_reported_url
+    statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[0]}" -eq 0 ] || exit 2
+    exit "${statuses[1]}"
+  ) || exit "$?"
+  printf '%s\n' "$result"
 )
 
 pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line for last-id, wrapping
@@ -182,7 +201,8 @@ pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line f
 
 pr_check_report_still_ready() {
   local reported
-  reported=$(pr_check_reported_url "$1") && [ "$reported" = "$2" ]
+  reported=$(pr_check_reported_url "$1") || return "$?"
+  [ "$reported" = "$2" ]
 }
 
 pr_check_pr_retired() {  # <id> <recorded-url>
@@ -193,7 +213,7 @@ pr_check_pr_retired() {  # <id> <recorded-url>
 
 pr_check_scan() {
   local budget start meta id kind url recorded replaces left refused timed_out marker note line err rc tmp candidates='' cursor_file cursor
-  local refresh_deadline attempted now
+  local refresh_deadline attempted now scan_rc=0
   budget=${FM_CHECK_TIMEOUT:-30}
   case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
   budget=$((budget - 5))
@@ -206,7 +226,10 @@ pr_check_scan() {
     fm_pr_task_id_valid "$id" || continue
     kind=$(sed -n 's/^kind=//p' "$meta" | tail -1)
     case "$kind" in secondmate|scout) continue ;; esac
-    url=$(pr_check_reported_url "$STATE/$id.status") || continue
+    url=$(pr_check_reported_url "$STATE/$id.status") || {
+      [ "$?" -ne 2 ] || scan_rc=2
+      continue
+    }
     recorded=$(grep '^pr=' "$meta" | tail -1 | cut -d= -f2- || true)
     pr_check_pr_retired "$id" "$recorded" && continue
     replaces=
@@ -264,11 +287,12 @@ pr_check_scan() {
   done <<EOF_SCAN
 $candidates
 EOF_SCAN
+  return "$scan_rc"
 }
 
 if [ "$#" -eq 1 ] && [ "$1" = scan ]; then
   pr_check_scan
-  exit 0
+  exit "$?"
 fi
 
 
@@ -574,7 +598,10 @@ PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
 if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
   fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
   PR_POLL_PUBLISH_LOCK_HELD=1
-  pr_check_report_still_ready "$STATE/$ID.status" "$URL" || exit 0
+  pr_check_report_still_ready "$STATE/$ID.status" "$URL" || {
+    [ "$?" -ne 2 ] || exit 75
+    exit 0
+  }
 fi
 
 # Keep the current registration recoverable until all replacement files commit.
