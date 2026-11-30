@@ -109,35 +109,32 @@ pr_check_wait_reference() {
 }
 
 pr_check_reverse_status() {
-  node -e '
-    const fs = require("node:fs");
-    try {
-      const fd = fs.openSync(process.argv[1], "r");
-      let offset = fs.fstatSync(fd).size;
-      let carry = Buffer.alloc(0);
-      const chunk = Buffer.alloc(65536);
-      while (offset > 0) {
-        const size = Math.min(offset, chunk.length);
-        offset -= size;
-        if (fs.readSync(fd, chunk, 0, size, offset) !== size) {
-          throw new Error("status file changed during read");
-        }
-        const bytes = Buffer.concat([chunk.subarray(0, size), carry]);
-        const boundary = bytes.indexOf(10);
-        carry = boundary < 0 ? bytes : bytes.subarray(0, boundary);
-        if (boundary >= 0) {
-          const lines = bytes.subarray(boundary + 1).toString().split("\n");
-          fs.writeFileSync(1, lines.reverse().join("\n") + "\n");
-        }
+  local annotations
+  fm_status_crew_annotation_pattern annotations
+  FM_PR_SCAN_ANNOTATIONS="$annotations" awk -v paused="${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" '
+    $0 ~ ENVIRON["FM_PR_SCAN_ANNOTATIONS"] || $0 !~ /[^[:space:]]/ { next }
+    /:/ {
+      verb = $0
+      sub(/(:|\[).*$/, "", verb)
+      sub(/^[[:space:]]+/, "", verb)
+      sub(/[[:space:]]+$/, "", verb)
+      if (verb == "done") {
+        split("", suffix)
+        count = 0
+        ready = 1
+      } else if (ready && verb != paused && verb ~ /^(working|needs-decision|blocked|failed|note)$/) {
+        split("", suffix)
+        count = ready = 0
       }
-      fs.writeFileSync(1, carry.toString() + "\n");
-      fs.closeSync(fd);
-    } catch (error) {
-      if (error.code === "EPIPE") process.exit(0);
-      console.error("error: could not read status: " + error.message);
-      process.exit(2);
     }
-  ' -- "$1"
+    ready || /^[[:space:]]*done[[:space:]]+corr=/ {
+      ready = 1
+      suffix[++count] = $0
+    }
+    END {
+      for (i = count; i > 0; i--) print suffix[i]
+    }
+  ' < "$1"
 }
 
 pr_check_fold_reported_url() {
@@ -190,7 +187,7 @@ pr_check_reported_url() (  # <status-file>
   result=$(
     pr_check_reverse_status "$1" | pr_check_fold_reported_url
     statuses=("${PIPESTATUS[@]}")
-    [ "${statuses[0]}" -eq 0 ] || exit 2
+    case "${statuses[0]}" in 0|141) ;; *) exit 2 ;; esac
     exit "${statuses[1]}"
   ) || exit "$?"
   printf '%s\n' "$result"

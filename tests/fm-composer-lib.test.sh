@@ -240,6 +240,13 @@ test_matrix_claude_named_session_titled_rule() {
   [ "$out" = 'list the inbox, read each msg ❯ git status, then mv it into handled/' ] \
     || fail "the named Claude composer lost wrapped input or its literal glyph: '$out'"
   wrapped=${wrapped/❯ git status/in numeric order}
+  local quoted_draft
+  quoted_draft="$rule"$'\n'"transcript line"$'\n'"$titled"$'\n'"❯ unsent operator draft"$'\n'"❯"$'\n'"$rule"
+  assert_screen "named claude draft under an earlier transcript rule on herdr" pending "$CAPS_STYLED" "$quoted_draft" '' "$claude_idle"
+  assert_screen "named claude draft with cursor on its literal glyph on tmux" pending "$CAPS_TMUX" "$quoted_draft" 4 "$claude_idle"
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$quoted_draft")
+  [ "$out" = 'unsent operator draft ❯' ] \
+    || fail "an earlier transcript rule hid the named Claude draft: '$out'"
   # Different pending text in the same composer reads back as itself, so a
   # payload comparison still refuses Enter on it.
   out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "${wrapped/in numeric order/captain draft}")

@@ -19,7 +19,6 @@ REGISTER="$ROOT/bin/fm-check-register.sh"
 TMP_ROOT=$(fm_test_tmproot fm-pr-check-security)
 fm_git_identity fmtest fmtest@example.invalid
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
-REAL_NODE=$(command -v node) || fail "these tests require Node.js for PR status discovery"
 REAL_CP=$(command -v cp)
 REAL_MV=$(command -v mv)
 REAL_STAT=$(command -v stat)
@@ -129,7 +128,6 @@ make_case() {
   fakebin="$dir/fakebin"
   fake_root="$dir/root"
   mkdir -p "$dir/home/state" "$dir/home/data" "$dir/home/config" "$dir/wt" "$fakebin" "$fake_root/bin"
-  ln -s "$REAL_NODE" "$fakebin/node"
   : > "$dir/home/config/pr-degraded-watch"
   git -C "$dir/wt" init -q
   git -C "$dir/wt" commit -q --allow-empty -m init
@@ -1200,6 +1198,8 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
       "$perl_bin" > "$dir/fakebin/perl"
     chmod +x "$dir/fakebin/perl"
   fi
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$dir/fakebin/node"
+  chmod +x "$dir/fakebin/node"
   state="$dir/home/state"
   write_task_meta "$dir" task-same
   {

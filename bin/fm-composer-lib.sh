@@ -986,6 +986,7 @@ _fm_composer_titled_rule_row() {  # <trimmed-row> <plain-rule-spaces>
     ────────*) ;;
     *) return 1 ;;
   esac
+  case "${row//─/}" in *[![:space:]]*) ;; *) return 1 ;; esac
   spaces=${row//─/ }
   spaces=$(printf '%s' "$spaces" | LC_ALL=C sed 's/[!-~]/ /g')
   case "$spaces" in
@@ -2071,27 +2072,24 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
     FM_COMPOSER_SELECTED_KIND=
     return 1
   fi
-  if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+  if [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
+     && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
+     && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$generic"); then
+    generic=$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))
+    FM_COMPOSER_SELECTED_KIND=titled
+    FM_COMPOSER_SELECTED_FIRST=$anchor
+    FM_COMPOSER_SELECTED_LAST=$generic
+  elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
      && [ "$FM_COMPOSER_SCAN_PI_CLOSE" -gt "$generic" ] \
      && [ "$generic" -lt "$FM_COMPOSER_SCAN_PI_OPEN" ]; then
     generic=$FM_COMPOSER_SCAN_PI_CLOSE
     FM_COMPOSER_SELECTED_KIND=pi
     FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
     FM_COMPOSER_SELECTED_LAST=$((FM_COMPOSER_SCAN_PI_CLOSE - 1))
-  fi
-  if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 0 ] \
+  elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 0 ] \
      && [ "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" -gt "$generic" ]; then
-    # Spare only a bare glyph inside its own titled composer rules; see
-    # _fm_composer_bare_rule_sandwich for why that shape is not scrollback.
-    if ! { [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
-           && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
-           && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW"); }; then
-      FM_COMPOSER_SELECTED_KIND=
-      return 1
-    fi
-    generic=$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))
-    FM_COMPOSER_SELECTED_FIRST=$anchor
-    FM_COMPOSER_SELECTED_LAST=$generic
+    FM_COMPOSER_SELECTED_KIND=
+    return 1
   fi
   if [ "$FM_COMPOSER_SCAN_SHELL_ROW" -gt "$generic" ]; then
     FM_COMPOSER_SELECTED_KIND=
@@ -2178,7 +2176,7 @@ EOF
     content=$(_fm_composer_row_content "$raw" "$styled")
     placeholder_position=0
     case "$FM_COMPOSER_SELECTED_KIND" in
-      bare)
+      bare|titled)
         if [ "$row" -eq "$FM_COMPOSER_SELECTED_FIRST" ] \
            && fm_composer_leading_agent_glyph_var glyph "$content"; then
           content=${content#*"$glyph"}
@@ -2338,7 +2336,7 @@ _fm_composer_hermes_state() {  # <screen> <styled>
 
 fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity]
   local caps=$1 screen=$2 cy=${3:-} identity=${4:-}
-  local styled=0 cursor=0 has_identity=0 cortex_proven=0 cortex_ask=0 kv plain
+  local styled=0 cursor=0 has_identity=0 cortex_proven=0 cortex_ask=0 kv plain anchor
   # Note the dialog before any early return so a pending picker is still named.
   fm_composer_note_blocking_dialog "$screen" || true
   while IFS= read -r kv; do
@@ -2399,6 +2397,16 @@ EOF
         "$FM_COMPOSER_SCAN_LEFTBAR_START" "$FM_COMPOSER_SCAN_LEFTBAR_END"
       return 0
     fi
+    if [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" ] \
+       && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW") \
+       && [ "$cy" -ge "$anchor" ]; then
+      if [ "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - anchor))" -gt 1 ]; then
+        _fm_composer_classify_bare_wrap "$screen" "$styled" "$anchor" "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))"
+      else
+        _fm_composer_classify_bare_row "$screen" "$styled" "$anchor"
+      fi
+      return 0
+    fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
       if [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$cy" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
@@ -2451,11 +2459,12 @@ EOF
       _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
         "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
-    bare)
+    bare|titled)
       if [ "$FM_COMPOSER_SELECTED_LAST" -gt "$FM_COMPOSER_SELECTED_FIRST" ]; then
         _fm_composer_classify_bare_wrap "$screen" "$styled" \
           "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
-      elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+      elif [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
+         && [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$FM_COMPOSER_SELECTED_FIRST" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$FM_COMPOSER_SELECTED_FIRST" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
         _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \
