@@ -302,14 +302,12 @@ cmd_launch() {
   # daemon no SSH session owns, and a T3 Code server runs its threads itself,
   # outside every SSH session. bin/fm-remote-doctor.sh is the readiness owner
   # for whichever backend the parent selected.
-  case "$selected_backend" in
-    herdr|rex) ;;
-    t3code)
-      case "$harness" in claude|codex) ;; *) die "a remote secondmate on the t3code backend runs only the claude or codex harness, not '$harness'" ;; esac
-      remote_t3code_credential_check || die "a remote secondmate on the t3code backend needs this home's own sign-in to this host's T3 server: $REMOTE_T3CODE_CREDENTIAL_ERROR"
-      ;;
-    *) die "a remote secondmate runs only on the herdr, rex, or t3code backend, not '$selected_backend'" ;;
-  esac
+  fm_backend_capable "$selected_backend" remote-secondmate \
+    || die "a remote secondmate runs only on the herdr, rex, or t3code backend, not '$selected_backend'"
+  if [ "$selected_backend" = t3code ]; then
+    case "$harness" in claude|codex) ;; *) die "a remote secondmate on the t3code backend runs only the claude or codex harness, not '$harness'" ;; esac
+    remote_t3code_credential_check || die "a remote secondmate on the t3code backend needs this home's own sign-in to this host's T3 server: $REMOTE_T3CODE_CREDENTIAL_ERROR"
+  fi
   mkdir -p "$CONTROL_STATE" "$CONTROL_DATA"
   meta=$(meta_path "$id")
   if [ -f "$meta" ]; then
