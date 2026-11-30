@@ -162,7 +162,7 @@ test_signal_coalescing_keeps_beacon_fresh() {
   printf 'window=sb:fm-w1\nkind=ship\n' > "$state/w1.meta"
   printf 'done: coalescing fixture finished\n' > "$state/w1.status"
   started=$(date +%s)
-  PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=12 \
+  PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=12s \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
     env -u FM_WATCHER_STALE_GRACE -u FM_WATCHER_CHECKPOINT_SECS FM_GUARD_GRACE="$GRACE" \
     "$WATCH" > "$CASE_DIR/watch.out" 2>&1 &

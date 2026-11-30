@@ -157,8 +157,8 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const advance = (): void => {
     const end = trackSpan(width, working);
-    if (position > end) position = end;
-    else position = position === end ? 0 : position + 1;
+    if (position > end) return;
+    position = position === end ? 0 : position + 1;
   };
 
   const commitRenderedState = (): void => {

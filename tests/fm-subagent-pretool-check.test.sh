@@ -93,10 +93,22 @@ test_guard_denies_hypothetical_future_tools() {
   local tool
   for tool in SubagentCreate SpawnWorker DelegateTask AgentPool WorkflowRun \
               ScheduleJob CronSchedule CreateWorktree DispatchAgent TaskHandoff \
-              RemoteExec BackgroundAgent Swarm swarm; do
+              RemoteExec BackgroundAgent Swarm; do
     expect_deny "future delegation tool" "$tool"
   done
   pass "the guard denies delegation-shaped tools that no deny list knows about yet"
+}
+
+test_antigravity_denies_native_swarm() {
+  local rc=0
+  printf '%s\n' '{"toolCall":{"name":"swarm"}}' \
+    | env FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" FM_STATE_OVERRIDE="$STATE" \
+      "$CHECK" --agy > "$OUT" 2> "$ERR" || rc=$?
+  [ "$rc" -eq 0 ] || fail "Antigravity expects exit zero with its denial JSON, got $rc"
+  [ ! -s "$ERR" ] || fail "the Antigravity hook wrote its denial on stderr: $(cat "$ERR")"
+  jq -e '.decision == "deny" and (.reason | startswith("[subagent-dispatch]") and contains("blocked tool: swarm"))' \
+    "$OUT" >/dev/null || fail "the Antigravity hook omitted its native swarm denial: $(cat "$OUT")"
+  pass "Antigravity denies native swarm through its stdout decision protocol"
 }
 
 test_guard_allows_ordinary_and_observe_only_tools() {
@@ -278,6 +290,7 @@ test_missing_jq_stdin_transport_fails_open() {
 
 test_guard_denies_every_currently_known_delegation_tool
 test_guard_denies_hypothetical_future_tools
+test_antigravity_denies_native_swarm
 test_guard_allows_ordinary_and_observe_only_tools
 test_guard_allows_session_local_todo_tools
 test_plan_only_exclusion_is_exact_name

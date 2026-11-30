@@ -108,26 +108,45 @@ pr_check_wait_reference() {
   return 1
 }
 
+pr_check_reverse_status() {
+  perl -e '
+    open my $status, "<", $ARGV[0] or exit 1;
+    binmode $status;
+    my $offset = sysseek($status, 0, 2);
+    defined $offset or exit 1;
+    my $carry = "";
+    while ($offset > 0) {
+      my $size = $offset < 65536 ? $offset : 65536;
+      $offset -= $size;
+      defined sysseek($status, $offset, 0) or exit 1;
+      my $read = sysread($status, my $chunk, $size);
+      defined $read && $read == $size or exit 1;
+      my @lines = split /\n/, $chunk . $carry, -1;
+      $carry = shift @lines;
+      print "$_\n" for reverse @lines;
+    }
+    print "$carry\n";
+  ' "$1"
+}
+
 pr_check_fold_reported_url() {
-  local line verb ready='' decisive=0 url wait word edge named words waits=() annotations legacy_re
+  local line verb ready='' url wait word edge named words waits=() annotations legacy_re
   fm_status_crew_annotation_pattern annotations
   legacy_re="^[[:space:]]*(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})"
   while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
     [[ "$line" =~ $annotations ]] && continue
     _fm_status_line_is_event "$line" "$legacy_re" || continue
     status_line_verb "$line" verb
     case "$verb" in
-      done) ready=$line; waits=(); decisive=1 ;;
+      done) ready=$line; break ;;
       "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}")
-        if [ -n "$ready" ]; then
-          status_line_note "$line" wait
-          waits+=("$wait")
-        fi
+        status_line_note "$line" wait
+        waits+=("$wait")
         ;;
-      *) ready=''; waits=(); decisive=1 ;;
+      *) return 1 ;;
     esac
   done
-  [ "$decisive" = 1 ] || return 2
   [ -n "$ready" ] || return 1
   url=$(fm_dod_ready_note_url "$(status_line_note "$ready")") || return 1
   fm_pr_url_parse "$url" || return 1
@@ -153,12 +172,8 @@ pr_check_fold_reported_url() {
 }
 
 pr_check_reported_url() (  # <status-file>
-  local rc=0
   [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || exit 1
-  set -o pipefail
-  tail -n "$FM_CLASSIFY_EVENT_WINDOW_LINES" "$1" | pr_check_fold_reported_url || rc=$?
-  [ "$rc" = 2 ] || exit "$rc"
-  pr_check_fold_reported_url < "$1"
+  pr_check_fold_reported_url < <(pr_check_reverse_status "$1")
 )
 
 pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line for last-id, wrapping
@@ -556,9 +571,9 @@ fm_pr_metadata_identity_parse "$META_TMP" || exit 1
 fm_pr_regular_destination_on_device_or_absent "$META" "$STATE_DEVICE" || exit 1
 
 PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
-fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
-PR_POLL_PUBLISH_LOCK_HELD=1
 if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
+  fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
+  PR_POLL_PUBLISH_LOCK_HELD=1
   pr_check_report_still_ready "$STATE/$ID.status" "$URL" || exit 0
 fi
 
@@ -605,6 +620,10 @@ if [ "$MERGE_NOTICE_LOCK_HELD" = 1 ]; then
   MERGE_NOTICE_LOCK_HELD=0
 fi
 
+if [ "$PR_POLL_PUBLISH_LOCK_HELD" = 0 ]; then
+  fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
+  PR_POLL_PUBLISH_LOCK_HELD=1
+fi
 if [ -n "${BASELINE_BACKUP:-}" ]; then
   for artifact in "$STATE/$ID.check.sh" "$STATE/$ID.pr-poll" "$STATE/$ID.pr-poll-registration"; do
     [ -e "$artifact" ] || [ -L "$artifact" ] || continue

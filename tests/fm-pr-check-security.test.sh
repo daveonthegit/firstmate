@@ -1196,6 +1196,7 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   state="$dir/home/state"
   write_task_meta "$dir" task-same
   {
+    awk 'BEGIN { for (i = 0; i < 100000; i++) print "working: earlier history" }'
     printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green'
     awk 'BEGIN { for (i = 0; i < 250; i++) print "Additional review context." }'
     printf '%s\n' \

@@ -573,11 +573,15 @@ mkdir -p "$SPAWN_FAKEBIN"
 printf '#!/bin/sh\nexit 1\n' > "$SPAWN_FAKEBIN/tmux"
 chmod +x "$SPAWN_FAKEBIN/tmux"
 
-write_ship_brief() {  # <home> <id> [<contract-extras>]
-  local home=$1 id=$2 extras=${3:-}
+write_ship_brief() {  # <home> <id> [<contract-extras>] [<quoted-issue>]
+  local home=$1 id=$2 extras=${3:-} quoted_issue=${4:-}
   mkdir -p "$home/data/$id"
   {
-    printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nExercise the role gate.\n\n## Firstmate spec\nVerify the boundary.\n\n# Definition of done\n'
+    printf 'You are a crewmate.\n\n# Task\n## Captain'\''s intent\nExercise the role gate.\n\n## Firstmate spec\nVerify the boundary.\n'
+    if [ -n "$quoted_issue" ]; then
+      printf '\n%s\n# Definition of done\nDelivery contract: mode=no-mistakes closes=%s\n%s\n' '```text' "$quoted_issue" '```'
+    fi
+    printf '\n# Definition of done\n'
     printf 'Delivery contract: mode=no-mistakes%s\nShip branch: fm/%s\n' "$extras" "$id"
   } > "$home/data/$id/brief.md"
 }
@@ -689,9 +693,13 @@ test_spawn_closes_agreement() {
   [ "$rc" -ne 0 ] || fail "a brief-without-flag linked issue must refuse"
   assert_contains "$out" "closes mismatch for spawn-closes-b2" "a brief token without the flag must refuse"
 
-  write_ship_brief "$home" spawn-closes-b3 " closes=8504"
+  write_ship_brief "$home" spawn-closes-b3 " closes=8517" 8504
   rc=0
   out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8504) || rc=$?
+  expect_code 1 "$rc" "the quoted issue must not be accepted"
+  assert_contains "$out" "records closes=8517" "the mismatch must use the actual delivery contract"
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8517) || rc=$?
   expect_code 1 "$rc" "a matching issue must still be subject to the publication gate"
   assert_contains "$out" "spawn refused for spawn-closes-b3" "a matching issue must reach the publication gate"
   assert_contains "$out" "user/operator" "the publication gate must refuse the operator role"

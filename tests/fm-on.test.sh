@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for the generic SSH transport and fixed remote entrypoint.
 set -u
-unset FM_SSH_BIN
+unset FM_SSH_BIN FM_SSH_CONNECT_TIMEOUT FM_SSH_ALIVE_INTERVAL FM_SSH_ALIVE_COUNT_MAX
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -157,7 +157,6 @@ assert_grep 'stderr: separate' "$TMP_ROOT/stderr" "remote stderr was not preserv
 assert_absent /tmp/fm-on-injected "shell-looking argv was interpreted"
 pass "fm-on --stdin preserves argv, stdin, stdout, stderr, and exit status without shell interpretation"
 
-unset FM_SSH_CONNECT_TIMEOUT FM_SSH_ALIVE_INTERVAL FM_SSH_ALIVE_COUNT_MAX
 
 # Without --stdin the remote command must see EOF even when the caller's own
 # stdin holds bytes: staging captures stdin to EOF, so an open caller stream

@@ -410,11 +410,22 @@ watcher_checkpoint() {
 }
 
 watcher_coalesce_signals() {
-  local whole fraction slice=$WATCHER_CHECKPOINT_LIMIT sleep_secs reserve
+  local duration=$SIGNAL_GRACE whole fraction slice=$WATCHER_CHECKPOINT_LIMIT sleep_secs reserve
   local duration_pattern='^([0-9]*)(\.[0-9]+)?$'
-  if ! [[ "$SIGNAL_GRACE" =~ $duration_pattern ]]; then
-    sleep "$SIGNAL_GRACE"
-    return
+  if ! [[ "$duration" =~ $duration_pattern ]]; then
+    duration=$(LC_ALL=C perl -MPOSIX=strtod -e '
+      my $raw = $ARGV[0];
+      my %scale = (s => 1, m => 60, h => 3600, d => 86400);
+      my $factor = $raw =~ s/([smhd])\z// ? $scale{$1} : 1;
+      my ($seconds, $unparsed) = strtod($raw);
+      exit 1 if !defined($seconds) || $unparsed;
+      $seconds *= $factor;
+      exit 1 unless $seconds >= 0 && $seconds < 2 ** 63;
+      my $decimal = sprintf "%.15f", $seconds;
+      $decimal =~ s/\.?0+\z//;
+      print $decimal;
+    ' -- "$duration") || return 1
+    [[ "$duration" =~ $duration_pattern ]] || return 1
   fi
   whole=$((10#${BASH_REMATCH[1]:-0}))
   fraction=${BASH_REMATCH[2]:-}

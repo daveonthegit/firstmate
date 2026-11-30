@@ -4481,14 +4481,16 @@ check(
     for (let step = 0; step < 41 * 7; step += 1) edge.tick();
     check(saucerColumn(edgeWidget.render(44)) === 41, "the idle saucer did not reach its right edge");
     edge.setWorking(true);
-    edge.setWorking(false);
-    check(saucerColumn(edgeWidget.render(44)) === 41, "an unpainted run cropped the idle saucer's track");
-    edge.setWorking(true);
     edge.tick();
-    check(edge.position() === 38, "the first warp tick wrapped against the previous idle track");
+    edge.setWorking(false);
+    check(saucerColumn(edgeWidget.render(44)) === 41, "an unpainted run with a tick cropped the idle saucer's track");
+    edge.setWorking(true);
+    for (let step = 0; step < 4; step += 1) edge.tick();
+    check(edge.position() === 41, "an unpainted warp tick lost the last visible column");
     edgeWidget.dispose();
     const widened = createCalmWorkingSpaceshipWidget(tui, edge);
     check(warpColumn(widened.render(50)) === 41, "an unpainted warp cropped the frozen column before a wider render");
+    check(warpColumn(widened.render(44)) === 38, "a painted warp frame must clamp to its actual width");
     widened.dispose();
 
     const landing = createCalmWorkingSpaceshipAnimation();
@@ -4608,14 +4610,25 @@ check(
 // --- Selection and lifecycle wiring through the Calm extension --------------------
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
+const timers = new Set();
 let liveTimers = 0;
-globalThis.setInterval = (...args) => {
-  liveTimers += 1;
-  return realSetInterval(...args);
+globalThis.setInterval = (callback, delay) => {
+  const timer = { callback, delay, unref() {} };
+  timers.add(timer);
+  liveTimers = timers.size;
+  return timer;
 };
 globalThis.clearInterval = (timer) => {
-  if (timer !== undefined) liveTimers -= 1;
-  return realClearInterval(timer);
+  timers.delete(timer);
+  liveTimers = timers.size;
+};
+const tickTimers = (count) => {
+  for (let tick = 0; tick < count; tick += 1) {
+    for (const timer of timers) {
+      check(timer.delay === 220, "the spaceship did not schedule 220ms ticks");
+      timer.callback();
+    }
+  }
 };
 
 const sessionWrites = [];
@@ -4692,7 +4705,6 @@ const reset = () => {
   ui.visibilityCalls = 0;
 };
 const widgetOf = (key) => ui.widgets.get(key);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // config/calm-ship=spaceship installs the ambient banner at session_start, while no
 // run is under way: the saucer is present for the session and drifts in its two-row
@@ -4714,9 +4726,11 @@ check(strip(idleFrame[1]).includes(HULL), "the idle banner lost the `|^|` hull")
 {
   // The banner is genuinely drifting while idle, not parked on the first frame.
   const before = saucerColumn(widgetOf(boatKey).render(44));
-  await sleep(CALM_WORKING_SPACESHIP_TICK_MS * CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE * 2 + 60);
+  tickTimers(6);
+  check(saucerColumn(widgetOf(boatKey).render(44)) === before, "idle drift moved before seven ticks");
+  tickTimers(1);
   const after = saucerColumn(widgetOf(boatKey).render(44));
-  check(after !== before, `the idle banner stopped drifting: ${before} -> ${after}`);
+  check(after === before + 1, `the idle banner missed its seven-tick drift: ${before} -> ${after}`);
 }
 
 // A run start switches the same banner into warp; it does not churn the widget.
@@ -4734,9 +4748,9 @@ check(strip(workingFrame[0]).includes(WARP), "the spaceship run lost the compact
 
 // The cruise is driven by the module's own tick clock, and every tick requests a repaint.
 const beforeCruise = warpColumn(widgetOf(boatKey).render(44));
-await sleep(CALM_WORKING_SPACESHIP_TICK_MS * CALM_WORKING_SPACESHIP_TICKS_PER_MOVE * 4 + 60);
+tickTimers(4);
 const afterCruise = warpColumn(widgetOf(boatKey).render(44));
-check(afterCruise > beforeCruise, `the working sprite did not cruise right: ${beforeCruise} -> ${afterCruise}`);
+check(afterCruise === beforeCruise + 1, `the working sprite missed its four-tick cruise: ${beforeCruise} -> ${afterCruise}`);
 check(renderRequests > 0, "the spaceship timer never requested a repaint");
 
 // A settle eases the banner back into the idle drift instead of removing it.
@@ -4744,20 +4758,19 @@ reset();
 await fire("agent_settled");
 check(ui.widgetOps.length === 0, `the settle removed the ambient banner: ${JSON.stringify(ui.widgetOps)}`);
 check(liveTimers === 1, `the settle left ${liveTimers} animation timers`);
-await sleep(
-  CALM_WORKING_SPACESHIP_TICK_MS *
-    (CALM_WORKING_SPACESHIP_TICKS_PER_MOVE + CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES * 8) +
-    60,
-);
 const settled = widgetOf(boatKey).render(44);
 check(settled.length === 2, "the settled banner did not relax to the two-row resting pose");
 check(strip(settled[0]).includes(SAUCER_IDLE), "the settled banner lost the `(|)` saucer");
 {
-  const settledColumn = saucerColumn(settled);
-  check(settledColumn >= 0 && settledColumn <= 41, `the settled drift left its track: ${settledColumn}`);
-  await sleep(CALM_WORKING_SPACESHIP_TICK_MS * CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE + 60);
-  const driftingColumn = saucerColumn(widgetOf(boatKey).render(44));
-  check(driftingColumn !== settledColumn, `the settled banner stopped drifting: ${settledColumn} -> ${driftingColumn}`);
+  let column = saucerColumn(settled);
+  check(column === afterCruise, "settling moved the saucer before a tick");
+  for (const gap of [4, 5, 6, 7, 7]) {
+    tickTimers(gap - 1);
+    check(saucerColumn(widgetOf(boatKey).render(44)) === column, `settled drift moved before ${gap} ticks`);
+    tickTimers(1);
+    column += 1;
+    check(saucerColumn(widgetOf(boatKey).render(44)) === column, `settled drift missed its ${gap}-tick move`);
+  }
 }
 
 // Dual install: the standalone Pi Calm extension's boat lives in the same slot, so a
