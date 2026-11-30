@@ -89,7 +89,7 @@ mkdir -p "$CODE/bin"
 git init -q "$CODE"
 git -C "$CODE" commit -q --allow-empty -m init
 : > "$CODE/AGENTS.md"
-cp "$ROOT/bin/fm-codex-stop-park.sh" "$ROOT/bin/fm-harness.sh" "$ROOT"/bin/*-lib.sh "$CODE/bin/"
+cp "$ROOT/bin/fm-codex-stop-park.sh" "$ROOT/bin/fm-harness.sh" "$ROOT/bin/fm-procinfo.py" "$ROOT"/bin/*-lib.sh "$CODE/bin/"
 PARK="$CODE/bin/fm-codex-stop-park.sh"
 
 # The arm fixture reads its behavior from the home: `wake` reports a signal at
@@ -139,10 +139,10 @@ make_home() {  # <name> <opted-in|plain>
 # Run driver text under one fake codex that holds the home's session lock.
 # PARK, PAYLOAD, and SESSION_ID are available to the driver.
 under_codex() {  # <home> <driver> [VAR=VAL ...]
-  local home=$1 driver=$2
+  local home=$1 driver=$2 command=${FM_TEST_CODEX_COMMAND:-$FAKE_CODEX}
   shift 2
   env FM_HOME="$home" PARK="$PARK" PAYLOAD="$PAYLOAD" SESSION_ID="$SESSION_ID" "$@" \
-    "$FAKE_CODEX" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
+    "$command" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
 '"$driver"
 }
 
@@ -191,6 +191,31 @@ test_unconfigured_home_keeps_the_foreground_checkpoint() {
   assert_absent "$home/state/.codex-park-fallback" "a home without the opt-in must not latch a fallback"
   grep -qxF 'opted-in-capable=0' <<< "$out" || fail "the same session must be capable once opted in: $out"
   pass "an unconfigured home keeps the foreground checkpoint and every park hook is inert"
+}
+
+test_path_launch_versions_the_running_codex() {
+  local home out decoy="$TMP_ROOT/decoy-bin"
+  if [ "$(uname -s)" = Darwin ]; then
+    command -v python3 >/dev/null 2>&1 || { pass "skipped: python3 is required for the macOS executable query"; return; }
+  fi
+  home=$(make_home path-launch opted-in)
+  mkdir -p "$decoy"
+  printf '#!/bin/sh\nprintf "codex-cli 0.1.0\\n"\n' > "$decoy/codex"
+  chmod +x "$decoy/codex"
+  out=$(PATH="$FAKE_DIR/bin:$PATH" FM_TEST_CODEX_COMMAND=codex under_codex "$home" '
+    if [ "$(uname -s)" = Darwin ] && [ "$(ps -o comm= -p "$PPID")" != codex ]; then
+      echo "expected a bare argv[0]"
+      exit 1
+    fi
+    PATH="$FM_TEST_CODEX_DECOY:${PATH#*:}"
+    export PATH
+    printf "%s" "{\"session_id\":\"$SESSION_ID\",\"transcript_path\":\"$FM_HOME/transcript.jsonl\"}" |
+      "$PARK" --session-start
+  ' FM_FAKE_CODEX_VERSION=0.172.0 FM_TEST_CODEX_DECOY="$decoy" 2>&1) || fail "Codex invoked through PATH: $out"
+  assert_equals "$(printf '%s\n%s\n' "$SESSION_ID" "$(cat "$home/state/.lock")")" \
+    "$(cat "$home/state/.codex-park-session" 2>/dev/null)" \
+    "a bare PATH launch registers using the actual running executable"
+  pass "a bare Codex launch versions the running executable after PATH changes"
 }
 
 test_version_gate_selects_supported_numeric_releases() {
@@ -550,6 +575,7 @@ test_host_quiet_boundary_retains_the_watcher() {
 }
 
 test_unconfigured_home_keeps_the_foreground_checkpoint
+test_path_launch_versions_the_running_codex
 test_version_gate_selects_supported_numeric_releases
 test_single_flight_claim_admits_one_park
 test_stop_rearms_after_a_delivering_park_releases_its_claim delivered 1

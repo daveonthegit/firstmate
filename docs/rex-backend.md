@@ -30,20 +30,23 @@ Verify setup by spawning a small task and confirming its metadata contains `back
 
 ## Auto-detection
 
-Rex exports `TERM_PROGRAM=rex` with `REX_BLOCK`, `REX_SERVER`, and `REX_BIN_DIR` into every block; some builds also export `REX_SESSION` (Rex 0.1.0 build 1758, commit `d018d2d`, does, and build 2181, `0.1.0-preview.25`, commit `b070aae`, does not).
+Rex exports `TERM_PROGRAM=rex` with `REX_BLOCK`, `REX_SERVER`, and `REX_BIN_DIR` into every block, and some builds also export `REX_SESSION`.
 `TERM_PROGRAM=rex` together with `REX_BLOCK` selects Rex, checked after `$TMUX` and `HERDR_ENV=1` and before cmux.
 A tmux or Herdr started inside a Rex block rewrites `TERM_PROGRAM` but inherits the `REX_*` variables, so a nested multiplexer is detected as itself and `REX_BLOCK` alone never selects Rex.
 Auto-detected Rex stays silent, and explicit `--backend`, `FM_BACKEND`, or `config/backend` always win.
-Spawned workers keep the `REX_*` variables and `TERM_PROGRAM`, so a secondmate launched from a Rex-hosted home stays on Rex too.
+The isolated launch environment passes the Rex block, server, and binary directory markers with `TERM_PROGRAM`.
 
 ## Task shape and metadata
 
 Rex's hierarchy is server > session > window (a tab) > block (a pane), and each task is one window holding one block.
 When Firstmate runs directly inside Rex, it opens task tabs in the session that holds `REX_BLOCK`, and only after the server's view of that session shows the block exactly once.
 When `REX_SESSION` is set, that session alone is checked, and a session that does not hold the block refuses the launch without searching further.
-Otherwise Firstmate walks the session list and uses the single session holding the block; no match or several matches refuse.
-Only when the session list cannot be read does it fall back to asking the server to resolve the block ID as a session target, which Rex build 1758 (commit `d018d2d`) rejects and earlier 0.1.0 previews and build 2181 (`0.1.0-preview.25`, commit `b070aae`) accept.
-A refusal names its reason and the next step; unsetting `TERM_PROGRAM` in that terminal runs Firstmate on the default backend instead, which is the expected fallback rather than a bug.
+Otherwise Firstmate walks the session list and uses the single session holding the block.
+No match, several matches, an invalid inventory, or an unreadable session view causes a refusal.
+If the inventory command itself fails, Firstmate tries the block ID as a session target and still requires the returned session view to contain the block exactly once.
+Support for that fallback varies by build, as shown in the [Rex verification record](verification/runtime-backends.md#rex).
+A refusal names its reason and the next step.
+Unsetting `TERM_PROGRAM` disables Rex auto-detection for that terminal, leaving explicit backend selection and other detection rules in effect.
 When Firstmate is not running directly inside Rex, and always for a secondmate's own home, the tab opens in one session per home labeled with the home tag (`firstmate-<hash>` or `2ndmate-<id>-<hash>`), adopted when exactly one session carries that label, created once when none does, and refused when several do.
 Firstmate places a new local secondmate session immediately after the resolved launcher session.
 It moves a respawned secondmate tab in an adopted session to the first position ahead of its crews.

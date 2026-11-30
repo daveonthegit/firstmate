@@ -114,6 +114,8 @@ The requested session start remains idempotent.
 
 ### Re-emit mechanics
 
+The fleet listing includes task IDs and points to `bin/fm-crew-state.sh <id>` for current state on demand.
+
 `bin/fm-session-start.sh --reemit` owns these re-emit details:
 
 - Which work a re-emit skips.
@@ -146,8 +148,7 @@ Some digest work remains local but unbounded:
 So the whole digest still runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 
 On full startup, each per-task endpoint liveness read runs serially in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
-Context re-emission lists task IDs and points to `bin/fm-crew-state.sh <id>` for on-demand state.
-So a read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
+A read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
 With a wedged backend the stage's ceiling is tasks times that per-read bound and can itself reach the digest bound.
 
 The per-item backlog row reads inside bootstrap's reconcile and close-replay sweeps are the exception.
@@ -244,7 +245,7 @@ The wrapper reads `source` from the hook payload.
 Native stdout context injection is supported.
 Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
-A context re-emit uses file pointers and limits the task and orphan listings to keep the digest under the cap.
+A context re-emit uses file pointers and limits the task and orphan listings to reduce output.
 If Claude saves the output to a file, the preview's `RE-EMIT CUE` directs the model to read the saved supervision digest before acting.
 
 ### Codex exec

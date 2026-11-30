@@ -248,11 +248,10 @@
 #             ordinary read-only path. A re-emit keeps the lock, wake queue,
 #             away posture, and network checks inline, and prints each bulky
 #             section - the supervision block, backlog, task meta, status tails,
-#             and CONTEXT files - as a one-line pointer to its file or command,
-#             so it fits under a harness's hook output cap (Claude: 10,000
-#             characters) instead of spilling to a saved file whose whole read
-#             would spend the room the compaction just freed. A short RE-EMIT
-#             CUE prints first and says to read pointed files only as needed.
+#             and CONTEXT files - as pointers to their files or commands.
+#             The full wake drain still prints, so the output may exceed the
+#             harness's hook cap. The first RE-EMIT CUE explains when to read
+#             the saved digest and the pointed files.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -439,9 +438,6 @@ SUBRULE='-----------------------------------------------------------------------
 section() { printf '\n%s\n%s\n%s\n' "$RULE" "$1" "$RULE"; }
 subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 
-# A context re-emit prints this one line in place of a bulky section, so the
-# whole re-emit stays under a harness's hook output cap (see the RE-EMIT note
-# in this file's header).
 print_reemit_pointer() {  # <path> <what to read it for>
   printf 'not reprinted in a context re-emit; read %s %s\n' "$1" "$2"
 }

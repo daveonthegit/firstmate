@@ -42,15 +42,10 @@
 #
 # scan records every task whose status reports a PR that nobody recorded, so
 # merge monitoring never depends on the supervisor remembering this command.
-# bin/fm-watch.sh runs it at the start of each check sweep. A task reports a PR
-# only when its newest crew-declared status line (last_crew_status_line in
-# bin/fm-classify-lib.sh) is a done: line in a ready shape
-# (fm_dod_ready_note_url in bin/fm-dod-lib.sh) naming a supported PR URL, so
-# prose around the URL, a line saying the PR is not ready, and any later crew
-# line each leave nothing to record. The one later crew line read past is a
-# paused: line whose every PR URL is that ready PR and that names it at least
-# once, because a worker declares its review wait right after reporting ready.
-# Punctuation around a PR URL in that line and a #fragment after it are ignored.
+# bin/fm-watch.sh runs it at the start of each check sweep. See the PR
+# registration scan section in docs/configuration.md for the ready report and
+# review-wait rules. Discovery and publication share pr_check_reported_url so
+# they interpret review waits the same way.
 # A candidate is a task record that is not a
 # secondmate or scout and has no pr= line, has the reported pr= but no valid
 # published poll, or has a pr= that its status log named and the reported PR now

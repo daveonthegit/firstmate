@@ -7,8 +7,8 @@
 //     gate, so an omp primary or secondmate started inside its home loads it
 //     without -e (naming it both ways loads it twice - verified, omp 18.1.11).
 //   - pi.sendUserMessage returns synchronously (no promise) in omp, so "Pi
-//     accepted the follow-up" collapses to "the call returned"; consumption is
-//     still tracked at before_agent_start / message_start exactly as on Pi.
+//     accepted the follow-up" collapses to "the call returned". Consumption is
+//     tracked separately, as described in Delivery versus consumption below.
 //   - omp reports no session_shutdown reason, so EVERY shutdown with a pending
 //     actionable close persists the replacement handoff and the next owning
 //     session_start, in this process or a later one, replays it. Replaying a

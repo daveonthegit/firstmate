@@ -46,6 +46,7 @@
 #   --branch-prefix <p>          ship branch prefix
 #   --base-branch <b>            start and target branch
 #   --upstream-consent <scope>   one-task upstream contribution consent
+#   --closes <issue>            linked issue from the ship's delivery contract
 #   --forge <f> [--shape <s>] [--pr <auto|manual>]  the project's forge binding
 #   --herdr-lab                  the Herdr isolation contract
 #   --journal                    include the work-journal section
@@ -74,7 +75,7 @@
 #   schema=fm-remote-worker-control.v1
 #   task=<id> kind=<ship|scout> backend=<b> target=<t> worktree=<path>
 #   project=<path> harness=<h> model=<m> effort=<e> mode=<m> yolo=<y>
-#   branch=<b> base_branch=<b> (when recorded)
+#   branch=<b> base_branch=<b> closes=<issue> (when recorded)
 # one key=value per line.
 #
 # send and send-stdin require a primary-minted unique delivery id for each new

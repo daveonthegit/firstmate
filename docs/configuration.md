@@ -970,7 +970,7 @@ The optional local, gitignored `config/reclaim-pool-slots` presence flag opts th
 Destroy is safe by default - it removes only a merged, clean, idle, unleased worktree and otherwise skips it - so teardown adds no extra landed-work check of its own, and a skip or failure only warns rather than failing an otherwise-successful teardown.
 Create an empty file to enable the flag.
 With the flag absent (the default), teardown never destroys a returned slot, exactly as before this feature existed.
-The trade-off once opted in: the next task dispatched into that project starts from a freshly created worktree and reinstalls its dependencies instead of reusing a pre-warmed slot.
+Reclaim removes that pre-warmed slot, so a later task may need a fresh worktree and a dependency install if the pool has no reusable slot.
 The flag is home-local and not inherited by secondmate homes.
 This never touches a secondmate home's own pool, a slot leased by another task, an Orca or plain-clone worktree, or any pool other than the one the finishing task's own slot came from.
 
@@ -986,10 +986,10 @@ The full behavior contract and command details are owned by [`bin/fm-park.sh`](.
 
 The optional local, gitignored `config/pr-register-scan` presence flag opts this home into recording, without the supervisor, each PR a task reports.
 With the flag present, the watcher's check sweep runs `bin/fm-pr-check.sh scan` before the merge polls.
-The scan reads a ship task's PR only from a ready report: the task's newest crew-declared status line must be a `done:` line that is exactly `PR <url>`, `PR <url> checks green`, or `PR <url> published for review`, so prose around the URL and any later crew line report nothing.
-Later `resolved:` and `captain-held:` lines are supervisor bookkeeping and do not withdraw a ready report.
-A later `paused:` line that names only that same PR declares the review wait and does not withdraw it either, while a `paused:` line naming no PR or another PR still does.
-Punctuation around a PR URL in the `paused:` line, such as a trailing comma or period or enclosing brackets or quotes, and a `#fragment` after it are ignored when the scan reads that URL.
+The scan reads a ship task's PR from a `done:` line whose entire note is `PR <url>`, `PR <url> checks green`, or `PR <url> published for review`.
+Later `resolved:` and `captain-held:` bookkeeping can be skipped, as can consecutive `paused:` review waits if each wait names the reported PR and every recognized PR reference in it points to that same PR.
+Any other later crew status withdraws the ready report.
+Review waits can name a PR using a subpage URL or a fragment, with common ASCII punctuation or Markdown emphasis around the reference.
 It records that PR through the ordinary registration path when the task has no `pr=`, or has that same `pr=` but no published merge poll.
 When the status log named the recorded `pr=` and the ready report names a different PR, that PR replaces the recorded one, so a lane that closes a PR and opens another moves its merge poll.
 The flag also covers the PR a secondmate home's parent-channel report carries for a child's ready report (`bin/fm-inactive-reconcile.sh`): with it present, that report applies the same ready-report spellings, accepts any recognized forge URL, and lets the same replacement override the recorded `pr=`, while with it absent a recorded `pr=` always stands and only a GitHub-shaped `PR <url>` or `PR <url> checks green` line fills in a missing one.
@@ -1298,7 +1298,7 @@ Declared `paused:` waits and tasks already held for the captain are exempt.
 A `captain-hold-<task>-<n>` key, which a secondmate's `bin/fm-captain-hold.sh hold` relays on its parent channel, is exempt by that key prefix alone, because the captain already holds that decision.
 When that hold was set with `--until YYYY-MM-DD`, the relayed line carries a structured `[until=YYYY-MM-DD]` field before its first colon, and the key re-arms from 00:00 UTC on that date; a malformed field re-arms it at once.
 Note text never decides either exemption.
-With the flag present, the watcher also queues one `check: captain hold <task> recheck due <YYYY-MM-DD>` wake per main-home captain hold and `--until` date, once that date arrives (00:00 UTC), so the first mate can re-validate the deferred call.
+With the flag present, the watcher also queues one `check: captain hold <task> recheck due <YYYY-MM-DD>` wake per captain hold and `--until` date in that home's backlog, once that date arrives (00:00 UTC), so the first mate can recheck the deferred call.
 The date comes from the backlog's structured `hold_until` field of a `captain`-kind hold, never from note text; undated holds and answered (Done) rows never fire.
 Each task-and-date pair fires once and survives watcher restarts, and a hold re-held with a new date fires again on that date.
 The backlog is read at most every five minutes.
@@ -3801,7 +3801,7 @@ FM_TASKS_AXI_COMPATIBLE=   # internal one-hop handoff of an already-computed tas
 FM_TASKS_AXI_CHECK_REASON=   # internal one-hop handoff of the reason behind that verdict (compatible, version, or the capability probes the build fails); consumed when bin/fm-tasks-axi-lib.sh is sourced, and it keeps the OUTDATED requirement text from repeating the probes
 FM_GUARD_READ_ONLY=0    # internal/read-only guard mode: keep alarms but suppress drain, supervision repair, and checkout repair commands
 FM_GUARD_CONTINUE_LINE='This is a supervision warning only; the guarded operation WILL still run.'   # banner continuation line; fm-send.sh overrides it to name the requested message specifically
-FM_POLL=15              # seconds between watcher poll cycles
+FM_POLL=15              # requested watcher poll wait, subject to the grace bound in docs/turnend-guard.md
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
 FM_RECORDS_SYNC_INTERVAL=3600   # seconds between the watcher's detached records syncs in a home whose data/ is a repository top (bin/fm-supervisor-lease.sh sync); invalid or zero values use 3600
 FM_RECORDS_SYNC_LOCK_WAIT=60    # seconds a records sync waits for another one before reporting itself deferred

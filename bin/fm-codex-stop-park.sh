@@ -95,8 +95,16 @@ verified_cli() {
       executable=$(readlink "/proc/$pid/exe")
     else
       executable=$(ps -o comm= -p "$pid" 2>/dev/null | sed 's/^[[:space:]]*//')
+      case "$executable" in
+        /*) ;;
+        codex|*/codex)
+          # BSD ps can report a bare or relative argv[0]. Ask the kernel
+          # for the image path without resolving the name through PATH.
+          executable=$(python3 "$SCRIPT_DIR/fm-procinfo.py" --executable "$pid" 2>/dev/null) || continue
+          ;;
+      esac
     fi
-    case "$executable" in */codex) ;; *) continue ;; esac
+    case "$executable" in /codex|/*/codex) ;; *) continue ;; esac
     [ -x "$executable" ] || return 1
     version=$("$executable" --version 2>/dev/null) || return 1
     supported_release "$version" || return 1

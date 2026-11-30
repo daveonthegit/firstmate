@@ -117,14 +117,11 @@
 # the same way. Ship-only: a scout publishes nothing and a charter is not a
 # delivery contract.
 # --closes <issue> names the one issue this task fixes, as a positive number the
-# caller states explicitly: it is never inferred from the task id, title, or
-# branch. It renders a `closes=<n>` token on the Delivery contract line and tells
-# the worker to pass `--closes <n>` on every `no-mistakes axi run` that starts a
-# run (under pr=manual, which skips the pr step, it names only a plain
-# `Closes #<n>` line in the PR body the worker owns). bin/fm-spawn.sh checks it against its own --closes and records
-# it in the task record, and bin/fm-promote.sh takes it the same way. Without the
-# flag the brief is unchanged. Ship-only; bin/fm-dod-lib.sh's fm_closes_valid
-# owns where it is accepted: no-mistakes with no forge only.
+# caller states explicitly for a no-mistakes ship with no forge binding.
+# Supply the same flag to fm-spawn.sh, or pass it to fm-promote.sh when
+# promoting a scout. The task record carries it through handoff and relaunch.
+# bin/fm-dod-lib.sh owns the rendered Delivery contract and the worker's
+# different PR instructions for automatic and manual PR text.
 # --project <dir> is the task's project directory, used to detect when a ship
 # brief would publish to firstmate's own repository: for such a task this
 # scaffold refuses a publishing mode that the home's role or recorded consent

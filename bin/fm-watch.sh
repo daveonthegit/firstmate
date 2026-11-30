@@ -3159,8 +3159,8 @@ EOF
   fi
 }
 
-# Opt-in wake for a main-home captain hold whose `hold --until` date has
-# arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
+# Opt-in wake for a captain hold in this home's backlog whose `hold --until`
+# date has arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
 # structured hold_until field only, never from note text, and counts from 00:00
 # UTC like the relayed-key re-arm above. A hold past its date is no longer held
 # to tasks-axi, so the read lists every row and keeps captain-kind rows with a

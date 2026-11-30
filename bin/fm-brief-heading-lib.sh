@@ -11,6 +11,11 @@
 # Parse an exact ATX heading outside fenced blocks. Body mode prints through
 # the next unfenced heading at the same or a higher level; present mode reports
 # whether the heading exists.
+# Last-first-line mode takes the last matching heading whose first nonblank
+# body line starts with the supplied prefix. This lets the generated ship
+# contract supersede a scout's earlier contract while ignoring fenced examples.
+# Fence-close mode emits the closing marker needed before appending a section
+# to a brief with an open fence.
 fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close> [prefix]
   local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
   if [ "$file" = - ]; then

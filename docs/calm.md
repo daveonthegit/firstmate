@@ -62,22 +62,15 @@ A fresh Pi session or new Calm extension lifetime starts at the normal initial p
 
 ### Spaceship variant (config/calm-ship)
 
-Calm's Pi working presentation has one selectable variant, chosen by the gitignored `config/calm-ship` file under the effective Firstmate home (the same home and `FM_CONFIG_OVERRIDE` rules `config/calm` uses).
-Anything other than `spaceship` - including an absent file - keeps the boat as the default.
-With `spaceship`, Calm replaces the boat with a saucer banner that is ambient rather than run-scoped: while Calm is active and the file selects the spaceship, the banner is present for the whole session, so Pi's stock working row is replaced for that whole time and the saucer is on screen to glance at while idle.
+When the [presentation setting](configuration.md#working-presentation-variant-configcalm-ship) selects the spaceship, Calm replaces Pi's stock working row with a saucer banner that stays visible while the session is idle or active.
 While idle the saucer drifts slowly and continuously left to right across the banner in the two-row resting pose, the three-cell `(|)` saucer directly over the three-cell `|^|` hull, one column every ~1.5 seconds, wrapping marquee-style back to the left edge when it crosses the right edge, while the hull row's asymmetric `*`/`.` starfield streams one column every ~1.3 seconds, so the stars visibly move left past the chasing ship instead of just twinkling in place.
 While a run is thinking, the sprite becomes the single-row compact `=( * )` saucer, yellow, facing right, on the banner row: the saucer sweeps right one column every 880ms continuously across the full banner width, wrapping marquee-style back to the left edge when it crosses the right edge so it never parks while thinking, the starfield advances two phases per 220ms tick, and the field renders as warp streaks streaming left past the sprite.
 When the run settles, the sprite relaxes back to the two-row resting pose, the stars return to the idle cadence immediately, and the movement pace eases back into the slow drift over a bounded handful of graduated moves, one column per move and never teleporting, before the marquee sweep continues indefinitely.
 The banner's lifetime is the session's: turning Calm off clears it and restores Pi's stock working row, and a session shutdown clears it so nothing outlives the session that owns it.
 Freeze/resume continuity, resize clamping, and fresh-session reset follow the boat's contract.
 When the terminal is too narrow for a mode's sprite, that mode falls back to a single sprite-free row: the idle banner to the bare starfield below three cells, the thinking row to the bare streak field below the warp saucer's six.
-[`configuration.md`](configuration.md#working-presentation-variant-configcalm-ship) owns the `config/calm-ship` schema and re-read points.
 
-The spaceship claims that same shared Pi working-row widget slot, so the shared-slot rule above applies to whichever presentation `config/calm-ship` selects.
-The two lifetimes differ: the boat appears while an agent run is under way, and the spaceship, when selected, is an ambient presentation present for the session.
-In a home that loads both Firstmate Calm and the standalone Pi Calm extension, the shared working-row slot belongs to whichever extension is active during a run.
-The standalone boat takes the row during an agent run, so a selected spaceship returns at the next session start, or when Calm is turned back on.
-The banner is absent from that run's settle until the next session start or a Calm toggle.
+If the standalone Pi Calm extension takes the shared slot during a run, the spaceship returns at the next session start or when Firstmate Calm is turned back on.
 
 ### What Calm hides on Pi
 
