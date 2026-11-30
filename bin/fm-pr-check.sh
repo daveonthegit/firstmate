@@ -170,7 +170,8 @@ pr_check_fold_reported_url() {
       [ -n "${words[0]+x}" ] || return 1
       for word in "${words[@]}"; do
         word=${word%%#*}
-        edge=${word##*[!.:]}
+        word=${word#"${word%%[!*_~]*}"}
+        edge=${word##*[!.:*_~]}
         word=${word%"$edge"}
         pr_check_wait_reference "$word" || continue
         [ "$FM_PR_URL" = "$url" ] || return 1

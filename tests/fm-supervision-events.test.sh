@@ -274,7 +274,7 @@ assert_absent "$TMP/wtcalls" "a fractional interval reached the Rex capability o
 assert_equals 0 "$_event_cap_fails" "an unsupported timeout must not count as an event failure"
 
 mkdir -p "$TMP/wait-tools"
-real_sleep=$(command -v -p sleep)
+real_sleep=$(type -P sleep)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' \
   "$TMP/sleep-processes" "$real_sleep" > "$TMP/wait-tools/sleep"
 chmod +x "$TMP/wait-tools/sleep"
@@ -306,9 +306,20 @@ assert_no_grep '0.05' "$TMP/sleep-processes" "native waiting must not spawn peri
 WATCHER_WAIT_SECS=3
 WATCHER_WAIT_RESERVE=3
 recorded_windows() { command sleep 8; }
+: > "$SLEEP_LOG"
 started=$SECONDS
 event_wait_or_sleep
 [ "$((SECONDS - started))" -lt 5 ] || fail "window enumeration held the watcher past the shared deadline"
-pass "window discovery, capability probing, and adapter waiting share one deadline"
+assert_equals 3 "$(cat "$SLEEP_LOG")" "expired window discovery must fall back to polling"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=fm-slow" "backend=t3code" "t3_thread_id=mcp:thread-slow" "kind=ship"
+recorded_windows() { printf 'mcp:thread-slow\t%s\n' "$STATE_DIR/slow.meta"; }
+fm_backend_event_session() { command sleep 3; printf 'mcp\n'; }
+fm_backend_events_capable() { printf 'unexpected probe\n' >> "$TMP/wtcalls"; }
+event_wait_or_sleep
+assert_equals 3 "$(cat "$SLEEP_LOG")" "expired backend selection must fall back to polling"
+assert_absent "$TMP/wtcalls" "expired backend selection must skip the capability probe"
+pass "native window discovery and backend selection fall back to polling at the deadline"
 
 echo "# fm-supervision-events.test.sh: all assertions passed"

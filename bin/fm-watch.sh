@@ -1066,7 +1066,11 @@ recorded_windows() {
       *"|$w|"*) continue ;;
     esac
     seen="$seen|$w|"
-    printf '%s\n' "$w"
+    if [ "${1:-}" = with-meta ]; then
+      printf '%s\t%s\n' "$w" "$meta"
+    else
+      printf '%s\n' "$w"
+    fi
   done
 }
 
@@ -3883,7 +3887,7 @@ watcher_native_wait() {
 
 event_wait_or_sleep() {
   local bound=$((WATCHER_CHECKPOINT_GRACE - 2)) deadline header key ok rec rc=0
-  local w b session first_backend="" first_session="" timeout remaining
+  local w meta b session first_backend="" first_session="" timeout remaining
   local windows=() t3_windows=()
   local transition_shape=$'^[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*\t[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*$'
   if [ "$bound" -le 0 ] || [ "$WATCHER_WAIT_RESERVE" -le 0 ]; then
@@ -3893,14 +3897,14 @@ event_wait_or_sleep() {
   [ "$bound" -le "$WATCHER_WAIT_RESERVE" ] || bound=$WATCHER_WAIT_RESERVE
   watcher_checkpoint "$((bound + 1))"
   deadline=$((SECONDS + bound))
-  while remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ] && IFS= read -r -t "$remaining" w; do
-    b=$(window_backend "$w")
+  while remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ] && IFS=$'\t' read -r -t "$remaining" w meta; do
+    b=$(fm_backend_of_meta "$meta")
     fm_backend_has_push "$b" || continue
     # Secondmate endpoints are supervised via status writes, not pane/agent
     # state (an idle or blocked secondmate agent pane is healthy by design), so
     # they are excluded from the fast escalation exactly as the stale loop skips
     # them.
-    [ "$(window_kind "$w")" = secondmate ] && continue
+    [ "$(window_meta_values "$meta" kind)" = secondmate ] && continue
     # T3 Code's bounded wait runs only when no other push backend is recorded,
     # so adding a T3 task to a herdr home never takes herdr's fast path away.
     if [ "$b" = t3code ]; then
@@ -3916,8 +3920,8 @@ event_wait_or_sleep() {
       continue
     fi
     windows+=("$w")
-  done < <(recorded_windows)
-  [ "$SECONDS" -lt "$deadline" ] || return 0
+  done < <(recorded_windows with-meta)
+  [ "$SECONDS" -lt "$deadline" ] || { watcher_poll_sleep; return; }
   if [ "${#windows[@]}" -eq 0 ] && [ "${#t3_windows[@]}" -gt 0 ]; then
     first_backend=t3code
     first_session=$(fm_backend_event_session t3code "${t3_windows[0]}")
@@ -3938,7 +3942,7 @@ event_wait_or_sleep() {
     watcher_poll_sleep
     return
   fi
-  [ "$SECONDS" -lt "$deadline" ] || return 0
+  [ "$SECONDS" -lt "$deadline" ] || { watcher_poll_sleep; return; }
   fm_wait_tmp_cleanup
   if ! WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX"); then
     watcher_poll_sleep

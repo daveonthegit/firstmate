@@ -1207,7 +1207,7 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
     printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green'
     awk 'BEGIN { for (i = 0; i < 250; i++) print "Additional review context." }'
     printf '%s\n' \
-      'paused [at=2]: waiting for review on PR https://github.com/o/r/pull/7 until 2026-12-01T00:00Z' \
+      'paused [at=2]: waiting for review on PR **https://github.com/o/r/pull/7** until 2026-12-01T00:00Z' \
       'paused [at=93]: still waiting on [this PR](<https://github.com/o/r/pull/7/files#diff-abc> "review") until 2026-12-02T00:00Z'
   } > "$state/task-same.status"
   write_task_meta "$dir" task-other
@@ -1227,6 +1227,10 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   printf '%s\n' \
     'done [at=2]: PR https://github.com/o/r/pull/14 checks green' \
     'paused [at=3]: https://github.com/o/r/pull/14 waits on [the replacement](https://github.com/o/r/pull/15), until 2026-12-01T00:00Z' > "$state/task-other-punct.status"
+  write_task_meta "$dir" task-other-emphasis
+  printf '%s\n' \
+    'done: PR https://github.com/o/r/pull/14 checks green' \
+    'paused: waiting on https://github.com/o/r/pull/14 and __~~https://github.com/o/r/pull/15~~__.' > "$state/task-other-emphasis.status"
   for id in github gitlab forgejo gerrit; do
     case "$id" in
       github) reference=https://github.com/o/r/pull/15/files#diff-abc ;;
@@ -1251,7 +1255,7 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   grep -qxF 'pr=https://github.com/o/r/pull/13' "$state/task-punct.meta" \
     || fail "a wait naming the same PR beside punctuation withdrew the ready line: $(cat "$dir/stdout")"
   fm_pr_poll_artifacts_valid "$state" task-punct "$POLL" || fail "the PR behind a punctuated wait on it armed no merge poll"
-  for id in task-other task-other-punct task-both task-working \
+  for id in task-other task-other-punct task-other-emphasis task-both task-working \
     task-subpage-github task-subpage-gitlab task-subpage-forgejo task-subpage-gerrit; do
     ! grep -q '^pr=' "$state/$id.meta" || fail "$id registered a PR a later line withdrew"
     [ ! -e "$state/$id.check.sh" ] || fail "$id armed a poll a later line withdrew"

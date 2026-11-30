@@ -278,10 +278,8 @@ fm_closes_valid() {  # <issue> <mode> <forge> <caller>
 
 fm_brief_delivery_contract() {  # <brief>
   local line
-  line=$(fm_brief_heading_parse "$1" "# Definition of done" last-first-line) || return
-  case "$line" in
-    "Delivery contract: mode="*) printf '%s\n' "${line#Delivery contract: }" ;;
-  esac
+  line=$(fm_brief_heading_parse "$1" "# Definition of done" last-first-line "Delivery contract: mode=") || return
+  [ -z "$line" ] || printf '%s\n' "${line#Delivery contract: }"
 }
 
 fm_brief_delivery_field() {  # <contract> <field>
