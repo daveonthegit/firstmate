@@ -2598,12 +2598,19 @@ FIXTURE
   assert_contains "$normal" "preference line 0399" "a normal start stopped printing captain preferences in full"
   [ "${#normal}" -gt 10000 ] || fail "the fixture did not make a full digest exceed the hook output cap"
 
+  for i in $(seq 100 260); do
+    printf 'kind=ship\nwindow=fm-task-%s\n' "$i" > "$home/state/task-$i.meta"
+  done
+  for i in $(seq 100 115); do
+    printf 'done: old status event\n' > "$home/state/orphan-$i.status"
+  done
   reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
   [ "${#reemit}" -lt 10000 ] || fail "the re-emit is ${#reemit} characters, over the 10000-character hook output cap"
   head2k=$(printf '%s' "$reemit" | head -c 2000)
   assert_contains "$head2k" "RE-EMIT CUE" "the re-emit cue is not inside the first 2000 characters"
+  assert_contains "$head2k" "AFK, NETWORK CHECKS, and NEXT STEP" "the spill cue dropped safety sections"
   assert_not_contains "$reemit" "read that whole file" "the re-emit cue still asks for the whole saved output"
 
   for label in "$home/data/captain.md" "$home/data/learnings.md" "$home/data/backlog.md" "$home/state/<id>.status"; do
@@ -2618,6 +2625,9 @@ FIXTURE
   assert_contains "$reemit" "LOCK" "the re-emit dropped the lock result"
   assert_contains "$reemit" "done: queued before the re-emit" "the re-emit dropped the queued wake"
   assert_contains "$reemit" "WAKE_ACK_REQUIRED:" "the re-emit dropped the wake acknowledgement instruction"
+  assert_contains "$reemit" "More task records are available" "the re-emit did not point to omitted tasks"
+  assert_contains "$reemit" "More orphan logs are available" "the re-emit did not point to omitted logs"
+  assert_contains "$reemit" $'\nNETWORK CHECKS\n' "the large fleet crowded out network checks"
   for i in $(seq -w 1 20); do
     assert_contains "$reemit" "--- task-0$i ---" "the re-emit dropped the work-under-way identity task-0$i"
   done

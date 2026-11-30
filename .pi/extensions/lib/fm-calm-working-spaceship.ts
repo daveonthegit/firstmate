@@ -71,7 +71,7 @@ const STAR_CYCLE = ["*", ".", " ", "."] as const;
 // Working-mode warp streaks, one column per entry. The same phase drives both
 // cycles: because the phase advances two steps per working tick, each streak glyph
 // streams two columns left per tick, past the sprite, while the saucer cruises right.
-const STREAK_CYCLE = [" ", "-", ".", "-"] as const;
+const STREAK_CYCLE = [" ", "-", "-", "."] as const;
 
 // Standard ANSI foreground codes only: no theme lookup, bright variant, or 256/RGB.
 const BLUE = "\u001b[34m";

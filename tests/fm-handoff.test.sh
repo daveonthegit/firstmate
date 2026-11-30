@@ -69,15 +69,15 @@ SH
   printf '%s\n' "$case_dir"
 }
 
-write_brief() {  # <case-dir> <id> <kind>
-  local home=$1/home id=$2
+write_brief() {  # <case-dir> <id> <kind> [delivery-contract]
+  local home=$1/home id=$2 contract=${4:-mode=direct-PR}
   mkdir -p "$home/data/$id"
   {
     printf '%s\n' '# Task' "## Captain's intent" "Ship the widget for $id." 'Keep it small.' ''
     printf '%s\n' '## Firstmate spec' 'Touch only widget.txt.' ''
     if [ "$3" = ship ]; then
       printf '%s\n' '# Setup' 'You are in a disposable git worktree of project, at a detached HEAD on a clean default branch.' ''
-      printf '%s\n' '# Definition of done' 'Delivery contract: mode=direct-PR'
+      printf '%s\n' '# Definition of done' "Delivery contract: $contract"
     fi
   } > "$home/data/$id/brief.md"
 }
@@ -101,12 +101,16 @@ row_field() {  # <case-dir> <id> <field>
 }
 
 # Spawn the task to be handed off into wt1, as firstmate would have.
-start_task() {  # <case-dir> <id> <kind>
-  local case_dir=$1 id=$2 kind=$3 out
-  write_brief "$case_dir" "$id" "$kind"
+start_task() {  # <case-dir> <id> <kind> [linked-issue]
+  local case_dir=$1 id=$2 kind=$3 closes=${4:-} mode=direct-PR out
+  local -a args
+  [ -z "$closes" ] || mode=no-mistakes
+  write_brief "$case_dir" "$id" "$kind" "mode=$mode${closes:+ closes=$closes}"
   backlog "$case_dir" add "$id" "widget work" --kind "$kind" --repo project >/dev/null
   if [ "$kind" = ship ]; then
-    out=$(in_case "$case_dir" "$case_dir/wt1" "$ROOT/bin/fm-spawn.sh" "$id" "$case_dir/project" --mode direct-PR --yolo off)
+    args=(--mode "$mode" --yolo off)
+    [ -z "$closes" ] || args+=(--closes "$closes")
+    out=$(in_case "$case_dir" "$case_dir/wt1" "$ROOT/bin/fm-spawn.sh" "$id" "$case_dir/project" "${args[@]}")
   else
     out=$(in_case "$case_dir" "$case_dir/wt1" "$ROOT/bin/fm-spawn.sh" "$id" "$case_dir/project" --scout)
   fi || fail "could not spawn the task to hand off"$'\n'"$out"
@@ -261,7 +265,7 @@ test_ship_handoff_end_to_end() {
   [ "$HAVE_TASKS_AXI" -eq 1 ] || { pass "skipped: tasks-axi is not installed"; return; }
   case_dir=$(make_case ship)
   home=$case_dir/home
-  start_task "$case_dir" old-e1 ship
+  start_task "$case_dir" old-e1 ship 8504
   [ "$(row_field "$case_dir" old-e1 state)" = in_flight ] || fail "fixture: the task is not in flight"
 
   out=$(in_case "$case_dir" "$case_dir/wt1" "$HANDOFF" old-e1 --to local --remote origin --reason "context exhausted")
@@ -299,10 +303,14 @@ test_ship_handoff_end_to_end() {
   [ "$(row_field "$case_dir" old-e1-c2 state)" = in_flight ] || fail "the continuation's backlog item is not in flight"
   [ "$(row_field "$case_dir" old-e1-c2 title)" = 'widget work' ] || fail "the continuation did not keep the item's title"
   assert_grep 'continued_from=old-e1' "$home/state/old-e1-c2.meta" "the continuation record does not name the old task"
-  assert_grep 'mode=direct-PR' "$home/state/old-e1-c2.meta" "the continuation did not keep the delivery mode"
+  grep -qxF 'mode=no-mistakes' "$home/state/old-e1-c2.meta" || fail "the continuation did not keep the delivery mode"
+  grep -qxF 'closes=8504' "$home/state/old-e1-c2.meta" || fail "the continuation did not keep the linked issue"
+  grep -qxF 'closes=8504' "$home/data/old-e1/handoff-request" || fail "the request did not keep the linked issue after cleanup"
   [ "$(git -C "$case_dir/wt2" rev-parse HEAD)" = "$head" ] || fail "the continuation copy is not at the carried commit"
   [ -f "$case_dir/wt2/untracked-wip.txt" ] || fail "the work-in-progress commit was not carried"
   assert_grep 'Continued from: old-e1' "$home/data/old-e1-c2/brief.md" "the continuation brief does not name the old task"
+  grep -qxF 'Delivery contract: mode=no-mistakes closes=8504' "$home/data/old-e1-c2/brief.md" \
+    || fail "the continuation brief did not keep the linked issue"
   assert_grep 'Ship the widget for old-e1.' "$home/data/old-e1-c2/brief.md" "the continuation brief lost the captain's intent"
   assert_grep 'Done: first half. Left: second half.' "$home/data/old-e1-c2/handoff.md" "the handoff document lost the worker's notes"
   assert_grep 'context exhausted' "$home/data/old-e1-c2/handoff.md" "the handoff document lost the reason"

@@ -690,8 +690,11 @@ test_spawn_closes_agreement() {
   assert_contains "$out" "closes mismatch for spawn-closes-b2" "a brief token without the flag must refuse"
 
   write_ship_brief "$home" spawn-closes-b3 " closes=8504"
-  out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8504)
-  assert_not_contains "$out" "closes mismatch" "agreeing sides must not be reported as a mismatch"
+  rc=0
+  out=$(run_spawn "$home" spawn-closes-b3 "$ROOT" claude --mode no-mistakes --yolo off --closes 8504) || rc=$?
+  expect_code 1 "$rc" "a matching issue must still be subject to the publication gate"
+  assert_contains "$out" "spawn refused for spawn-closes-b3" "a matching issue must reach the publication gate"
+  assert_contains "$out" "user/operator" "the publication gate must refuse the operator role"
 
   rc=0
   out=$(run_spawn "$home" spawn-closes-b4 "$ROOT" claude --mode direct-PR --yolo off --closes 8504) || rc=$?

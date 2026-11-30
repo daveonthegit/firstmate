@@ -153,7 +153,7 @@ test_create_task_per_home_session_create_then_adopt() {
 
 # shellcheck disable=SC2016
 test_launcher_session_resolution() {
-  local dir cap capsid capbid other othersid out err rc
+  local dir cap capsid capbid other othersid out err rc malformed
   dir=$(new_case launcher-resolve)
   cap=$(fake_rex "$dir" new captain --window main --cwd /tmp --json)
   capsid=$(printf '%s' "$cap" | jq -r .session_id)
@@ -198,6 +198,18 @@ test_launcher_session_resolution() {
   assert_equals "1 " "$rc $out" "a walked view that exits 0 with unreadable JSON must refuse, not be skipped"
   assert_grep "a live session's view could not be read" "$err" "the unreadable-view refusal must name its reason"
   rm -f "$dir/fake/view-garbled"
+
+  for malformed in '"unreadable"' '[{"layers":42}]' '[{"layers":[{"blocks":null}]}]' \
+      '[{"layers":[{"blocks":[{}]}]}]'; do
+    printf '{"session_id":"%s","windows":%s}\n' "$othersid" "$malformed" >"$dir/fake/view-$othersid.json"
+    resolve "REX_BLOCK=$capbid"
+    assert_equals "1 " "$rc $out" "malformed launcher inventory view must not conceal a second match: $malformed"
+    assert_grep "a live session's view could not be read" "$err" "the malformed-view refusal must name its reason"
+  done
+  printf '{"session_id":"%s","label":"empty"}\n' "$othersid" >"$dir/fake/view-$othersid.json"
+  resolve "REX_BLOCK=$capbid"
+  assert_equals "0 $capsid" "$rc $out" "a valid empty session must not obscure the unique launcher"
+  rm -f "$dir/fake/view-$othersid.json"
 
   resolve "REX_BLOCK=block:00000000-0000-7000-8000-0000000000ff"
   assert_equals "1 " "$rc $out" "a block no session holds must refuse"

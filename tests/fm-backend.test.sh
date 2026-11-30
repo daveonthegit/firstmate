@@ -947,7 +947,7 @@ test_backend_capability_table_matches_prior_name_lists() {
         supervisor) yes_list="tmux herdr rex t3code" ;;
       esac
       want=no
-      fm_backend_list_contains "$yes_list" "$backend" && want=yes
+      case " $yes_list " in *" $backend "*) want=yes ;; esac
       got=$(fm_backend_capability "$backend" "$cap") || fail "fm_backend_capability refused $backend $cap"
       [ "$got" = "$want" ] || fail "$backend $cap should answer '$want', got '$got'"
       rc=0
@@ -978,7 +978,10 @@ test_backend_capability_table_matches_prior_name_lists() {
     for cap in Escape Enter C-c C-u; do
       rc=0
       fm_backend_capable "$backend" keys "$cap" || rc=$?
-      if fm_backend_list_contains "$keys" "$cap"; then expect_code 0 "$rc" "$backend keys $cap"; else expect_code 1 "$rc" "$backend keys $cap"; fi
+      case " $keys " in
+        *" $cap "*) expect_code 0 "$rc" "$backend keys $cap" ;;
+        *) expect_code 1 "$rc" "$backend keys $cap" ;;
+      esac
     done
     got=$(fm_backend_capability "$backend" required-tools) || fail "fm_backend_capability refused $backend required-tools"
     [ "$got" = "$tools" ] || fail "$backend required-tools should be '$tools', got '$got'"

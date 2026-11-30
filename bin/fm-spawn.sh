@@ -1971,6 +1971,15 @@ worker_host_route_value() {  # <route> <key>
   printf '%s\n' "$1" | sed -n "s/^$2=//p" | tail -1
 }
 
+spawn_check_brief_closes() {
+  local brief=$1 brief_closes
+  brief_closes=$(fm_brief_closes "$brief")
+  if [ "$brief_closes" != "$CLOSES" ]; then
+    echo "error: closes mismatch for $ID: $brief records closes=${brief_closes:-none} but this spawn passed ${CLOSES:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
+    return 1
+  fi
+}
+
 # Stage one continuation document on the host before its spawn (header).
 spawn_worker_host_stage() {  # <handoff|report> <file>
   local which=$1 file=$2 out rc=0
@@ -2088,6 +2097,7 @@ spawn_worker_host() {
   if [ "$KIND" = scout ]; then
     host_args+=(--scout)
   else
+    spawn_check_brief_closes "$brief" || exit 1
     brief_mode=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
     brief_branch=$(sed -n 's/^Ship branch: //p' "$brief" | head -n 1)
     brief_consent=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$brief" | head -n 1)
@@ -2109,6 +2119,7 @@ spawn_worker_host() {
     host_args+=(--mode "$MODE" --yolo "$YOLO")
     [ "$BRANCH_PREFIX_SET" -eq 0 ] || host_args+=(--branch-prefix "$BRANCH_PREFIX")
     [ -z "$UPSTREAM_CONSENT" ] || host_args+=(--upstream-consent "$UPSTREAM_CONSENT")
+    [ -z "$CLOSES" ] || host_args+=(--closes "$CLOSES")
     [ -z "$brief_forge" ] || [ "$brief_forge" = none ] || host_args+=(--forge "$brief_forge")
     [ -z "$brief_shape" ] || host_args+=(--shape "$brief_shape")
     [ -z "$brief_pr" ] || [ "$brief_pr" = auto ] || host_args+=(--pr "$brief_pr")
@@ -2164,6 +2175,10 @@ spawn_worker_host() {
       [ "$(fm_meta_get "$meta" remote_root)" != "$WORKER_HOST_ROOT" ] ||
       [ "$(fm_meta_get "$meta" remote_home)" != "$WORKER_HOST_HOME" ]; then
       echo "error: task $ID has an incomplete or changed worker host route; refusing placement recovery" >&2
+      exit 1
+    fi
+    if [ "$(fm_meta_get "$meta" closes)" != "$CLOSES" ]; then
+      echo "error: task $ID already has a worker host record with a different linked issue; refusing placement recovery" >&2
       exit 1
     fi
   fi
@@ -2239,6 +2254,7 @@ spawn_worker_host() {
   [ -z "$harness" ] || [ "$route_harness" = "$harness" ] || value="harness"
   if [ "$KIND" = ship ]; then
     [ "$(worker_host_route_value "$out" mode)" = "$MODE" ] && [ "$(worker_host_route_value "$out" yolo)" = "$YOLO" ] || value="delivery"
+    [ "$(worker_host_route_value "$out" closes)" = "$CLOSES" ] || value="linked issue"
   fi
   [ -z "$existing_target" ] || [ "$existing_target" = "$route_target" ] || value="existing endpoint"
   for key in "$route_backend" "$route_target" "$route_worktree" "$route_project" "$route_harness" \
@@ -2263,6 +2279,7 @@ spawn_worker_host() {
         echo "yolo=$YOLO"
         echo "branch=$route_branch"
         [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+        [ -z "$CLOSES" ] || echo "closes=$CLOSES"
       fi
       [ -z "$route_base" ] || echo "base_branch=$route_base"
       echo "model=$route_model"
@@ -5445,14 +5462,8 @@ if [ "$KIND" = ship ]; then
     echo "error: upstream-consent mismatch for $ID: $BRIEF records upstream-consent=${BRIEF_CONSENT:-none} but this spawn passed ${UPSTREAM_CONSENT:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
     exit 1
   fi
-  # A linked issue is the same kind of per-task contract value: the brief's
-  # closes= token and the spawn flag must agree, or the worker would pass
-  # --closes for an issue the task record never captured.
-  BRIEF_CLOSES=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]closes=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
-  if [ "$BRIEF_CLOSES" != "$CLOSES" ]; then
-    echo "error: closes mismatch for $ID: $BRIEF records closes=${BRIEF_CLOSES:-none} but this spawn passed ${CLOSES:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
-    exit 1
-  fi
+  spawn_check_brief_closes "$SOURCE_BRIEF" || exit 1
+  fm_closes_valid "$CLOSES" "$MODE" "$BRIEF_FORGE" "fm-spawn.sh --closes" || exit 1
   # The registered forge is the captain's confirmed binding (bin/fm-project-mode.sh)
   # and is never inferred here from a remote, host, or protocol. A brief that
   # disagrees with it would tell the worker to open a pull request a Gerrit

@@ -147,6 +147,7 @@ case "$cmd:$sub" in
             ;;
         esac
         has_session "$sid" || notfound "session"
+        if [ -f "$D/view-$sid.json" ]; then cat "$D/view-$sid.json"; exit 0; fi
         if [ "$(cat "$D/view-garbled" 2>/dev/null)" = "$sid" ]; then
           printf '{"session_id":"%s","windows":[' "$sid"
           exit 0

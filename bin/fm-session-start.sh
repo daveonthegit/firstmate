@@ -722,7 +722,8 @@ if [ "$REEMIT" -eq 1 ]; then
   # cue is the part that must survive a spill the pointers below did not prevent.
   printf 'RE-EMIT CUE: this re-emit prints each bulky section as a pointer to its file, so it\n'
   printf 'stays small. Read a pointed file only when this turn needs that section. If the harness\n'
-  printf 'still saved this output to a file, read that file through its WAKE QUEUE section first.\n'
+  printf 'still saved this output to a file, read the saved supervision digest before acting.\n'
+  printf 'Check lock ownership, WAKE QUEUE, AFK, NETWORK CHECKS, and NEXT STEP in that output.\n'
   section "SESSION START (CONTEXT RE-EMIT) - $FM_HOME"
   printf 'This session already took the helm at its own startup and has only lost its\n'
   printf 'context. Lock ownership is re-verified and the durable records below are\n'
@@ -968,7 +969,7 @@ section "READ-ONCE CONTRACT"
 if [ "$REEMIT" -eq 1 ]; then
   cat <<'EOF'
 This context re-emit prints the lock, wake queue, away posture, and network
-checks in full, and every bulky section below as a one-line pointer to its file.
+checks in full, with pointers for bulky sections and short fleet listings.
 Read a pointed file only when this turn needs that section, never all of them
 at once, and do NOT bulk-read data/backlog.md or state/*.status.
 If a STARTUP TRUNCATED banner names a stage, that stage never ran: reconcile it.
@@ -1007,13 +1008,19 @@ print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
 if [ "$REEMIT" -eq 1 ]; then
-  printf 'Per task, only its endpoint is reprinted in a context re-emit. Its fields are in\n'
+  printf 'Only the first 20 task endpoints are reprinted in a context re-emit. Task fields are in\n'
   printf '%s/<id>.meta and its wake-EVENT history in <id>.status (bin/fm-crew-state.sh <id>\n' "$STATE"
   printf 'owns current state); read one only when this turn needs it.\n'
 fi
 META_FOUND=0
+META_COUNT=0
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
+  if [ "$REEMIT" -eq 1 ] && [ "$META_COUNT" -ge 20 ]; then
+    printf '\nMore task records are available in %s/*.meta.\n' "$STATE"
+    break
+  fi
+  META_COUNT=$((META_COUNT + 1))
   META_FOUND=1
   id=$(basename "$meta" .meta)
   printf '\n--- %s ---\n' "$id"
@@ -1050,12 +1057,18 @@ done
 [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "Orphan status logs (state/*.status without matching .meta)"
-[ "$REEMIT" -eq 0 ] || printf 'Only ids are reprinted in a context re-emit; each log is %s/<id>.status.\n' "$STATE"
+[ "$REEMIT" -eq 0 ] || printf 'Only the first 10 orphan ids are reprinted in a context re-emit; each log is %s/<id>.status.\n' "$STATE"
 ORPHAN_STATUS_FOUND=0
+ORPHAN_STATUS_COUNT=0
 for status in "$STATE"/*.status; do
   [ -f "$status" ] || continue
   id=$(basename "$status" .status)
   [ -f "$STATE/$id.meta" ] && continue
+  if [ "$REEMIT" -eq 1 ] && [ "$ORPHAN_STATUS_COUNT" -ge 10 ]; then
+    printf '\nMore orphan logs are available in %s/*.status.\n' "$STATE"
+    break
+  fi
+  ORPHAN_STATUS_COUNT=$((ORPHAN_STATUS_COUNT + 1))
   ORPHAN_STATUS_FOUND=1
   printf '\n--- %s ---\n' "$id"
   print_status_tail "$status"

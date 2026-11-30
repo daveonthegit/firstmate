@@ -288,37 +288,50 @@ fm_backend_rex_session_view() {  # <session-id>
   fm_backend_rex_read api call -s "$1" session.view 2>/dev/null
 }
 
-# fm_backend_rex_view_holds_block: <view> names session <session-id> as its
-# session_id and holds <block-id> exactly once.
-fm_backend_rex_view_holds_block() {  # <view-json> <session-id> <block-id>
-  printf '%s' "$1" | jq -e --arg s "$2" --arg b "$3" \
-    '.session_id == $s
-      and ([.windows[]?.layers[]?.blocks[]? | select(.block_id == $b)] | length == 1)' >/dev/null 2>&1
+fm_backend_rex_view_block_count() {  # <view-json> <session-id> <block-id>
+  printf '%s' "$1" | jq -es --arg s "$2" --arg b "$3" '
+    def valid_blocks:
+      type == "array" and all(.[];
+        (.block_id | type == "string" and test("\\Ablock:[0-9a-f-]+\\z")));
+    def valid_layers:
+      type == "array" and all(.[]; .blocks | valid_blocks);
+    select(length == 1) | .[0]
+    | select(type == "object" and .session_id == $s)
+    | if has("windows") then .windows else [] end
+    | select(type == "array" and all(.[]; .layers | valid_layers))
+    | [.[] | .layers[] | .blocks[] | select(.block_id == $b)] | length' 2>/dev/null
 }
 
 # fm_backend_rex_sessions_holding_block: walk the live session inventory and
 # print, one per line, every session whose view holds <block-id> exactly once.
-# Returns 3 when the inventory itself cannot be read; 1 when a listed
+# Returns 3 when the inventory call fails; 1 when its output is malformed or a listed
 # session's view fails for any reason but a structured not-found (a session
 # that closed mid-walk), or answers with something that is not that session's
 # view, because an unread session could hide a second match.
 fm_backend_rex_sessions_holding_block() {  # <block-id>
-  local block=$1 list sid view err rc
+  local block=$1 list sessions sid view count err rc
   list=$(fm_backend_rex_read ls --json 2>/dev/null) || return 3
-  printf '%s' "$list" | jq -e '.sessions | type == "array"' >/dev/null 2>&1 || return 3
+  sessions=$(printf '%s' "$list" | jq -esr '
+    select(length == 1) | .[0].sessions
+    | select(type == "array" and all(.[];
+        (.session_id | type == "string" and test("\\Asession:[0-9a-f-]+\\z"))))
+    | map(.session_id) | join("\n")' 2>/dev/null) || return 1
+  [ -n "$sessions" ] || return 0
   err=$(mktemp "${TMPDIR:-/tmp}/fm-rex-err.XXXXXX") || return 1
   while IFS= read -r sid; do
-    fm_backend_rex_id_valid session "$sid" || { rm -f "$err"; return 1; }
-    view=$(fm_backend_rex_read api call -s "$sid" session.view 2>"$err")
-    rc=$?
+    rc=0
+    view=$(fm_backend_rex_read api call -s "$sid" session.view 2>"$err") || rc=$?
     if [ "$rc" -ne 0 ]; then
       [ "$(fm_backend_rex_failure_class "$rc" "$(cat "$err" 2>/dev/null)")" = missing ] && continue
       rm -f "$err"
       return 1
     fi
-    printf '%s' "$view" | jq -e --arg s "$sid" '.session_id == $s' >/dev/null 2>&1 || { rm -f "$err"; return 1; }
-    ! fm_backend_rex_view_holds_block "$view" "$sid" "$block" || printf '%s\n' "$sid"
-  done < <(printf '%s' "$list" | jq -r '.sessions[].session_id // ""')
+    if ! count=$(fm_backend_rex_view_block_count "$view" "$sid" "$block") || [ "$count" -gt 1 ]; then
+      rm -f "$err"
+      return 1
+    fi
+    [ "$count" -ne 1 ] || printf '%s\n' "$sid"
+  done <<< "$sessions"
   rm -f "$err"
   return 0
 }
@@ -345,7 +358,7 @@ fm_backend_rex_launcher_refusal() {  # <reason>
 #     (0.1.0-preview.25, commit b070aae) accepts block targets again and
 #     does not export REX_SESSION.
 fm_backend_rex_launcher_session() {
-  local view sid matches rc=0
+  local view sid count matches rc=0
   [ "${TERM_PROGRAM:-}" = rex ] && [ -n "${REX_BLOCK:-}" ] || return 2
   if ! fm_backend_rex_id_valid block "$REX_BLOCK"; then
     fm_backend_rex_launcher_refusal "REX_BLOCK is not a valid Rex block id"
@@ -357,7 +370,8 @@ fm_backend_rex_launcher_session() {
       return 1
     fi
     if view=$(fm_backend_rex_session_view "$REX_SESSION") \
-      && fm_backend_rex_view_holds_block "$view" "$REX_SESSION" "$REX_BLOCK"; then
+      && count=$(fm_backend_rex_view_block_count "$view" "$REX_SESSION" "$REX_BLOCK") \
+      && [ "$count" -eq 1 ]; then
       printf '%s' "$REX_SESSION"
       return 0
     fi
@@ -379,14 +393,15 @@ fm_backend_rex_launcher_session() {
       ;;
     3) ;;
     *)
-      fm_backend_rex_launcher_refusal "a live session's view could not be read"
+      fm_backend_rex_launcher_refusal "the session inventory is invalid or a live session's view could not be read"
       return 1
       ;;
   esac
   if view=$(fm_backend_rex_read api call -s "$REX_BLOCK" session.view 2>/dev/null) \
     && sid=$(printf '%s' "$view" | jq -r '.session_id // empty' 2>/dev/null) \
     && fm_backend_rex_id_valid session "$sid" \
-    && fm_backend_rex_view_holds_block "$view" "$sid" "$REX_BLOCK"; then
+    && count=$(fm_backend_rex_view_block_count "$view" "$sid" "$REX_BLOCK") \
+    && [ "$count" -eq 1 ]; then
     printf '%s' "$sid"
     return 0
   fi

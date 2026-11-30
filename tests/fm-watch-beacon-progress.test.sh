@@ -56,9 +56,8 @@ SH
   chmod +x "$fakebin/tmux"
 }
 
-# Start a watcher over <windows> in-flight tasks. The guard and the watcher read
-# one grace, and a checkpoint is allowed every second so the case runs in
-# seconds instead of minutes.
+# Start a watcher over <windows> in-flight tasks using the default checkpoint
+# cadence under the same short grace that the guard reads.
 start_case() {  # <name> <windows> <hang-after-count|"">
   local name=$1 windows=$2 hang_after=${3:-} dir state fakebin i
   dir=$(make_case "$name")
@@ -71,7 +70,8 @@ start_case() {  # <name> <windows> <hang-after-count|"">
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_SECONDMATE_LIVENESS_SECS=99999999 \
-    FM_WATCHER_STALE_GRACE="$GRACE" FM_WATCHER_CHECKPOINT_SECS=1 "$WATCH" > "$dir/watch.out" 2>&1 &
+    env -u FM_WATCHER_STALE_GRACE -u FM_WATCHER_CHECKPOINT_SECS FM_GUARD_GRACE="$GRACE" \
+    "$WATCH" > "$dir/watch.out" 2>&1 &
   CASE_PID=$!
   CASE_DIR=$dir
 }
@@ -120,7 +120,7 @@ observe() {  # <dir> <seconds>
 test_slow_cycle_keeps_beacon_fresh() {
   local captures
   start_case slow-cycle 14 ""
-  observe "$CASE_DIR" 20 || { stop_case; fail "the watcher exited during a slow cycle: $(cat "$CASE_DIR/watch.out")"; }
+  observe "$CASE_DIR" 30 || { stop_case; fail "the watcher exited during a slow cycle: $(cat "$CASE_DIR/watch.out")"; }
   captures=$(cat "$CASE_DIR/captures" 2>/dev/null || echo 0)
   stop_case
   [ "$captures" -ge 14 ] \

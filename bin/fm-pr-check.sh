@@ -100,26 +100,31 @@ DEGRADED_WATCH_ENABLED=0
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 pr_check_reported_url() (  # <status-file>
-  local line url rest='' n wait word edge named words waits=()
-  [ -f "$1" ] && [ ! -L "$1" ] || exit 1
-  line=$(last_crew_status_line "$1")
-  if [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; then
-    rest=$(mktemp) || exit 1
-    trap 'rm -f -- "$rest" "$rest.next"' EXIT
-    cp -- "$1" "$rest" || exit 1
-    while [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; do
-      waits+=("$(status_line_note "$line")")
-      n=$(grep -nFx -- "$line" "$rest" | tail -1 | cut -d: -f1)
-      [ -n "$n" ] && head -n "$((n - 1))" "$rest" > "$rest.next" && mv -f -- "$rest.next" "$rest" || exit 1
-      line=$(last_crew_status_line "$rest")
-    done
-  fi
-  [ "$(status_line_verb "$line")" = "done" ] || exit 1
-  url=$(fm_dod_ready_note_url "$(status_line_note "$line")") || exit 1
+  local line verb ready='' url wait word edge named words waits=() annotations legacy_re
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || exit 1
+  fm_status_crew_annotation_pattern annotations
+  legacy_re="^[[:space:]]*(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ $annotations ]] && continue
+    _fm_status_line_is_event "$line" "$legacy_re" || continue
+    status_line_verb "$line" verb
+    case "$verb" in
+      done) ready=$line; waits=() ;;
+      "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}")
+        if [ -n "$ready" ]; then
+          status_line_note "$line" wait
+          waits+=("$wait")
+        fi
+        ;;
+      *) ready=''; waits=() ;;
+    esac
+  done < "$1"
+  [ -n "$ready" ] || exit 1
+  url=$(fm_dod_ready_note_url "$(status_line_note "$ready")") || exit 1
   fm_pr_url_parse "$url" || exit 1
   url=$FM_PR_URL
   # A later wait keeps the ready report only when every PR it names is this one.
-  if [ -n "$rest" ]; then
+  if [ -n "${waits[0]+x}" ]; then
     for wait in "${waits[@]}"; do
       [ -n "$wait" ] || exit 1
       named=0

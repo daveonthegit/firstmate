@@ -210,7 +210,8 @@ With `state/.afk` absent the daemon lock proves nothing and the strict watcher p
 `bin/fm-watch.sh` touches `state/.last-watcher-beat` at the top of every cycle.
 It touches again at step boundaries through `watcher_checkpoint`: between the items of each per-item step, after the process-event reconcile, and before the terminal wait (`event_wait_or_sleep`).
 The per-item steps are the pane check of each window, each registered state check, each remote secondmate probe, and each pending-reply record.
-A checkpoint touches at most once per `FM_WATCHER_CHECKPOINT_SECS` (default 30), so a cycle shorter than that touches the beacon once, at its top.
+The checkpoint interval starts at `FM_WATCHER_CHECKPOINT_SECS` (default 30) and is capped at half the shorter of the watcher and guard grace periods, with a one-second minimum.
+A cycle shorter than the effective interval touches the beacon once, at its top.
 The beacon therefore ages with the longest single step the watcher is inside, plus that interval and the poll wait, and not with the whole cycle.
 A cycle grows with the fleet (workers, registered process-event sources, remote secondmates), so a busy home can legitimately spend longer than the grace in one cycle while every step still returns.
 A watcher stuck inside one step reaches no checkpoint, so its beacon still goes stale, the guard still reports it, and the re-arm still evicts it past `FM_WATCHER_STALL_BOUND`.

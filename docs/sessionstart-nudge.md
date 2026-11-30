@@ -243,7 +243,8 @@ The wrapper reads `source` from the hook payload.
 Native stdout context injection is supported.
 Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
-A context re-emit therefore prints each bulky section as a pointer to its file, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
+A context re-emit uses file pointers and limits the task and orphan listings to keep the digest under the cap.
+If Claude saves the output to a file, the preview's `RE-EMIT CUE` directs the model to read the saved supervision digest before acting.
 
 ### Codex exec
 

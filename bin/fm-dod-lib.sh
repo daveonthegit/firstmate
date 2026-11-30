@@ -276,6 +276,10 @@ fm_closes_valid() {  # <issue> <mode> <forge> <caller>
   return 0
 }
 
+fm_brief_closes() {
+  sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]closes=\([^ ]*\).*$/\1/p' "$1" | head -n 1
+}
+
 # The task branch prefix: <branch> with its trailing <task-id> removed, or
 # empty when the branch is the bare task id or does not end with it.
 fm_ship_branch_prefix() {  # <branch> <task-id>

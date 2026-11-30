@@ -19,6 +19,8 @@ WATCH_EXT="$ROOT/.pi/extensions/fm-primary-pi-watch.ts"
 OPERATIONAL_INPUT="$ROOT/bin/fm-operational-input.sh"
 PI_OPERATIONAL_INPUT="$ROOT/.pi/extensions/lib/fm-operational-input.ts"
 PI_PACKAGE_DIR=${FM_PI_PACKAGE_DIR:-"$(npm root -g 2>/dev/null)/@earendil-works/pi-coding-agent"}
+STANDALONE_SHIP=${FM_STANDALONE_CALM_SHIP:-${HOME:-}/.pi/agent/extensions/calm/lib/working-ship.ts}
+[ -f "$STANDALONE_SHIP" ] || STANDALONE_SHIP=
 TMUX_SOCKET="fm-calm-$$"
 TMUX_SESSION="fm-calm-e2e"
 # Verified against Pi 0.81.1 and 0.82.0 (docs/calm-mode-feasibility.md). This is
@@ -2968,7 +2970,7 @@ TS
 }
 
 test_working_ship_geometry_and_lifecycle() {
-  local fixture out status version standalone_ship
+  local fixture out status version
   if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
     echo "skip: node or npm not found for Pi Calm working-ship test"
     return 0
@@ -2985,12 +2987,6 @@ test_working_ship_geometry_and_lifecycle() {
   # module when it is installed: a rename on either side then renders two boats and
   # fails there, instead of passing against a key this test invented. The pinned slot
   # contract inside the program covers a machine without that extension.
-  standalone_ship=${FM_STANDALONE_CALM_SHIP:-}
-  if [ -z "$standalone_ship" ] && [ -f "${HOME:-}/.pi/agent/extensions/calm/lib/working-ship.ts" ]; then
-    standalone_ship=${HOME:-}/.pi/agent/extensions/calm/lib/working-ship.ts
-  fi
-  [ -f "$standalone_ship" ] || standalone_ship=
-
   fixture="$TMP_ROOT/working-ship"
   mkdir -p "$fixture/home" "$fixture/lib" "$fixture/node_modules/@earendil-works"
   cp "$EXT" "$fixture/fm-calm.ts"
@@ -3008,7 +3004,7 @@ test_working_ship_geometry_and_lifecycle() {
   ln -s "$PI_PACKAGE_DIR/node_modules/typebox" "$fixture/node_modules/typebox"
   printf '%s\n' '{"type":"module"}' >"$fixture/package.json"
 
-  out=$(cd "$fixture" && EXT="$fixture/fm-calm.ts" FM_HOME="$fixture/home" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" STANDALONE_CALM_SHIP="$standalone_ship" node --input-type=module 2>&1 <<'JS'
+  out=$(cd "$fixture" && EXT="$fixture/fm-calm.ts" FM_HOME="$fixture/home" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" STANDALONE_CALM_SHIP="$STANDALONE_SHIP" node --input-type=module 2>&1 <<'JS'
 import { pathToFileURL } from "node:url";
 
 const packageRoot = process.env.PI_PACKAGE_DIR;
@@ -3939,8 +3935,8 @@ JS
   [ "$status" -eq 0 ] || fail "Pi Calm working-ship checks failed: $out"
   [ -z "$out" ] || fail "Pi Calm working-ship test printed output: $out"
   pass "Pi Calm working ship keeps its centered two-row asymmetric Unicode boat inside a deterministic long-wave trough, paints all water standard blue and the whole boat standard yellow with balanced resets, keeps ANSI-stripped width exact, reverses cleanly at both edges and every width, clamps visible and hidden resizes, falls back deterministically when narrow, freezes and resumes across settle/start without hidden-time jumps or duplicate timers, resets only on a fresh session, and leaves Calm-off visibility untouched"
-  if [ -n "$standalone_ship" ]; then
-    pass "Pi Calm dual-install coverage read the installed standalone Pi Calm extension's own working-ship slot from $standalone_ship"
+  if [ -n "$STANDALONE_SHIP" ]; then
+    pass "Pi Calm dual-install coverage read the installed standalone Pi Calm extension's own working-ship slot from $STANDALONE_SHIP"
   else
     pass "SKIP: no standalone Pi Calm extension is installed, so dual-install coverage used the pinned shared-slot contract; set FM_STANDALONE_CALM_SHIP to check one"
   fi
@@ -3984,7 +3980,7 @@ test_working_spaceship_modes_and_selection() {
   # quoting and an unbalanced parenthesis can end the substitution early.
   # Every other node harness in this file already uses this shape.
   output_file="$fixture/node-output"
-  (cd "$fixture" && EXT="$fixture/fm-calm.ts" FM_HOME="$fixture/home" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" node --input-type=module) >"$output_file" 2>&1 <<'JS'
+  (cd "$fixture" && EXT="$fixture/fm-calm.ts" FM_HOME="$fixture/home" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" STANDALONE_CALM_SHIP="$STANDALONE_SHIP" node --input-type=module) >"$output_file" 2>&1 <<'JS'
 import { rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -4009,12 +4005,11 @@ const {
   createCalmWorkingSpaceshipAnimation,
   createCalmWorkingSpaceshipWidget,
 } = spaceship;
-const boatModule = await import(
-  `${pathToFileURL(`${process.cwd()}/lib/fm-calm-working-ship.ts`).href}?boat=${Date.now()}`
-);
-// The working-row widget slot the boat module owns because it is shared with the
-// standalone Pi Calm extension. The spaceship must install under this same slot.
-const boatKey = boatModule.CALM_WORKING_SHIP_WIDGET_KEY;
+let boatKey = "calm-working-ship";
+if (process.env.STANDALONE_CALM_SHIP) {
+  const standaloneShip = await import(pathToFileURL(process.env.STANDALONE_CALM_SHIP).href);
+  boatKey = standaloneShip.CALM_WORKING_SHIP_WIDGET_KEY;
+}
 const BOAT_HULL = "\u2572\u2581\u2581\u2581\u2571";
 
 const ESC = "\u001b";
@@ -4179,15 +4174,18 @@ check(
   const before = fresh.render(44)[0];
   fresh.tick(); // ticks=1: phase +2, no movement (moves land on every 4th tick)
   const after = fresh.render(44)[0];
-  check(warpColumn(after) === warpColumn(before), "a non-movement tick moved the sprite");
+  check(strip(after).indexOf(WARP) === strip(before).indexOf(WARP), "a non-movement tick moved the sprite");
+  const bareBefore = strip(before);
+  const bareAfter = strip(after);
+  let streakMoved = false;
   for (let column = 7; column <= 41; column += 1) {
-    const bareBefore = strip(before);
-    const bareAfter = strip(after);
+    if (bareAfter[column] === "-" && bareBefore[column] !== "-") streakMoved = true;
     check(
       bareAfter[column] === bareBefore[column + 2],
       `streaks did not stream left at column ${column}: ${bareBefore[column + 2]} became ${bareAfter[column]}`,
     );
   }
+  check(streakMoved, "warp dashes stayed in the same columns");
 
   // Continuous marquee sweep: the working saucer keeps moving right one column per
   // move across the full track, wraps from the right edge back to the left edge, and

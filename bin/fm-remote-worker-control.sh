@@ -189,7 +189,7 @@ print_route() { # <id>
   printf 'kind=%s\n' "${value:-ship}"
   printf 'backend=%s\n' "$(fm_backend_of_meta "$meta")"
   printf 'target=%s\n' "$(fm_backend_target_of_meta "$meta")"
-  for key in worktree project harness model effort mode yolo branch base_branch; do
+  for key in worktree project harness model effort mode yolo branch base_branch closes; do
     value=$(fm_meta_get "$meta" "$key")
     [ -n "$value" ] || continue
     printf '%s=%s\n' "$key" "$value"
@@ -225,7 +225,7 @@ replace_task_section() { # <brief> <body-file>
 
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
-  local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0
+  local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0 closes=''
   local -a brief_args spawn_args
   shift 2
   validate_id "$id"
@@ -247,6 +247,7 @@ cmd_spawn() {
     case "$flag" in
       --mode|--branch-prefix|--base-branch|--upstream-consent)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
+      --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
       --continue-from) validate_id "$value"; cont_from=$value ;;
@@ -291,6 +292,8 @@ cmd_spawn() {
       || die "task $id already runs here on project $(fm_meta_get "$meta" project), not $proj_dir"
     [ "$(fm_meta_get "$meta" continued_from)" = "$cont_from" ] \
       || die "task $id already runs here continuing '$(fm_meta_get "$meta" continued_from)', not '$cont_from'"
+    [ "$(fm_meta_get "$meta" closes)" = "$closes" ] \
+      || die "task $id already runs here with a different linked issue"
     printf 'notice: task %s is already placed on this worker host; reporting its existing route\n' "$id" >&2
     print_route "$id"
     return 0
