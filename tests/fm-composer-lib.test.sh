@@ -244,7 +244,7 @@ test_matrix_claude_named_session_titled_rule() {
   quoted_draft="$rule"$'\n'"transcript line"$'\n'"$titled"$'\n'"❯ unsent operator draft"$'\n'"❯"$'\n'"$rule"
   assert_screen "named claude draft under an earlier transcript rule on herdr" pending "$CAPS_STYLED" "$quoted_draft" '' "$claude_idle"
   assert_screen "named claude draft with cursor on its literal glyph on tmux" pending "$CAPS_TMUX" "$quoted_draft" 4 "$claude_idle"
-  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$quoted_draft")
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$quoted_draft" "$claude_idle")
   [ "$out" = 'unsent operator draft ❯' ] \
     || fail "an earlier transcript rule hid the named Claude draft: '$out'"
   # Different pending text in the same composer reads back as itself, so a
@@ -834,6 +834,15 @@ test_matrix_pi_separated_needs_identity() {
   assert_screen "lone glyph without identity capability" empty "$CAPS_STYLED_NOID" "$typed"
   assert_screen "lone glyph on plain backend" empty "$CAPS_PLAIN" "$typed"
   assert_screen "lone glyph with non-pi identity" empty "$CAPS_STYLED" "$typed" '' "$none"
+  local titled out
+  titled='──────── Example ───────'
+  typed=$'────────────────────────\nunsent operator draft\n'"$titled"$'\n❯\n────────────────────────'
+  assert_screen "pi draft resembling a Claude composer" pending "$CAPS_STYLED" "$typed" '' "$pi_idle"
+  assert_screen "pi draft with cursor on a literal glyph" pending "$CAPS_TMUX" "$typed" 3 "$pi_idle"
+  assert_screen "overlapping editors defer to identity" need-identity "$CAPS_STYLED" "$typed"
+  assert_screen "overlapping editors without identity remain unproven" unknown "$CAPS_STYLED_NOID" "$typed"
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED_NOID" "$typed")
+  assert_equals "unsent operator draft $titled ❯" "$out" "readback must preserve the whole Pi draft"
   pass "matrix: pi's separated composer needs identity + structure; the blank row alone never proves it"
 }
 
