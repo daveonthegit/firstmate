@@ -2089,8 +2089,6 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled> [identity
     FM_COMPOSER_SELECTED_LAST=$generic
     if _fm_composer_titled_overlaps_pair "$anchor" "$identity"; then
       generic=$FM_COMPOSER_SCAN_PI_CLOSE
-      FM_COMPOSER_SELECTED_KIND=pi
-      FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
     fi
   elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
      && [ "$FM_COMPOSER_SCAN_PI_CLOSE" -gt "$generic" ] \
@@ -2178,6 +2176,11 @@ EOF
   plain=$(printf '%s\n' "$screen" | fm_composer_strip_ansi)
   _fm_composer_scan_screen "$plain" '' 1
   _fm_composer_select_cursorless "$plain" "$screen" "$styled" "$identity" || return 1
+  if [ "$FM_COMPOSER_SELECTED_KIND" = titled ] \
+     && _fm_composer_titled_overlaps_pair "$FM_COMPOSER_SELECTED_FIRST" "$identity"; then
+    FM_COMPOSER_SELECTED_KIND=pi
+    FM_COMPOSER_SELECTED_FIRST=$((FM_COMPOSER_SCAN_PI_OPEN + 1))
+  fi
   row=$FM_COMPOSER_SELECTED_FIRST
   cwd_start=-1
   if [ "$FM_COMPOSER_SELECTED_KIND" = leftbar ]; then
@@ -2347,6 +2350,20 @@ _fm_composer_hermes_state() {  # <screen> <styled>
     }'
 }
 
+_fm_composer_classify_titled() {
+  local screen=$1 styled=$2 has_identity=$3 identity=$4 anchor=$5 verdict
+  if [ "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - anchor))" -gt 1 ]; then
+    verdict=$(_fm_composer_classify_bare_wrap "$screen" "$styled" "$anchor" "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))")
+  else
+    verdict=$(_fm_composer_classify_bare_row "$screen" "$styled" "$anchor")
+  fi
+  if _fm_composer_titled_overlaps_pair "$anchor" "$identity" && [ "$verdict" != pending ]; then
+    _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
+  else
+    printf '%s' "$verdict"
+  fi
+}
+
 fm_composer_classify_screen() {  # <caps> <screen> [cursor_row] [identity]
   local caps=$1 screen=$2 cy=${3:-} identity=${4:-}
   local styled=0 cursor=0 has_identity=0 cortex_proven=0 cortex_ask=0 kv plain anchor
@@ -2413,13 +2430,7 @@ EOF
     if [ "$cy" -lt "$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR" ] \
        && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW") \
        && [ "$cy" -ge "$anchor" ]; then
-      if _fm_composer_titled_overlaps_pair "$anchor" "$identity"; then
-        _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
-      elif [ "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - anchor))" -gt 1 ]; then
-        _fm_composer_classify_bare_wrap "$screen" "$styled" "$anchor" "$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))"
-      else
-        _fm_composer_classify_bare_row "$screen" "$styled" "$anchor"
-      fi
+      _fm_composer_classify_titled "$screen" "$styled" "$has_identity" "$identity" "$anchor"
       return 0
     fi
     if [ "$FM_COMPOSER_SCAN_BARE_ROW" -ge 0 ] && [ "$cy" -eq "$FM_COMPOSER_SCAN_BARE_ROW" ]; then
@@ -2474,12 +2485,14 @@ EOF
       _fm_composer_classify_rows "$screen" "$styled" "$FM_COMPOSER_SELECTED_AMBIG" \
         "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
       ;;
-    bare|titled)
+    titled)
+      _fm_composer_classify_titled "$screen" "$styled" "$has_identity" "$identity" "$FM_COMPOSER_SELECTED_FIRST"
+      ;;
+    bare)
       if [ "$FM_COMPOSER_SELECTED_LAST" -gt "$FM_COMPOSER_SELECTED_FIRST" ]; then
         _fm_composer_classify_bare_wrap "$screen" "$styled" \
           "$FM_COMPOSER_SELECTED_FIRST" "$FM_COMPOSER_SELECTED_LAST"
-      elif [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
-         && [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
+      elif [ "$FM_COMPOSER_SCAN_PI_PAIR_FOUND" = 1 ] \
          && [ "$FM_COMPOSER_SELECTED_FIRST" -gt "$FM_COMPOSER_SCAN_PI_OPEN" ] \
          && [ "$FM_COMPOSER_SELECTED_FIRST" -lt "$FM_COMPOSER_SCAN_PI_CLOSE" ]; then
         _fm_composer_classify_bare_pi_overlap "$screen" "$styled" "$has_identity" "$identity" \

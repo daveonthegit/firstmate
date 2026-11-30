@@ -19,7 +19,6 @@ REGISTER="$ROOT/bin/fm-check-register.sh"
 TMP_ROOT=$(fm_test_tmproot fm-pr-check-security)
 fm_git_identity fmtest fmtest@example.invalid
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
-REAL_NODE=$(command -v node) || fail "these tests require Node.js for PR status discovery"
 REAL_CP=$(command -v cp)
 REAL_MV=$(command -v mv)
 REAL_STAT=$(command -v stat)
@@ -129,7 +128,6 @@ make_case() {
   fakebin="$dir/fakebin"
   fake_root="$dir/root"
   mkdir -p "$dir/home/state" "$dir/home/data" "$dir/home/config" "$dir/wt" "$fakebin" "$fake_root/bin"
-  ln -s "$REAL_NODE" "$fakebin/node"
   : > "$dir/home/config/pr-degraded-watch"
   git -C "$dir/wt" init -q
   git -C "$dir/wt" commit -q --allow-empty -m init
@@ -1200,6 +1198,8 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
       "$perl_bin" > "$dir/fakebin/perl"
     chmod +x "$dir/fakebin/perl"
   fi
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$dir/fakebin/node"
+  chmod +x "$dir/fakebin/node"
   state="$dir/home/state"
   write_task_meta "$dir" task-same
   {
@@ -1248,14 +1248,29 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
     'paused [at=3]: waiting for review on https://github.com/o/r/pull/12 until 2026-12-01T00:00Z' \
     'working [at=4]: fixing review notes on https://github.com/o/r/pull/12' > "$state/task-working.status"
 
-  run_check_entry "$dir" scan > "$dir/stdout" 2> "$dir/stderr" || fail "the scan failed: $(cat "$dir/stderr")"
+  write_task_meta "$dir" task-copy-race
+  printf '%s\n' 'done: PR https://github.com/o/r/pull/17 checks green' \
+    'paused: waiting on https://github.com/o/r/pull/17' > "$state/task-copy-race.status"
+  cat > "$dir/fakebin/cp" <<'SH'
+#!/usr/bin/env bash
+case "${2:-}" in
+  */task-copy-race.status)
+    printf '%s\n' 'working: withdrawing ready report' >> "$2"
+    ;;
+esac
+exec "$FM_TEST_REAL_CP" "$@"
+SH
+  chmod +x "$dir/fakebin/cp"
+  FM_TEST_REAL_CP="$REAL_CP" run_check_entry "$dir" scan > "$dir/stdout" 2> "$dir/stderr" || fail "the scan failed: $(cat "$dir/stderr")"
+  grep -qxF 'working: withdrawing ready report' "$state/task-copy-race.status" \
+    || fail "the status withdrawal did not run before the snapshot"
   grep -qxF 'pr=https://github.com/o/r/pull/7' "$state/task-same.meta" \
     || fail "a wait on the same PR withdrew the ready line: $(cat "$dir/stdout")"
   fm_pr_poll_artifacts_valid "$state" task-same "$POLL" || fail "the PR behind a wait on it armed no merge poll"
   grep -qxF 'pr=https://github.com/o/r/pull/13' "$state/task-punct.meta" \
     || fail "a wait naming the same PR beside punctuation withdrew the ready line: $(cat "$dir/stdout")"
   fm_pr_poll_artifacts_valid "$state" task-punct "$POLL" || fail "the PR behind a punctuated wait on it armed no merge poll"
-  for id in task-other task-other-punct task-other-emphasis task-both task-working \
+  for id in task-other task-other-punct task-other-emphasis task-both task-working task-copy-race \
     task-subpage-github task-subpage-gitlab task-subpage-forgejo task-subpage-gerrit; do
     ! grep -q '^pr=' "$state/$id.meta" || fail "$id registered a PR a later line withdrew"
     [ ! -e "$state/$id.check.sh" ] || fail "$id armed a poll a later line withdrew"

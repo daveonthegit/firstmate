@@ -108,92 +108,47 @@ pr_check_wait_reference() {
   return 1
 }
 
-pr_check_reverse_status() {
-  node -e '
-    const fs = require("node:fs");
-    try {
-      const fd = fs.openSync(process.argv[1], "r");
-      let offset = fs.fstatSync(fd).size;
-      let carry = Buffer.alloc(0);
-      const chunk = Buffer.alloc(65536);
-      while (offset > 0) {
-        const size = Math.min(offset, chunk.length);
-        offset -= size;
-        if (fs.readSync(fd, chunk, 0, size, offset) !== size) {
-          throw new Error("status file changed during read");
-        }
-        const bytes = Buffer.concat([chunk.subarray(0, size), carry]);
-        const boundary = bytes.indexOf(10);
-        carry = boundary < 0 ? bytes : bytes.subarray(0, boundary);
-        if (boundary >= 0) {
-          const lines = bytes.subarray(boundary + 1).toString().split("\n");
-          fs.writeFileSync(1, lines.reverse().join("\n") + "\n");
-        }
-      }
-      fs.writeFileSync(1, carry.toString() + "\n");
-      fs.closeSync(fd);
-    } catch (error) {
-      if (error.code === "EPIPE") process.exit(0);
-      console.error("error: could not read status: " + error.message);
-      process.exit(2);
-    }
-  ' -- "$1"
-}
-
-pr_check_fold_reported_url() {
-  local line verb ready='' url wait word edge named words waits=() annotations legacy_re
-  fm_status_crew_annotation_pattern annotations
-  legacy_re="^[[:space:]]*(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})"
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ -n "$line" ] || continue
-    [[ "$line" =~ $annotations ]] && continue
-    _fm_status_line_is_event "$line" "$legacy_re" || continue
-    status_line_verb "$line" verb
-    case "$verb" in
-      done) ready=$line; break ;;
-      "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}")
-        status_line_note "$line" wait
-        waits+=("$wait")
-        ;;
-      *) return 1 ;;
-    esac
-  done
-  [ -n "$ready" ] || return 1
-  url=$(fm_dod_ready_note_url "$(status_line_note "$ready")") || return 1
-  fm_pr_url_parse "$url" || return 1
+pr_check_reported_url() (  # <status-file>
+  local line url private rest='' n wait word edge named words waits=()
+  [ -f "$1" ] && [ ! -L "$1" ] || exit 1
+  [ -r "$1" ] || exit 2
+  line=$(last_crew_status_line "$1")
+  if [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; then
+    private=$(mktemp -d) || exit 2
+    rest="$private/status"
+    trap 'rm -rf -- "$private"' EXIT
+    cp -- "$1" "$rest" || exit 2
+    line=$(last_crew_status_line "$rest")
+    while [ "$(status_line_verb "$line")" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]; do
+      waits+=("$(status_line_note "$line")")
+      n=$(grep -nFx -- "$line" "$rest" | tail -1 | cut -d: -f1)
+      [ -n "$n" ] && head -n "$((n - 1))" "$rest" > "$rest.next" && mv -f -- "$rest.next" "$rest" || exit 2
+      line=$(last_crew_status_line "$rest")
+    done
+  fi
+  [ "$(status_line_verb "$line")" = done ] || exit 1
+  url=$(fm_dod_ready_note_url "$(status_line_note "$line")") || exit 1
+  fm_pr_url_parse "$url" || exit 1
   url=$FM_PR_URL
   # A later wait keeps the ready report only when every PR it names is this one.
   if [ -n "${waits[0]+x}" ]; then
     for wait in "${waits[@]}"; do
       named=0
-      read -r -a words <<< "$(printf '%s\n' "$wait" | tr '()[]<>"\047\140,;!?' ' ')" || return 1
-      [ -n "${words[0]+x}" ] || return 1
+      read -r -a words <<< "$(printf '%s\n' "$wait" | tr '()[]<>"\047\140,;!?' ' ')" || exit 1
+      [ -n "${words[0]+x}" ] || exit 1
       for word in "${words[@]}"; do
         word=${word%%#*}
         word=${word#"${word%%[!*_~]*}"}
         edge=${word##*[!.:*_~]}
         word=${word%"$edge"}
         pr_check_wait_reference "$word" || continue
-        [ "$FM_PR_URL" = "$url" ] || return 1
+        [ "$FM_PR_URL" = "$url" ] || exit 1
         named=1
       done
-      [ "$named" = 1 ] || return 1
+      [ "$named" = 1 ] || exit 1
     done
   fi
   printf '%s\n' "$url"
-}
-
-pr_check_reported_url() (  # <status-file>
-  [ -f "$1" ] && [ ! -L "$1" ] || exit 1
-  local result
-  local -a statuses
-  result=$(
-    pr_check_reverse_status "$1" | pr_check_fold_reported_url
-    statuses=("${PIPESTATUS[@]}")
-    [ "${statuses[0]}" -eq 0 ] || exit 2
-    exit "${statuses[1]}"
-  ) || exit "$?"
-  printf '%s\n' "$result"
 )
 
 pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line for last-id, wrapping

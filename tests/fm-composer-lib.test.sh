@@ -244,6 +244,8 @@ test_matrix_claude_named_session_titled_rule() {
   quoted_draft="$rule"$'\n'"transcript line"$'\n'"$titled"$'\n'"❯ unsent operator draft"$'\n'"❯"$'\n'"$rule"
   assert_screen "named claude draft under an earlier transcript rule on herdr" pending "$CAPS_STYLED" "$quoted_draft" '' "$claude_idle"
   assert_screen "named claude draft with cursor on its literal glyph on tmux" pending "$CAPS_TMUX" "$quoted_draft" 4 "$claude_idle"
+  assert_screen "named claude draft without an identity probe on zellij" pending "$CAPS_STYLED_NOID" "$quoted_draft"
+  assert_screen "named claude draft before a tmux identity probe" pending "$CAPS_TMUX" "$quoted_draft" 4
   out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$quoted_draft" "$claude_idle")
   [ "$out" = 'unsent operator draft ❯' ] \
     || fail "an earlier transcript rule hid the named Claude draft: '$out'"
