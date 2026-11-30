@@ -3608,15 +3608,16 @@ fm_capture_output_cleanup() {
   FM_CAPTURE_OUTPUT=
 }
 
-# watcher_waited: <command...> into WATCHER_CAPTURE with its exit status. The
+# watcher_waited: <deadline-or-empty> <command...> into WATCHER_CAPTURE. The
 # command runs as a waited background process group rather than inside $(...),
 # so a stop is not held for a blocked read (watcher_stop_signals): pane reads
 # (watcher_capture) and the event wait that spans a whole POLL
 # (event_wait_or_sleep) both run here. The group is recorded like a check's, so
 # watcher_cleanup stops one still in flight. Its own setup failures return 2,
 # which the event wait reads as an unusable event path (sleep the budget).
-watcher_waited() {  # <command...>
-  local rc pgid
+watcher_waited() {  # <deadline-or-empty> <command...>
+  local deadline=$1 rc=0 pgid
+  shift
   fm_capture_output_cleanup
   WATCHER_CAPTURE=
   FM_CAPTURE_OUTPUT=$(mktemp "$STATE/.fm-capture-output.XXXXXX") || return 2
@@ -3641,9 +3642,19 @@ watcher_waited() {  # <command...>
     fm_capture_output_cleanup
     return 2
   fi
-  wait "$FM_ACTIVE_CHECK_PID"
-  rc=$?
-  FM_ACTIVE_CHECK_PID=
+  if [ -n "$deadline" ]; then
+    while kill -0 "$FM_ACTIVE_CHECK_PID" 2>/dev/null; do
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        rc=124
+        break
+      fi
+      command sleep 0.05
+    done
+  fi
+  if [ "$rc" -ne 124 ]; then
+    wait "$FM_ACTIVE_CHECK_PID" || rc=$?
+    FM_ACTIVE_CHECK_PID=
+  fi
   fm_active_check_stop || { fm_capture_output_cleanup; return 2; }
   { WATCHER_CAPTURE=$(< "$FM_CAPTURE_OUTPUT"); } 2>/dev/null || WATCHER_CAPTURE=
   fm_capture_output_cleanup
@@ -3652,7 +3663,7 @@ watcher_waited() {  # <command...>
 
 # watcher_capture: fm_backend_capture through watcher_waited.
 watcher_capture() {  # <backend> <target> <lines> [expected-label]
-  watcher_waited fm_backend_capture "$@"
+  watcher_waited '' fm_backend_capture "$@"
 }
 
 # The event wait's scratch directory, given to it as TMPDIR. A stop kills the
@@ -3790,8 +3801,8 @@ watcher_poll_sleep() {
   sleep "$WATCHER_WAIT_SECS"
 }
 
-event_wait_or_sleep() {
-  local w b session first_backend="" first_session="" rec rc
+watcher_native_wait() {
+  local deadline=$1 w b session first_backend="" first_session="" key ok remaining timeout
   local windows=() t3_windows=()
   while IFS= read -r w; do
     b=$(window_backend "$w")
@@ -3823,50 +3834,73 @@ event_wait_or_sleep() {
     windows=("${t3_windows[@]}")
   fi
 
-  if [ "${#windows[@]}" -eq 0 ]; then
-    watcher_poll_sleep
-    return
+  [ "${#windows[@]}" -gt 0 ] || return 3
+  timeout=$WATCHER_WAIT_SECS
+  if [ "$first_backend" = rex ]; then
+    case "$timeout" in ''|*[!0-9]*|0) return 3 ;; esac
   fi
 
-  # Memoized capability probe (fm_backend_events_capable runs a heavy schema
-  # read); re-probed only when the backend/session key changes.
-  if [ "$_event_cap_key" != "$first_backend:$first_session" ]; then
-    _event_cap_key="$first_backend:$first_session"
-    if fm_backend_events_capable "$first_backend" "$first_session"; then
-      _event_cap_ok=1
+  key="$first_backend:$first_session"
+  ok=$_event_cap_ok
+  if [ "$_event_cap_key" != "$key" ]; then
+    if fm_backend_events_capable "$first_backend" "$first_session" >/dev/null; then
+      ok=1
     else
-      _event_cap_ok=0
+      ok=0
     fi
-    _event_cap_fails=0
   fi
-  if [ "$_event_cap_ok" != 1 ]; then
+  printf '%s %s\n' "$ok" "$key"
+  [ "$ok" = 1 ] || return 3
+  remaining=$((deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || return 124
+  [ "$remaining" -ge "$WATCHER_WAIT_RESERVE" ] || timeout=$remaining
+  FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 \
+    fm_backend_wait_transition "$first_backend" "$first_session" "$timeout" "$STATE" "${windows[@]}"
+}
+
+event_wait_or_sleep() {
+  local bound=$((WATCHER_CHECKPOINT_GRACE - 2)) deadline header key ok rec rc=0
+  if [ "$bound" -le 0 ] || [ "$WATCHER_WAIT_RESERVE" -le 0 ]; then
     watcher_poll_sleep
     return
   fi
-
-  # Waited, never $(...): this blocks up to POLL, and bash 3.2 would hold a stop
-  # signal for all of it (watcher_waited).
+  [ "$bound" -le "$WATCHER_WAIT_RESERVE" ] || bound=$WATCHER_WAIT_RESERVE
+  watcher_checkpoint "$((bound + 1))"
+  deadline=$((SECONDS + bound))
   fm_wait_tmp_cleanup
   WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX") || WATCHER_WAIT_TMP=
-  watcher_checkpoint "$WATCHER_WAIT_RESERVE"
-  TMPDIR=${WATCHER_WAIT_TMP:-${TMPDIR:-/tmp}} FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 watcher_waited \
-    fm_backend_wait_transition "$first_backend" "$first_session" "$WATCHER_WAIT_SECS" "$STATE" "${windows[@]}"
-  rc=$?
-  rec=$WATCHER_CAPTURE
+  TMPDIR=${WATCHER_WAIT_TMP:-${TMPDIR:-/tmp}} \
+    watcher_waited "$deadline" watcher_native_wait "$deadline" || rc=$?
   fm_wait_tmp_cleanup
+
+  header=${WATCHER_CAPTURE%%$'\n'*}
+  key=${header#* }
+  ok=${header%% *}
+  case "$ok:$key" in
+    [01]:*:* )
+      [ "$key" = "$_event_cap_key" ] || _event_cap_fails=0
+      _event_cap_key=$key
+      _event_cap_ok=$ok
+      ;;
+  esac
   case "$rc" in
     0)
       _event_cap_fails=0
-      handle_push_transition "$first_backend" "$first_session" "$rec"
+      rec=${WATCHER_CAPTURE#*$'\n'}
+      [ "$rec" = "$WATCHER_CAPTURE" ] || handle_push_transition "${key%%:*}" "${key#*:}" "$rec"
       ;;
     2)
       # Event path unusable this cycle (connect/subscribe failure). Sleep the
       # budget and count toward the runtime-disable threshold; past it, drop to
       # pure polling for the rest of this watcher process.
-      _event_cap_fails=$((_event_cap_fails + 1))
-      [ "$_event_cap_fails" -ge "$EVENT_CAP_FAIL_MAX" ] && _event_cap_ok=0
+      if [ "$ok" = 1 ]; then
+        _event_cap_fails=$((_event_cap_fails + 1))
+        [ "$_event_cap_fails" -lt "$EVENT_CAP_FAIL_MAX" ] || _event_cap_ok=0
+      fi
       watcher_poll_sleep
       ;;
+    3) watcher_poll_sleep ;;
+    124) return 0 ;;
     *)
       # 1: a clean full-budget wait with no actionable edge - the reader already
       # blocked ~POLL, so just continue; the next cycle re-scans.

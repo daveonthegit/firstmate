@@ -142,9 +142,8 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
   let nextMoveIn = CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE;
   let moveInterval = CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE;
   let easeMovesRemaining = 0;
-  let width: number | undefined;
   let renderedPosition = position;
-  let renderedWidth = width;
+  let renderedSpan = span;
   let renderedPhase = phase;
   let renderedTicks = ticks;
   let renderedNextMoveIn = nextMoveIn;
@@ -152,7 +151,6 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
   let renderedEaseMovesRemaining = easeMovesRemaining;
 
   const applyWidth = (nextWidth: number): void => {
-    width = nextWidth;
     if (nextWidth <= 0) {
       span = 0;
       position = 0;
@@ -164,7 +162,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const commitRenderedState = (): void => {
     renderedPosition = position;
-    renderedWidth = width;
+    renderedSpan = span;
     renderedPhase = phase;
     renderedTicks = ticks;
     renderedNextMoveIn = nextMoveIn;
@@ -174,17 +172,12 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const restoreLastRenderedState = (): void => {
     position = renderedPosition;
+    span = renderedSpan;
     phase = renderedPhase;
     ticks = renderedTicks;
     nextMoveIn = renderedNextMoveIn;
     moveInterval = renderedMoveInterval;
     easeMovesRemaining = renderedEaseMovesRemaining;
-    if (renderedWidth === undefined) {
-      width = undefined;
-      span = 0;
-    } else {
-      applyWidth(renderedWidth);
-    }
   };
 
   /** One colored field run covering absolute columns [from, from + count). */
@@ -232,7 +225,6 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
       nextMoveIn = CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE;
       moveInterval = CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE;
       easeMovesRemaining = 0;
-      width = undefined;
       commitRenderedState();
     },
 
@@ -256,8 +248,6 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
         renderedMoveInterval = moveInterval = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
         renderedNextMoveIn = nextMoveIn = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
       }
-      // The track bound depends on the sprite the mode renders.
-      if (width !== undefined) applyWidth(width);
     },
 
     tick(): void {

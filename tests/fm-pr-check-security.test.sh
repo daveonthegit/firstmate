@@ -1379,12 +1379,17 @@ test_scan_does_not_replace_a_pr_whose_merge_is_being_recorded() {
 }
 
 test_scan_keeps_registration_unchanged_when_status_is_withdrawn() {
-  local operation dir state before scan_pid
-  for operation in register repair replace; do
+  local operation dir state before scan_pid budget delay draft
+  for operation in register repair replace register-refusal repair-timeout replace-refusal; do
     dir=$(make_case "scan-status-race-$operation")
     state="$dir/home/state"
     write_task_meta "$dir"
+    budget=60; delay=3; draft=false
     case "$operation" in
+      *-refusal) draft=true ;;
+      *-timeout) budget=9; delay=30 ;;
+    esac
+    case "${operation%%-*}" in
       repair) printf '%s\n' 'pr=https://github.com/o/r/pull/8' >> "$state/task-a.meta" ;;
       replace)
         printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green' > "$state/task-a.status"
@@ -1396,8 +1401,8 @@ test_scan_keeps_registration_unchanged_when_status_is_withdrawn() {
       'paused [at=4]: waiting for review on https://github.com/o/r/pull/8' >> "$state/task-a.status"
     before=$(poll_artifact_snapshot "$state" task-a)
 
-    FM_CHECK_TIMEOUT=60 FM_TEST_GH_SLOW_URL=pull/8 FM_TEST_GH_SLOW_SECONDS=3 \
-      run_check_entry "$dir" scan >/dev/null 2>"$dir/stderr" &
+    FM_CHECK_TIMEOUT="$budget" FM_TEST_GH_DRAFT="$draft" FM_TEST_GH_SLOW_URL=pull/8 \
+      FM_TEST_GH_SLOW_SECONDS="$delay" run_check_entry "$dir" scan >"$dir/stdout" 2>"$dir/stderr" &
     scan_pid=$!
     for _ in $(seq 100); do
       grep -q 'pull/8' "$dir/gh.log" 2>/dev/null && break
@@ -1410,6 +1415,11 @@ test_scan_keeps_registration_unchanged_when_status_is_withdrawn() {
 
     [ "$(poll_artifact_snapshot "$state" task-a)" = "$before" ] \
       || fail "a withdrawn ready report changed task metadata or its poll during $operation"
+    [ ! -s "$dir/stdout" ] || fail "a withdrawn ready report was announced during $operation"
+    assert_absent "$state/task-a.pr-register-refused" "a withdrawn report left a refusal marker during $operation"
+    assert_absent "$state/task-a.pr-register-timed-out" "a withdrawn report left a timeout marker during $operation"
+    assert_not_contains "$(cat "$state/.wake-queue" 2>/dev/null || true)" "check: pr-register:" \
+      "a withdrawn report queued a wake during $operation"
   done
   pass "a scan leaves registration unchanged when readiness is withdrawn during forge reads"
 }

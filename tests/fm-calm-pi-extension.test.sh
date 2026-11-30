@@ -4279,10 +4279,9 @@ check(
   const gaps = [];
   let last = animation.position();
   let lastStep = 0;
-  let driftReached = -1;
   for (let step = 1; step <= 40; step += 1) {
     animation.tick();
-    const column = animation.position();
+    const column = saucerColumn(animation.render(44));
     check(column >= 0 && column <= 41, `settled drift left its track: column ${column}`);
     if (column === last) continue;
     const gap = step - lastStep;
@@ -4291,23 +4290,12 @@ check(
       Math.abs(column - last) === 1 || (last === 41 && column === 0),
       `settle ease teleported: ${last} became ${column}`,
     );
-    if (gaps.length > CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES) {
-      check(gap === CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE, "post-ease drift lost its cadence");
-      if (driftReached < 0) driftReached = step;
-    }
     last = column;
     lastStep = step;
   }
-  check(driftReached > 0, "settle never reached the drift pace");
-  const easeBound =
-    CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES * (CALM_WORKING_SPACESHIP_TICKS_PER_MOVE + CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES) + 1;
   check(
-    driftReached <= easeBound,
-    `settle ease took ${driftReached} ticks, beyond its bounded window of ${easeBound}`,
-  );
-  check(
-    gaps[0] === CALM_WORKING_SPACESHIP_TICKS_PER_MOVE,
-    `first eased move did not continue at the cruise pace: gap ${gaps[0]}`,
+    gaps.join(",") === "4,5,6,7,7,7",
+    `expected gradual easing into the seven-tick drift, saw gaps ${gaps.join(",")}`,
   );
   check(!animation.isGliding(), "settle ease did not end once the drift pace was reached");
 
@@ -4428,8 +4416,10 @@ check(
   const realClearInterval = globalThis.clearInterval;
   const callbacks = [];
   const handles = new Set();
-  globalThis.setInterval = (callback) => {
+  const delays = [];
+  globalThis.setInterval = (callback, delay) => {
     callbacks.push(callback);
+    delays.push(delay);
     const handle = { unref() {} };
     handles.add(handle);
     return handle;
@@ -4477,6 +4467,21 @@ check(
     const warping = createCalmWorkingSpaceshipWidget(tui, switching);
     check(warping.render(44).length === 1, "hiding before the warp paint lost the working pose");
     warping.dispose();
+
+    const edge = createCalmWorkingSpaceshipAnimation();
+    const edgeWidget = createCalmWorkingSpaceshipWidget(tui, edge);
+    edgeWidget.render(44);
+    for (let step = 0; step < 41 * 7; step += 1) edge.tick();
+    check(saucerColumn(edgeWidget.render(44)) === 41, "the idle saucer did not reach its right edge");
+    edge.setWorking(true);
+    edge.setWorking(false);
+    check(saucerColumn(edgeWidget.render(44)) === 41, "an unpainted run cropped the idle saucer's track");
+    edge.setWorking(true);
+    edgeWidget.dispose();
+    const widened = createCalmWorkingSpaceshipWidget(tui, edge);
+    check(warpColumn(widened.render(50)) === 41, "an unpainted warp cropped the frozen column before a wider render");
+    widened.dispose();
+    check(delays.length > 0 && delays.every((delay) => delay === 220), "a spaceship widget scheduled a non-220ms tick");
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;

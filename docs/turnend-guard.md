@@ -212,6 +212,7 @@ It touches again at step boundaries through `watcher_checkpoint`: between the it
 The per-item steps are the pane check of each window, each registered state check, each remote secondmate probe, and each pending-reply record.
 The checkpoint interval starts at `FM_WATCHER_CHECKPOINT_SECS` (default 30) and is capped at half the shorter of the watcher and guard grace periods, with a one-second minimum.
 The watcher caps its terminal wait below the shorter grace period and refreshes the beacon before each wait whose full duration would run past it.
+The native event deadline includes window enumeration, capability probing, and adapter reads.
 Between terminal waits, the beacon's age depends on the longest single step and the checkpoint interval.
 A cycle grows with the fleet (workers, registered process-event sources, remote secondmates), so a busy home can legitimately spend longer than the grace in one cycle while every step still returns.
 A watcher stuck inside one step reaches no checkpoint, so its beacon still goes stale, the guard still reports it, and the re-arm still evicts it past `FM_WATCHER_STALL_BOUND`.

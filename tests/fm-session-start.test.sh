@@ -2598,6 +2598,20 @@ FIXTURE
   assert_contains "$normal" "preference line 0399" "a normal start stopped printing captain preferences in full"
   [ "${#normal}" -gt 10000 ] || fail "the fixture did not make a full digest exceed the hook output cap"
 
+  cat > "$fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'pane get p-slow-'*)
+    printf '%s\n' "$*" >> "$FM_HOME/endpoint-probes"
+    sleep 30
+    ;;
+esac
+exit 1
+SH
+  chmod +x "$fakebin/herdr"
+  for i in $(seq -w 1 12); do
+    printf 'kind=ship\nbackend=herdr\nwindow=sess:p-slow-%s\n' "$i" > "$home/state/task-0$i.meta"
+  done
   for i in $(seq 100 260); do
     printf 'kind=ship\nwindow=fm-task-%s\n' "$i" > "$home/state/task-$i.meta"
   done
@@ -2608,6 +2622,7 @@ FIXTURE
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
   [ "${#reemit}" -lt 10000 ] || fail "the re-emit is ${#reemit} characters, over the 10000-character hook output cap"
+  assert_absent "$home/endpoint-probes" "the compact digest probed a slow task endpoint"
   head2k=$(printf '%s' "$reemit" | head -c 2000)
   assert_contains "$head2k" "RE-EMIT CUE" "the re-emit cue is not inside the first 2000 characters"
   assert_contains "$head2k" "AFK, NETWORK CHECKS, and NEXT STEP" "the spill cue dropped safety sections"
@@ -2628,6 +2643,8 @@ FIXTURE
   assert_contains "$reemit" "More task records are available" "the re-emit did not point to omitted tasks"
   assert_contains "$reemit" "More orphan logs are available" "the re-emit did not point to omitted logs"
   assert_contains "$reemit" $'\nNETWORK CHECKS\n' "the large fleet crowded out network checks"
+  assert_contains "$reemit" $'\nAFK\n' "the large fleet crowded out away posture"
+  assert_contains "$reemit" $'\nNEXT STEP\n' "the large fleet crowded out next steps"
   for i in $(seq -w 1 20); do
     assert_contains "$reemit" "--- task-0$i ---" "the re-emit dropped the work-under-way identity task-0$i"
   done

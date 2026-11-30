@@ -164,7 +164,7 @@ pr_check_pr_retired() {  # <id> <recorded-url>
 
 pr_check_scan() {
   local budget start meta id kind url recorded replaces left refused timed_out marker note line err rc tmp candidates='' cursor_file cursor
-  local refresh_deadline attempted now
+  local refresh_deadline attempted now reported
   budget=${FM_CHECK_TIMEOUT:-30}
   case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
   budget=$((budget - 5))
@@ -225,6 +225,8 @@ pr_check_scan() {
     if [ -f "$marker" ] && [ ! -L "$marker" ] && [ "$(cat "$marker")" = "$url" ]; then
       continue
     fi
+    reported=$(pr_check_reported_url "$STATE/$id.status") || continue
+    [ "$reported" = "$url" ] || continue
     line="$id reported $url in a done line, but $note"
     fm_wake_append check pr-register "check: pr-register: $line" || continue
     if tmp=$(mktemp "$STATE/.pr-register-refused.XXXXXX"); then

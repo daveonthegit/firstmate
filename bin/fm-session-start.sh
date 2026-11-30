@@ -1008,7 +1008,7 @@ print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
 if [ "$REEMIT" -eq 1 ]; then
-  printf 'Only the first 20 task endpoints are reprinted in a context re-emit. Task fields are in\n'
+  printf 'Only the first 20 task IDs are reprinted in a context re-emit. Task fields are in\n'
   printf '%s/<id>.meta and its wake-EVENT history in <id>.status (bin/fm-crew-state.sh <id>\n' "$STATE"
   printf 'owns current state); read one only when this turn needs it.\n'
 fi
@@ -1024,7 +1024,8 @@ for meta in "$STATE"/*.meta; do
   META_FOUND=1
   id=$(basename "$meta" .meta)
   printf '\n--- %s ---\n' "$id"
-  [ "$REEMIT" -eq 1 ] || cat "$meta"
+  [ "$REEMIT" -eq 0 ] || continue
+  cat "$meta"
 
   window=$(fm_meta_get "$meta" window)
   target=$(fm_backend_target_of_meta "$meta")
@@ -1050,7 +1051,7 @@ for meta in "$STATE"/*.meta; do
   status="$STATE/$id.status"
   if [ -f "$status" ]; then
     print_status_tail "$status"
-  elif [ "$REEMIT" -eq 0 ]; then
+  else
     printf 'status tail: (no status file yet: %s)\n' "$status"
   fi
 done

@@ -143,9 +143,9 @@ pass "event_wait_or_sleep: herdr keeps the push wait in a mixed home; T3's wait 
 
 reset_state
 fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
-CAP_CALLS=0
+: > "$TMP/cap-calls"
 # shellcheck disable=SC2329 # Runtime overrides called by the isolated watcher.
-fm_backend_events_capable() { CAP_CALLS=$((CAP_CALLS + 1)); return 0; }
+fm_backend_events_capable() { printf 'probe\n' >> "$TMP/cap-calls"; }
 # shellcheck disable=SC2329 # Runtime overrides called by the isolated watcher.
 fm_backend_wait_transition() {
   # The wait runs in its own process, so record what it saw for the assertion.
@@ -155,9 +155,15 @@ fm_backend_wait_transition() {
 : > "$TMP/wtcalls"
 event_wait_or_sleep
 event_wait_or_sleep
-[ "$CAP_CALLS" = 1 ] || fail "capability probe must be memoized across waits, got $CAP_CALLS calls"
+assert_equals probe "$(cat "$TMP/cap-calls")" "the capability probe must be memoized across waits"
 [ "$(cat "$TMP/wtcalls")" = $'1\n1' ] || fail "cached capability verdict was not passed to each wait, got: $(cat "$TMP/wtcalls")"
 pass "event_wait_or_sleep: one cached capability probe owns validation across bounded waits"
+
+reset_state
+fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+fm_backend_wait_transition() { mkrec wG:pQ blocked; }
+event_wait_or_sleep
+assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deliver an actionable native record"
 
 # --- event_wait_or_sleep: a tmux-only home never runs the event path ----------
 
@@ -193,15 +199,15 @@ assert_terminal_wait_fits_grace() {
 }
 
 sleep() {
+  case "$1" in 0.01) command sleep "$@"; return ;; esac
   assert_terminal_wait_fits_grace "$1"
   printf 'sleep\n' >> "$SLEEP_LOG"
 }
 
-watcher_waited() {
-  assert_terminal_wait_fits_grace "$4"
+fm_backend_wait_transition() {
+  assert_terminal_wait_fits_grace "$3"
   printf 'native\n' >> "$SLEEP_LOG"
-  SECONDS=$((SECONDS + 8))
-  WATCHER_CAPTURE=''
+  command sleep 3
   return 2
 }
 
@@ -224,5 +230,48 @@ WATCHER_BEAT_AT=$((SECONDS - 4))
 event_wait_or_sleep
 assert_equals $'native\nsleep' "$(cat "$SLEEP_LOG")" "the native wait and fallback sleep need separate reservations"
 pass "event_wait_or_sleep reserves beacon grace at every blocking wait"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+WATCHER_WAIT_SECS=3
+WATCHER_WAIT_RESERVE=3
+fm_backend_events_capable() { command sleep 1; }
+fm_backend_wait_transition() {
+  printf '%s\n' "$3" >> "$TMP/wtcalls"
+  command sleep 8
+}
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "adapter setup and waiting ran beyond the shared three-second deadline"
+[ "$(cat "$TMP/wtcalls")" -lt 3 ] || fail "the capability probe consumed none of the native wait budget"
+assert_equals 0 "$_event_cap_fails" "a deadline cut must not count as a native adapter refusal"
+[ ! -s "$SLEEP_LOG" ] || fail "an expired native wait slept a second poll interval"
+
+reset_state
+fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+fm_backend_events_capable() { command sleep 8; }
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "a capability probe held the watcher past the shared deadline"
+assert_absent "$TMP/wtcalls" "an expired capability probe proceeded to wait"
+
+reset_state
+fm_write_meta "$STATE_DIR/short.meta" "window=0a1b-c2:3d4e-f5" "backend=rex" "kind=ship"
+WATCHER_WAIT_SECS=0.5
+WATCHER_WAIT_RESERVE=1
+sleep() { printf '%s\n' "$1" >> "$SLEEP_LOG"; }
+fm_backend_events_capable() { printf 'unexpected probe\n' >> "$TMP/wtcalls"; }
+event_wait_or_sleep
+assert_equals 0.5 "$(cat "$SLEEP_LOG")" "a fractional interval must use polling when Rex requires a whole second"
+assert_absent "$TMP/wtcalls" "a fractional interval reached the Rex capability or wait adapter"
+assert_equals 0 "$_event_cap_fails" "an unsupported timeout must not count as an event failure"
+
+WATCHER_WAIT_SECS=3
+WATCHER_WAIT_RESERVE=3
+recorded_windows() { command sleep 8; }
+started=$SECONDS
+event_wait_or_sleep
+[ "$((SECONDS - started))" -lt 5 ] || fail "window enumeration held the watcher past the shared deadline"
+pass "window discovery, capability probing, and adapter waiting share one deadline"
 
 echo "# fm-supervision-events.test.sh: all assertions passed"
