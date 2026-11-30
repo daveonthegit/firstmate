@@ -31,6 +31,7 @@ unset FM_WATCHER_CHECKPOINT_SECS
 WAKE_LOG="$TMP/wakes"
 SLEEP_LOG="$TMP/sleeps"
 wake() { printf '%s\n' "$1" >> "$WAKE_LOG"; return 0; }
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 sleep() { printf 'SLEEP\n' >> "$SLEEP_LOG"; }
 
 reset_state() {
@@ -161,6 +162,7 @@ pass "event_wait_or_sleep: one cached capability probe owns validation across bo
 
 reset_state
 fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_wait_transition() { mkrec wG:pQ blocked; printf '\n'; }
 event_wait_or_sleep
 assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deliver an actionable native record"
@@ -168,6 +170,7 @@ assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deli
 # --- event_wait_or_sleep: a tmux-only home never runs the event path ----------
 
 reset_state
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 mktemp() { printf 'mktemp\n' >> "$TMP/event-setup"; command mktemp "$@"; }
 event_wait_or_sleep
 assert_absent "$TMP/event-setup" "an empty home must never allocate native wait resources"
@@ -205,12 +208,14 @@ assert_terminal_wait_fits_grace() {
   [ $((SECONDS - WATCHER_BEAT_AT + 8)) -lt 10 ] || fail "the terminal wait can outlive the beacon"
 }
 
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 sleep() {
   case "$1" in 0.01) command sleep "$@"; return ;; esac
   assert_terminal_wait_fits_grace "$1"
   printf 'sleep\n' >> "$SLEEP_LOG"
 }
 
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_wait_transition() {
   assert_terminal_wait_fits_grace "$3"
   printf 'native\n' >> "$SLEEP_LOG"
@@ -224,6 +229,7 @@ event_wait_or_sleep
 assert_equals sleep "$(cat "$SLEEP_LOG")" "a plain poll must get a fresh enough beacon"
 
 fm_write_meta "$STATE_DIR/tk5.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_events_capable() { return 1; }
 : > "$SLEEP_LOG"
 WATCHER_BEAT_AT=$((SECONDS - 4))
@@ -231,6 +237,7 @@ event_wait_or_sleep
 assert_equals sleep "$(cat "$SLEEP_LOG")" "an unsupported event path must get a fresh enough beacon"
 
 _event_cap_key=""
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_events_capable() { return 0; }
 : > "$SLEEP_LOG"
 WATCHER_BEAT_AT=$((SECONDS - 4))
@@ -242,6 +249,7 @@ reset_state
 fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
 WATCHER_WAIT_SECS=3
 WATCHER_WAIT_RESERVE=3
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_events_capable() { command sleep 1; }
 fm_backend_wait_transition() {
   printf '%s\n' "$3" >> "$TMP/wtcalls"
@@ -256,6 +264,7 @@ assert_equals 0 "$_event_cap_fails" "a deadline cut must not count as a native a
 
 reset_state
 fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_events_capable() { command sleep 8; }
 started=$SECONDS
 event_wait_or_sleep
@@ -267,6 +276,7 @@ fm_write_meta "$STATE_DIR/short.meta" "window=0a1b-c2:3d4e-f5" "backend=rex" "ki
 WATCHER_WAIT_SECS=0.5
 WATCHER_WAIT_RESERVE=1
 sleep() { printf '%s\n' "$1" >> "$SLEEP_LOG"; }
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 fm_backend_events_capable() { printf 'unexpected probe\n' >> "$TMP/wtcalls"; }
 event_wait_or_sleep
 assert_equals 0.5 "$(cat "$SLEEP_LOG")" "a fractional interval must use polling when Rex requires a whole second"
@@ -285,6 +295,7 @@ WATCHER_WAIT_RESERVE=2
 for frame in complete partial nonactionable; do
   reset_state
   fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+  # shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
   fm_backend_events_capable() { return 0; }
   fm_backend_wait_transition() {
     case "$frame" in
@@ -303,8 +314,11 @@ for frame in complete partial nonactionable; do
 done
 assert_no_grep '0.05' "$TMP/sleep-processes" "native waiting must not spawn periodic sleep processes"
 
+# shellcheck disable=SC2034 # Read by the sourced watcher.
 WATCHER_WAIT_SECS=3
+# shellcheck disable=SC2034 # Read by the sourced watcher.
 WATCHER_WAIT_RESERVE=3
+# shellcheck disable=SC2329 # Runtime override called by the isolated watcher.
 recorded_windows() { command sleep 8; }
 : > "$SLEEP_LOG"
 started=$SECONDS

@@ -1194,6 +1194,7 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   local dir state id reference perl_bin
   dir=$(make_case scan-paused-same-pr)
   if perl_bin=$(command -v perl); then
+    # shellcheck disable=SC2016 # Expand the arguments in the generated wrapper.
     printf '#!/usr/bin/env bash\n[ "$1" != -e ] || exit 127\nexec %q "$@"\n' \
       "$perl_bin" > "$dir/fakebin/perl"
     chmod +x "$dir/fakebin/perl"
@@ -1378,7 +1379,8 @@ test_scan_does_not_replace_a_pr_whose_merge_is_being_recorded() {
   grep -qxF 'pr=https://github.com/o/r/pull/7' "$state/task-a.meta" || fail "the first scan did not record pull/7"
   printf '%s\n' 'done [at=3]: PR https://github.com/o/r/pull/8 checks green' >> "$state/task-a.status"
   (
-    export STATE=$state
+    # shellcheck disable=SC2030 # The export is private to this lock holder.
+    export STATE="$state"
     # shellcheck source=/dev/null
     . "$ROOT/bin/fm-wake-lib.sh"
     fm_lock_acquire_wait "$state/.wake-queue.lock" || exit 1
@@ -1470,7 +1472,9 @@ test_scan_rechecks_readiness_after_waiting_for_the_wake_queue() {
   write_task_meta "$dir"
   printf '%s\n' 'done: PR https://github.com/o/r/pull/8 checks green' > "$state/task-a.status"
   (
-    export STATE=$state
+    # shellcheck disable=SC2031 # This lock holder sets its own state directory.
+    export STATE="$state"
+    # shellcheck source=/dev/null
     . "$ROOT/bin/fm-wake-lib.sh"
     fm_lock_acquire_wait "$state/.wake-queue.lock" || exit 1
     : > "$dir/queue-held"
@@ -3320,7 +3324,7 @@ SH
       'kind=ship' \
       'mode=local-only'
     if [ "$artifact" = check.sh ]; then
-      counterpart=pr-poll
+      counterpart='pr-poll'
     else
       counterpart=check.sh
     fi

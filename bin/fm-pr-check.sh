@@ -121,7 +121,7 @@ pr_check_reported_url() (  # <status-file>
       line=$(last_crew_status_line "$rest")
     done
   fi
-  [ "$(status_line_verb "$line")" = done ] || exit 1
+  [ "$(status_line_verb "$line")" = "done" ] || exit 1
   url=$(fm_dod_ready_note_url "$(status_line_note "$line")") || exit 1
   fm_pr_url_parse "$url" || exit 1
   url=$FM_PR_URL
