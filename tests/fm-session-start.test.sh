@@ -2703,14 +2703,27 @@ EOF
 }
 
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space() {
-  local rec root home fakebin reemit cmd out
+  local rec root home fakebin config data state reemit cmd out
   rec=$(new_world "reemit spaced home")
   IFS='|' read -r root home fakebin <<EOF
 $rec
 EOF
   make_fake_toolchain "$fakebin"
   make_fake_ps_claude "$fakebin"
+  config="${home%/*}/custom config"
+  data="${home%/*}/custom data"
+  state="${home%/*}/custom state"
+  mkdir -p "$config" "$data" "$state"
+  : > "$config/x-mode.env"
+  printf '%s\n' '## Queued' '- Override backlog entry' > "$data/backlog.md"
+  cat > "$fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = list ] || exit 1
+cat "$TASKS_AXI_FILE"
+SH
+  chmod +x "$fakebin/tasks-axi"
   reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    FM_CONFIG_OVERRIDE="$config" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
   cmd=$(printf '%s\n' "$reemit" | sed -n 's/^turn with work under way: //p' | head -1)
@@ -2720,7 +2733,14 @@ EOF
   assert_contains "$out" "SUPERVISION OPERATING INSTRUCTIONS" \
     "the re-emit supervision command did not print the supervision instructions"
 
-  pass "--reemit prints a supervision command that runs from a home path with a space"
+  assert_contains "$out" "source $config/x-mode.env before launching" \
+    "the re-emitted instructions used the default X-mode configuration"
+  cmd=$(printf '%s\n' "$reemit" | sed -n 's/^To list the backlog: //p' | head -1)
+  [ -n "$cmd" ] || fail "the re-emit did not print a backlog command"
+  out=$(PATH="$fakebin:$BASE_PATH" bash -c "$cmd" 2>&1) \
+    || fail "the re-emit backlog command failed: $out"
+  assert_contains "$out" "Override backlog entry" "the re-emit backlog command lost the data override"
+  pass "--reemit commands use effective home overrides and quote paths with spaces"
 }
 
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact() {

@@ -11,7 +11,7 @@
 # Parse an exact ATX heading outside fenced blocks. Body mode prints through
 # the next unfenced heading at the same or a higher level; present mode reports
 # whether the heading exists.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line> [prefix]
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close> [prefix]
   local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
   if [ "$file" = - ]; then
     input=/dev/stdin
@@ -50,6 +50,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line> 
         }
       }
 
+      if (mode == "fence-close") next
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
@@ -81,6 +82,10 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line> 
       } else print line
     }
     END {
+      if (mode == "fence-close" && fenced) {
+        for (i = 0; i < fence_len; i++) printf "%s", fence_marker
+        printf "\n"
+      }
       if (mode == "present" && !found) exit 1
       if (mode == "last-first-line" && first != "") print first
     }

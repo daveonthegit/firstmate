@@ -590,7 +590,9 @@ print_backlog_compact() {
   subsection "$label"
   if [ -f "$path" ]; then
     if [ -s "$path" ] && [ "$REEMIT" -eq 1 ]; then
-      print_reemit_pointer "$path" "(or bin/fm-tasks-axi.sh list) when this turn needs the backlog"
+      print_reemit_pointer "$path" "when this turn needs the backlog"
+      printf 'To list the backlog: FM_HOME=%q FM_ROOT_OVERRIDE=%q FM_DATA_OVERRIDE=%q %q list\n' \
+        "$FM_HOME" "$FM_ROOT" "$DATA" "$SCRIPT_DIR/fm-tasks-axi.sh"
     elif [ -s "$path" ]; then
       if fm_tasks_axi_backend_available "$CONFIG"; then
         print_backlog_tasks_axi_compact "$path"
@@ -951,7 +953,8 @@ SUPERVISION_ARGS=(--harness "$PRIMARY_HARNESS" --read-only "$READ_ONLY" --afk "$
 if [ "$REEMIT" -eq 1 ]; then
   section "SUPERVISION OPERATING INSTRUCTIONS - primary harness: $PRIMARY_HARNESS"
   printf 'Not reprinted in a context re-emit; print them before arming, repairing, or ending a\n'
-  printf 'turn with work under way: FM_HOME=%q %q' "$FM_HOME" "$SCRIPT_DIR/fm-supervision-instructions.sh"
+  printf 'turn with work under way: FM_HOME=%q FM_ROOT_OVERRIDE=%q FM_CONFIG_OVERRIDE=%q FM_STATE_OVERRIDE=%q %q' \
+    "$FM_HOME" "$FM_ROOT" "$CONFIG" "$STATE" "$SCRIPT_DIR/fm-supervision-instructions.sh"
   printf ' %q' "${SUPERVISION_ARGS[@]}"
   printf '\n'
 else

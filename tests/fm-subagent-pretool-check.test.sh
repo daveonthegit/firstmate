@@ -93,7 +93,7 @@ test_guard_denies_hypothetical_future_tools() {
   local tool
   for tool in SubagentCreate SpawnWorker DelegateTask AgentPool WorkflowRun \
               ScheduleJob CronSchedule CreateWorktree DispatchAgent TaskHandoff \
-              RemoteExec BackgroundAgent Swarm; do
+              RemoteExec BackgroundAgent; do
     expect_deny "future delegation tool" "$tool"
   done
   pass "the guard denies delegation-shaped tools that no deny list knows about yet"
@@ -108,6 +108,11 @@ test_antigravity_denies_native_swarm() {
   [ ! -s "$ERR" ] || fail "the Antigravity hook wrote its denial on stderr: $(cat "$ERR")"
   jq -e '.decision == "deny" and (.reason | startswith("[subagent-dispatch]") and contains("blocked tool: swarm"))' \
     "$OUT" >/dev/null || fail "the Antigravity hook omitted its native swarm denial: $(cat "$OUT")"
+  expect_allow "the exact Antigravity tool does not widen Claude's guard" Swarm
+  printf '%s\n' '{"toolCall":{"name":"swarm_status"}}' \
+    | env FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" FM_STATE_OVERRIDE="$STATE" \
+      "$CHECK" --agy > "$OUT" 2> "$ERR" || fail "Antigravity swarm_status should be allowed"
+  [ ! -s "$OUT" ] && [ ! -s "$ERR" ] || fail "a swarm name near miss produced a hook decision"
   pass "Antigravity denies native swarm through its stdout decision protocol"
 }
 

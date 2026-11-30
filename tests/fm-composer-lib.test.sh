@@ -234,6 +234,12 @@ test_matrix_claude_named_session_titled_rule() {
   out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$wrapped")
   [ "$out" = 'list the inbox, read each msg in numeric order, then mv it into handled/' ] \
     || fail "named claude wrapped composer should extract the whole typed text, got '$out'"
+  wrapped=${wrapped/in numeric order/❯ git status}
+  assert_screen "named claude wrapped input starts with a literal prompt glyph" pending "$CAPS_STYLED" "$wrapped" '' "$claude_idle"
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$wrapped")
+  [ "$out" = 'list the inbox, read each msg ❯ git status, then mv it into handled/' ] \
+    || fail "the named Claude composer lost wrapped input or its literal glyph: '$out'"
+  wrapped=${wrapped/❯ git status/in numeric order}
   # Different pending text in the same composer reads back as itself, so a
   # payload comparison still refuses Enter on it.
   out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "${wrapped/in numeric order/captain draft}")

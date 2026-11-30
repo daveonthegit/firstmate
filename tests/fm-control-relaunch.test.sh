@@ -1916,6 +1916,8 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
     dir=$(new_case "promoted-scout-$mode" "$id")
     home="$dir/home"
     fm_git_worktree "$dir/proj" "$dir/wt" "task-$id"
+    mkdir -p "$home/config"
+    printf '%s\n' '~~~~markdown' '# Definition of done' 'Example inside the home note.' > "$home/config/brief-include.md"
     FM_HOME="$home" "$BRIEF" "$id" firstmate --scout >/dev/null \
       || fail "$mode: could not scaffold the scout brief"
     brief="$home/data/$id/brief.md"

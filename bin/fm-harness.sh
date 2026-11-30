@@ -92,6 +92,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # probes can miss the native process while the session lock still names it.
 # See docs/verification/runtime-backends.md for measured hook depths.
 HARNESS_ANCESTRY_HOPS=16
+HARNESS_DESCENT_HOPS=8
 
 # Print the harness named by a verified environment marker, or nothing when no
 # marker is present. Markers only report what the environment CLAIMS; detect_own
@@ -363,7 +364,7 @@ harness_ancestry() {  # [<pid>]
 # Print the pids on the UPWARD path between the deepest descendant of <root> and
 # <root> itself, deepest first. Optional <eligible-leaf-pid> values restrict which
 # descendants may be chosen as that deepest one; with none given every descendant
-# is eligible. Limit the search to HARNESS_ANCESTRY_HOPS edges below the root
+# is eligible. Limit the search to HARNESS_DESCENT_HOPS edges below the root
 # so a deep or pathological tree cannot make this walk unbounded.
 process_descent_path() {  # <root> [<eligible-leaf-pid>...]
   local root=${1:-$$} eligible any hit pairs frontier next pid child parent verdict
@@ -376,7 +377,7 @@ process_descent_path() {  # <root> [<eligible-leaf-pid>...]
   pairs=$(ps -eo pid=,ppid= 2>/dev/null) || { printf '%s\n' "$root"; return 0; }
   best=$root
   frontier=$root
-  while [ -n "$frontier" ] && [ "$depth" -lt "$HARNESS_ANCESTRY_HOPS" ]; do
+  while [ -n "$frontier" ] && [ "$depth" -lt "$HARNESS_DESCENT_HOPS" ]; do
     next=
     for pid in $frontier; do
       while read -r child parent; do
@@ -418,7 +419,7 @@ EOF
   done
 
   pid=$best
-  while [ -n "$pid" ] && [ "$hops" -le "$HARNESS_ANCESTRY_HOPS" ]; do
+  while [ -n "$pid" ] && [ "$hops" -le "$HARNESS_DESCENT_HOPS" ]; do
     printf '%s\n' "$pid"
     [ "$pid" != "$root" ] || break
     parent=

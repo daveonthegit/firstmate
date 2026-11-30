@@ -388,9 +388,14 @@ TMP=
 # The current worker receives the instructions through fm-send, but a replacement
 # worker is launched from brief.md. Publish the same explicit precedence contract
 # there so a later relaunch cannot revive the original scout delivery rules.
+BRIEF_FENCE_CLOSE=$(fm_brief_heading_parse "$SCOUT_BRIEF" '' fence-close) || {
+  echo "error: could not read the scout brief for promotion: $SCOUT_BRIEF" >&2
+  exit 1
+}
 BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
 {
   cat "$SCOUT_BRIEF"
+  [ -z "$BRIEF_FENCE_CLOSE" ] || printf '\n%s\n' "$BRIEF_FENCE_CLOSE"
   printf '\n\n'
   printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"
   promote_delivery_contract

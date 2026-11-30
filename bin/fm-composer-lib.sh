@@ -1997,31 +1997,36 @@ _fm_composer_bare_is_popup_selection() {  # <plain-screen> <screen> <styled> <ro
 # directly above and an unbroken wrap region down to the rule keep the
 # staleness rule intact everywhere else: a glyph stranded in scrollback has
 # transcript rows, not its own rules, around it.
-_fm_composer_bare_rule_sandwich() {  # <plain-screen> <row>
-  local plain=$1 row=$2 above below close next max
-  [ "$row" -ge 1 ] || return 1
+_fm_composer_bare_rule_sandwich() {  # <plain-screen> <last-glyph-row>
+  local plain=$1 last_glyph=$2 row input above below close max glyph
   close=$FM_COMPOSER_SCAN_PI_LAST_SEPARATOR
   max=$FM_COMPOSER_PI_MAX_LINES
   case "$max" in ''|*[!0-9]*|0) max=8 ;; esac
-  [ "$close" -gt "$row" ] && [ "$((close - row))" -le "$max" ] || return 1
-  next=$((row + 1))
-  while [ "$next" -lt "$close" ]; do
-    below=$(_fm_composer_screen_row "$next" "$plain")
-    fm_composer_normalize_trim_var below
-    [ -n "$below" ] || return 1
-    fm_composer_row_has_edge "$below" && return 1
-    next=$((next + 1))
-  done
+  [ "$last_glyph" -ge 1 ] && [ "$close" -gt "$last_glyph" ] || return 1
   below=$(_fm_composer_screen_row "$close" "$plain")
   fm_composer_normalize_trim_var below
   _fm_composer_pi_separator_row "$below" || return 1
-  above=$(_fm_composer_screen_row "$((row - 1))" "$plain")
-  fm_composer_normalize_trim_var above
-  _fm_composer_titled_rule_row "$above" "${below//─/ }"
+  row=$((close - 1))
+  while [ "$row" -ge 1 ] && [ "$((close - row))" -le "$max" ]; do
+    input=$(_fm_composer_screen_row "$row" "$plain")
+    fm_composer_normalize_trim_var input
+    [ -n "$input" ] || return 1
+    if [ "$row" -le "$last_glyph" ] && fm_composer_leading_agent_glyph_var glyph "$input"; then
+      above=$(_fm_composer_screen_row "$((row - 1))" "$plain")
+      fm_composer_normalize_trim_var above
+      if _fm_composer_titled_rule_row "$above" "${below//─/ }"; then
+        printf '%s' "$row"
+        return 0
+      fi
+    fi
+    fm_composer_row_has_edge "$input" && return 1
+    row=$((row - 1))
+  done
+  return 1
 }
 
 _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
-  local plain=$1 screen=$2 styled=$3 generic=-1 next boundary raw trimmed glyph bare footer=0
+  local plain=$1 screen=$2 styled=$3 generic=-1 next boundary raw trimmed glyph bare anchor footer=0
   FM_COMPOSER_SELECTED_KIND=
   FM_COMPOSER_SELECTED_FIRST=-1
   FM_COMPOSER_SELECTED_LAST=-1
@@ -2080,10 +2085,13 @@ _fm_composer_select_cursorless() {  # <plain-screen> <screen> <styled>
     # _fm_composer_bare_rule_sandwich for why that shape is not scrollback.
     if ! { [ "$FM_COMPOSER_SELECTED_KIND" = bare ] \
            && [ "$generic" = "$FM_COMPOSER_SCAN_BARE_ROW" ] \
-           && _fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW"; }; then
+           && anchor=$(_fm_composer_bare_rule_sandwich "$plain" "$FM_COMPOSER_SCAN_BARE_ROW"); }; then
       FM_COMPOSER_SELECTED_KIND=
       return 1
     fi
+    generic=$((FM_COMPOSER_SCAN_PI_LAST_SEPARATOR - 1))
+    FM_COMPOSER_SELECTED_FIRST=$anchor
+    FM_COMPOSER_SELECTED_LAST=$generic
   fi
   if [ "$FM_COMPOSER_SCAN_SHELL_ROW" -gt "$generic" ]; then
     FM_COMPOSER_SELECTED_KIND=

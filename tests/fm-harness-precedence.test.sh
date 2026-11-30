@@ -913,6 +913,30 @@ test_supervision_protocol_follows_corrected_verdict() {
   pass "session start renders the Codex protocol for a Codex primary holding a retained CLAUDECODE"
 }
 
+test_descent_probe_keeps_its_eight_edge_limit() {
+  local fakebin="$TMP_ROOT/descent-bound" got
+  mkdir -p "$fakebin"
+  cat > "$fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  '-eo pid=,ppid=')
+    for ((pid = 3001; pid <= 3010; pid++)); do
+      printf '%s %s\n' "$pid" "$((pid - 1))"
+    done ;;
+  '-o comm= -p 3008') printf '%s\n' codex ;;
+  '-o comm= -p 3009') printf '%s\n' claude ;;
+  '-o comm= -p '*) printf '%s\n' bash ;;
+  '-o ppid= -p 3000') printf '%s\n' 0 ;;
+  '-o ppid= -p '*) printf '%s\n' "$(( $4 - 1 ))" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fakebin/ps"
+  got=$(PATH="$fakebin:$BASE_PATH" "$HARNESS" ancestry-descent 3000)
+  assert_equals 'comm codex' "$got" "a native harness past eight edges must not enter the descent path"
+  pass "the descendant probe reaches eight edges while excluding deeper verdicts"
+}
+
 test_markerless_ancestry_outranks_foreign_marker
 test_genuine_marker_and_ancestry_agree
 test_cursor_ordering_still_decides_when_ancestry_is_silent
@@ -922,6 +946,7 @@ test_interpreter_args_match_does_not_outrank_a_marker
 test_native_child_of_an_interpreter_shim_decides_at_comm_strength
 test_harness_at_namespace_pid1_is_examined
 test_markerless_harness_is_found_at_session_start_depth
+test_descent_probe_keeps_its_eight_edge_limit
 test_descent_probe_reaches_a_strength_the_top_of_session_cannot
 test_descent_probe_ignores_a_sibling_branch_the_walk_cannot_reach
 test_descent_probe_tolerates_an_args_only_foreign_verdict_at_the_deepest_vantage
