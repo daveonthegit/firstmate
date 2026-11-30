@@ -1429,7 +1429,7 @@ test_tick_skips_terminal_and_reuses_target_observation() {
 
 test_tick_checkpoints_once_per_selected_record() {
   (
-    local home state open1 open2 resolved count_file count
+    local home state open1 open2 resolved count_file sequence
     home=$(setup_parent tick-checkpoint)
     state="$home/state"
     count_file="$home/checkpoints"
@@ -1438,7 +1438,7 @@ test_tick_checkpoints_once_per_selected_record() {
     # shellcheck disable=SC2030,SC2031
     export FM_PENDING_REPLY_NOW=10200
     open1=$(fm_pending_reply_create "$home" "$state" hibit "first open request")
-    open2=$(fm_pending_reply_create "$home" "$state" hibit "second open request")
+    open2=$(fm_pending_reply_create "$home" "$state" other "second open request")
     fm_pending_reply_mark_delivered "$state" "$open1"
     fm_pending_reply_mark_delivered "$state" "$open2"
     resolved=$(fm_pending_reply_create "$home" "$state" resolved "resolved request")
@@ -1446,20 +1446,24 @@ test_tick_checkpoints_once_per_selected_record() {
     printf 'done [corr=%s]: complete\n' "$resolved" > "$state/resolved.status"
     fm_pending_reply_try_resolve "$state" "$resolved" || fail "resolved fixture should resolve"
     fm_write_secondmate_meta "$state/hibit.meta" "$home/hibit" "sess:fm-hibit"
+    fm_write_secondmate_meta "$state/other.meta" "$home/other" "sess:fm-other"
     # Runtime overrides called indirectly by the pending-reply tick.
     # shellcheck disable=SC2329
-    fm_backend_busy_state() { printf 'busy'; }
+    fm_backend_busy_state() { printf 'observe %s\n' "$2" >> "$count_file"; printf 'busy'; }
     # shellcheck disable=SC2329
     fm_backend_capture() { fail "native busy observations should not capture"; }
     # shellcheck disable=SC2329
-    checkpoint() { printf 'x\n' >> "$count_file"; }
+    checkpoint() { printf 'checkpoint\n' >> "$count_file"; }
     fm_pending_reply_tick "$state" checkpoint || fail "tick with a checkpoint should succeed"
-    count=$(wc -l < "$count_file" | tr -d ' ')
-    [ "$count" = 2 ] \
-      || fail "the tick should checkpoint once per record it works (two open ones), saw $count"
+    sequence=$(cat "$count_file")
+    case "$sequence" in
+      $'checkpoint\nobserve sess:fm-hibit\ncheckpoint\nobserve sess:fm-other'|\
+      $'checkpoint\nobserve sess:fm-other\ncheckpoint\nobserve sess:fm-hibit') ;;
+      *) fail "the tick must checkpoint before each selected record's work: $sequence" ;;
+    esac
     : > "$count_file"
     fm_pending_reply_tick "$state" || fail "tick without a checkpoint should succeed"
-    [ ! -s "$count_file" ] || fail "a tick given no checkpoint command called one"
+    assert_no_grep checkpoint "$count_file" "a tick given no checkpoint command called one"
   ) || fail "tick checkpoint regression failed"
   pass "the tick checkpoints once per record it works, and only when asked"
 }

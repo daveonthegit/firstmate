@@ -132,7 +132,7 @@ function trackSpan(width: number, working: boolean): number {
 
 export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnimation {
   let position = 0;
-  let span = 0;
+  let width = 0;
   let phase = 0;
   let ticks = 0;
   let working = false;
@@ -143,7 +143,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
   let moveInterval = CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE;
   let easeMovesRemaining = 0;
   let renderedPosition = position;
-  let renderedSpan = span;
+  let renderedWidth = width;
   let renderedPhase = phase;
   let renderedTicks = ticks;
   let renderedNextMoveIn = nextMoveIn;
@@ -151,18 +151,19 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
   let renderedEaseMovesRemaining = easeMovesRemaining;
 
   const applyWidth = (nextWidth: number): void => {
-    if (nextWidth <= 0) {
-      span = 0;
-      position = 0;
-      return;
-    }
-    span = trackSpan(nextWidth, working);
-    position = Math.min(position, span);
+    width = nextWidth;
+    position = Math.min(position, trackSpan(width, working));
+  };
+
+  const advance = (): void => {
+    const end = trackSpan(width, working);
+    if (position > end) position = end;
+    else position = position === end ? 0 : position + 1;
   };
 
   const commitRenderedState = (): void => {
     renderedPosition = position;
-    renderedSpan = span;
+    renderedWidth = width;
     renderedPhase = phase;
     renderedTicks = ticks;
     renderedNextMoveIn = nextMoveIn;
@@ -172,7 +173,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const restoreLastRenderedState = (): void => {
     position = renderedPosition;
-    span = renderedSpan;
+    width = renderedWidth;
     phase = renderedPhase;
     ticks = renderedTicks;
     nextMoveIn = renderedNextMoveIn;
@@ -218,7 +219,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
     reset(): void {
       position = 0;
-      span = 0;
+      width = 0;
       phase = 0;
       ticks = 0;
       working = false;
@@ -255,15 +256,10 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
       if (working) {
         phase = (phase + CALM_WORKING_SPACESHIP_WORKING_PHASES_PER_TICK) % STAR_CYCLE.length;
         if (ticks % CALM_WORKING_SPACESHIP_TICKS_PER_MOVE !== 0) return;
-        if (span <= 0) {
-          position = 0;
-          return;
-        }
         // Warp marquee: keep sweeping right across the full track at the working
         // cadence, wrapping back to the left edge after the right edge, so the
         // thinking saucer never parks.
-        position += 1;
-        if (position > span) position = 0;
+        advance();
         return;
       }
       // Idle and easing share the slow idle twinkle cadence.
@@ -274,10 +270,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
       if (nextMoveIn > 0) return;
       // Marquee drift: always one column right, wrapping to the left edge after the
       // right edge, so the sweep is continuous and never reverses.
-      if (span > 0) {
-        position += 1;
-        if (position > span) position = 0;
-      }
+      advance();
       if (easeMovesRemaining > 0) {
         easeMovesRemaining -= 1;
         moveInterval = Math.min(CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_MOVE, moveInterval + 1);

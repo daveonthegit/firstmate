@@ -1424,6 +1424,48 @@ test_scan_keeps_registration_unchanged_when_status_is_withdrawn() {
   pass "a scan leaves registration unchanged when readiness is withdrawn during forge reads"
 }
 
+test_scan_rechecks_readiness_after_waiting_for_the_wake_queue() {
+  local dir state holder_pid scan_pid real_mktemp
+  dir=$(make_case scan-wake-publication-race)
+  state="$dir/home/state"
+  write_task_meta "$dir"
+  printf '%s\n' 'done: PR https://github.com/o/r/pull/8 checks green' > "$state/task-a.status"
+  (
+    export STATE=$state
+    . "$ROOT/bin/fm-wake-lib.sh"
+    fm_lock_acquire_wait "$state/.wake-queue.lock" || exit 1
+    : > "$dir/queue-held"
+    for _ in $(seq 200); do [ ! -e "$dir/queue-release" ] || break; sleep 0.1; done
+    fm_lock_release "$state/.wake-queue.lock"
+  ) &
+  holder_pid=$!
+  until [ -e "$dir/queue-held" ]; do
+    kill -0 "$holder_pid" 2>/dev/null || fail "could not hold the wake-queue lock"
+    sleep 0.1
+  done
+
+  real_mktemp=$(command -v mktemp)
+  printf '#!/usr/bin/env bash\ncase "$*" in *".wake-queue.lock.owner."*) : > "%s" ;; esac\nexec "%s" "$@"\n' \
+    "$dir/queue-attempted" "$real_mktemp" > "$dir/fakebin/mktemp"
+  chmod +x "$dir/fakebin/mktemp"
+  FM_CHECK_TIMEOUT=60 FM_TEST_GH_DRAFT=true run_check_entry "$dir" scan > "$dir/stdout" 2> "$dir/stderr" &
+  scan_pid=$!
+  for _ in $(seq 100); do
+    [ ! -e "$dir/queue-attempted" ] || break
+    kill -0 "$scan_pid" 2>/dev/null || fail "the refused scan exited before attempting the queue lock"
+    sleep 0.1
+  done
+  [ -e "$dir/queue-attempted" ] || fail "the refused scan never attempted the queue lock"
+  printf '%s\n' 'working: fixing review notes' >> "$state/task-a.status"
+  : > "$dir/queue-release"
+  wait "$holder_pid" || fail "could not release the wake-queue lock"
+  wait "$scan_pid" || fail "the scan failed: $(cat "$dir/stderr")"
+  [ ! -s "$dir/stdout" ] || fail "the scan announced the withdrawn report"
+  [ ! -s "$state/.wake-queue" ] || fail "the scan queued a wake for the withdrawn report"
+  assert_absent "$state/task-a.pr-register-refused" "the withdrawn report left a refusal marker"
+  pass "the scan drops refusal notices withdrawn while the wake queue is locked"
+}
+
 # A refused replacement keeps the current watch and reports the refusal, and a
 # PR the supervisor records during the replacement outranks it.
 test_scan_replacement_keeps_the_watch_it_cannot_take_over() {
@@ -5818,6 +5860,7 @@ test_scan_keeps_a_recorded_pr_the_log_never_named
 test_scan_does_not_replace_a_merged_pr
 test_scan_does_not_replace_a_pr_whose_merge_is_being_recorded
 test_scan_keeps_registration_unchanged_when_status_is_withdrawn
+test_scan_rechecks_readiness_after_waiting_for_the_wake_queue
 test_scan_replacement_keeps_the_watch_it_cannot_take_over
 test_scan_reports_a_timed_out_registration_once_and_retries
 test_scan_keeps_a_notice_owed_until_its_wake_is_queued

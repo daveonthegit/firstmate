@@ -1339,7 +1339,7 @@ fm_backend_rex_wait_transition() {  # <session> <timeout_secs> <state_dir> <wind
       msg=$(printf '%s' "$level" | cut -f4)
       record=$(fm_transition_record "${w#*:}" "" "" "$to" "$app" "$(fm_backend_rex_edge_detail "$kind" "$msg")")
       if hit=$(fm_transition_apply "$state" "$FM_BACKEND_REX_ESCALATED_PREFIX" "$session" "$record"); then
-        printf '%s' "$hit"
+        printf '%s\n' "$hit"
         rc=0
         break
       fi
@@ -1371,7 +1371,7 @@ fm_backend_rex_wait_transition() {  # <session> <timeout_secs> <state_dir> <wind
     apply_rc=0
     hit=$(fm_transition_apply "$state" "$FM_BACKEND_REX_ESCALATED_PREFIX" "$session" "$record") || apply_rc=$?
     case "$apply_rc" in
-      0) printf '%s' "$hit"; rc=0 ;;
+      0) printf '%s\n' "$hit"; rc=0 ;;
       3) rc=3 ;;
     esac
   done

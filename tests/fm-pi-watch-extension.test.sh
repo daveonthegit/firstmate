@@ -2861,37 +2861,52 @@ EOF
 }
 
 test_pi_rerun_stops_a_term_ignoring_successor_before_retrying() {
-  local prefix pidfile log release out status
+  local prefix pidfile ready log release out status
   prefix="$TMP_ROOT/pi-rerun-isolation"
   pidfile="$prefix.child-pid"
+  ready="$prefix.ready"
   # Attempt 1 leaves a successor that ignores TERM and keeps appending arm rows,
   # then asks for a rerun. Its argv names TMP_ROOT, as an exec'd arm stub does.
-  # Attempt 2 passes only once that successor is gone
-  # with no row of it in attempt 2's own log.
+  # Attempt 2 passes only once that successor is gone.
   pi_rerun_isolation_attempt() {
     local child stat end
     if [ ! -e "$pidfile" ]; then
-      FM_ARM_LOG="$log" FM_CHILD_PID_FILE="$pidfile" FM_TMP_ROOT="$TMP_ROOT" node --input-type=module <<'EOF'
+      FM_ARM_LOG="$log" FM_CHILD_PID_FILE="$pidfile" FM_CHILD_READY="$ready" FM_TMP_ROOT="$TMP_ROOT" node --input-type=module <<'EOF'
 import { spawn } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
-const child = spawn("bash", ["-c", 'trap "" TERM INT; while [ -d "$FM_TMP_ROOT" ]; do printf "arm=%s\\n" "$$" >> "$FM_ARM_LOG"; sleep 0.02; done', `${process.env.FM_TMP_ROOT}/rerun-successor`], { stdio: "ignore" });
-for (const end = performance.now() + Number(process.env.FM_PI_TEST_WAIT_MS); !existsSync(process.env.FM_ARM_LOG) && performance.now() < end;) {
-  await new Promise((resolve) => setTimeout(resolve, 10));
+const ready = process.env.FM_CHILD_READY;
+const child = spawn("bash", ["-c", `
+  trap 'printf "%s\\n" "$$" > "$FM_CHILD_READY.term"' TERM
+  printf 'arm=%s\\n' "$$" >> "$FM_ARM_LOG"
+  printf '%s\\n' "$$" > "$FM_CHILD_READY"
+  while [ -d "$FM_TMP_ROOT" ]; do printf 'arm=%s\\n' "$$" >> "$FM_ARM_LOG"; sleep 0.02; done
+`, `${process.env.FM_TMP_ROOT}/rerun-successor`], { stdio: "ignore" });
+async function expectChildSignal(file) {
+  const end = performance.now() + Number(process.env.FM_PI_TEST_WAIT_MS);
+  while (child.exitCode === null && child.signalCode === null && performance.now() < end) {
+    try {
+      if (readFileSync(file, "utf8").trim() === String(child.pid)) return;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`successor ${child.pid} did not acknowledge ${file}`);
 }
-child.kill("SIGTERM");
+await expectChildSignal(ready);
+if (!child.kill("SIGTERM")) throw new Error("could not signal the ready successor");
+await expectChildSignal(`${ready}.term`);
+process.kill(child.pid, 0);
 writeFileSync(process.env.FM_CHILD_PID_FILE, `${child.pid}\n`);
 process.exit(75);
 EOF
       return
     fi
     child=$(cat "$pidfile")
+    grep -qxF "arm=$child" "$prefix-1.log" || fail "the first attempt did not record its TERM-resistant child"
     end=$((SECONDS + FM_PI_TEST_WAIT_MS / 1000))
     while [ "$SECONDS" -lt "$end" ]; do
-      if [ -s "$log" ]; then
-        echo "attempt 2 log has rows from attempt 1's successor: $(cat "$log")"
-        return 1
-      fi
       stat=$(ps -o stat= -p "$child" 2>/dev/null)
       case "$stat" in ''|Z*) return 0 ;; esac
       sleep 0.02

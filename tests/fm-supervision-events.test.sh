@@ -161,7 +161,7 @@ pass "event_wait_or_sleep: one cached capability probe owns validation across bo
 
 reset_state
 fm_write_meta "$STATE_DIR/tk3.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
-fm_backend_wait_transition() { mkrec wG:pQ blocked; }
+fm_backend_wait_transition() { mkrec wG:pQ blocked; printf '\n'; }
 event_wait_or_sleep
 assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "the bounded wait must deliver an actionable native record"
 
@@ -265,6 +265,36 @@ event_wait_or_sleep
 assert_equals 0.5 "$(cat "$SLEEP_LOG")" "a fractional interval must use polling when Rex requires a whole second"
 assert_absent "$TMP/wtcalls" "a fractional interval reached the Rex capability or wait adapter"
 assert_equals 0 "$_event_cap_fails" "an unsupported timeout must not count as an event failure"
+
+mkdir -p "$TMP/wait-tools"
+real_sleep=$(command -v -p sleep)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' \
+  "$TMP/sleep-processes" "$real_sleep" > "$TMP/wait-tools/sleep"
+chmod +x "$TMP/wait-tools/sleep"
+export PATH="$TMP/wait-tools:$PATH"
+
+WATCHER_WAIT_SECS=2
+WATCHER_WAIT_RESERVE=2
+for frame in complete partial nonactionable; do
+  reset_state
+  fm_write_meta "$STATE_DIR/slow.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+  fm_backend_events_capable() { return 0; }
+  fm_backend_wait_transition() {
+    case "$frame" in
+      complete) mkrec wG:pQ blocked; printf '\n' ;;
+      partial) mkrec wG:pQ blocked ;;
+      nonactionable) mkrec wG:pQ working; printf '\n' ;;
+    esac
+    command sleep 8
+  }
+  event_wait_or_sleep
+  if [ "$frame" = complete ]; then
+    assert_grep 'default:wG:pQ' "$STATE_DIR/.wake-queue" "deadline cleanup lost a complete actionable transition"
+  else
+    assert_absent "$STATE_DIR/.wake-queue" "deadline cleanup delivered a $frame transition"
+  fi
+done
+assert_no_grep '0.05' "$TMP/sleep-processes" "native waiting must not spawn periodic sleep processes"
 
 WATCHER_WAIT_SECS=3
 WATCHER_WAIT_RESERVE=3

@@ -156,6 +156,11 @@ pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line f
   awk -v last="$1" '{ a[NR] = $0; split($0, f, " "); if (f[1] == last) s = NR } END { for (i = 0; i < NR; i++) print a[(i + s) % NR + 1] }'
 }
 
+pr_check_report_still_ready() {
+  local reported
+  reported=$(pr_check_reported_url "$1") && [ "$reported" = "$2" ]
+}
+
 pr_check_pr_retired() {  # <id> <recorded-url>
   [ -n "$2" ] && fm_pr_url_parse "$2" || return 1
   fm_pr_poll_merge_already_notified "$STATE" "$1" "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" && return 0
@@ -164,7 +169,7 @@ pr_check_pr_retired() {  # <id> <recorded-url>
 
 pr_check_scan() {
   local budget start meta id kind url recorded replaces left refused timed_out marker note line err rc tmp candidates='' cursor_file cursor
-  local refresh_deadline attempted now reported
+  local refresh_deadline attempted now
   budget=${FM_CHECK_TIMEOUT:-30}
   case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
   budget=$((budget - 5))
@@ -225,10 +230,9 @@ pr_check_scan() {
     if [ -f "$marker" ] && [ ! -L "$marker" ] && [ "$(cat "$marker")" = "$url" ]; then
       continue
     fi
-    reported=$(pr_check_reported_url "$STATE/$id.status") || continue
-    [ "$reported" = "$url" ] || continue
     line="$id reported $url in a done line, but $note"
-    fm_wake_append check pr-register "check: pr-register: $line" || continue
+    fm_wake_append_guarded pr_check_report_still_ready check pr-register "check: pr-register: $line" \
+      "$STATE/$id.status" "$url" || continue
     if tmp=$(mktemp "$STATE/.pr-register-refused.XXXXXX"); then
       { printf '%s\n' "$url" > "$tmp" && mv -f -- "$tmp" "$marker"; } || rm -f -- "$tmp"
     fi
@@ -546,8 +550,7 @@ PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
 fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
 PR_POLL_PUBLISH_LOCK_HELD=1
 if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
-  reported=$(pr_check_reported_url "$STATE/$ID.status") || exit 0
-  [ "$reported" = "$URL" ] || exit 0
+  pr_check_report_still_ready "$STATE/$ID.status" "$URL" || exit 0
 fi
 
 # Keep the current registration recoverable until all replacement files commit.

@@ -4025,6 +4025,11 @@ const WARP = "=( * )";
 const saucerColumn = (frame) => strip(frame[0]).indexOf(SAUCER_IDLE);
 const hullColumn = (frame) => strip(frame[1]).indexOf(HULL);
 const warpColumn = (frame) => strip(frame[0]).indexOf(WARP);
+const idleField = (frame) => strip(frame[1]).slice(38);
+const checkIdleShift = (before, after) => {
+  check(after.slice(0, -1) === before.slice(1), "idle stars did not stream one column left in six ticks");
+  check(after !== before, "the rendered idle starfield stood still");
+};
 
 // Cadence contract: a 220ms tick, an idle drift of one column per ~1.3-1.8s, a
 // two-phase star step per tick while working, one column of cruise every fourth tick
@@ -4114,16 +4119,18 @@ check(
 
   // Idle star cadence: exactly one phase step per 6 ticks, none before that.
   const idle = createCalmWorkingSpaceshipAnimation();
-  idle.render(44);
+  const initialIdleField = idleField(idle.render(44));
   const startPhase = idle.starPhase();
   for (let step = 1; step <= 5; step += 1) {
     idle.tick();
+    check(idleField(idle.render(44)) === initialIdleField, "the idle starfield moved before its sixth tick");
     check(
       idle.starPhase() === startPhase,
       `idle star phase advanced after ${step} ticks instead of 6`,
     );
   }
   idle.tick();
+  checkIdleShift(initialIdleField, idleField(idle.render(44)));
   check(
     idle.starPhase() === (startPhase + 1) % 4,
     `idle star phase did not advance on the 6th tick: ${idle.starPhase()}`,
@@ -4308,17 +4315,17 @@ check(
     glider.render(44);
   }
   glider.setWorking(false);
-  let previous = glider.starPhase();
-  let phaseSteps = 0;
-  for (let step = 0; step < 30; step += 1) {
+  let previous = idleField(glider.render(44));
+  for (let cycle = 0; cycle < 5; cycle += 1) {
+    for (let step = 0; step < 5; step += 1) {
+      glider.tick();
+      check(idleField(glider.render(44)) === previous, "settled stars advanced before their sixth tick");
+    }
     glider.tick();
-    if (glider.starPhase() !== previous) phaseSteps += 1;
-    previous = glider.starPhase();
+    const next = idleField(glider.render(44));
+    checkIdleShift(previous, next);
+    previous = next;
   }
-  check(
-    phaseSteps === Math.floor(30 / CALM_WORKING_SPACESHIP_IDLE_TICKS_PER_PHASE),
-    `settled stars advanced ${phaseSteps} times in 30 ticks, not the slow idle cadence`,
-  );
 }
 
 // --- Freeze/resume across hide/show, including mid-drift and mid-warp -------------
@@ -4477,10 +4484,21 @@ check(
     edge.setWorking(false);
     check(saucerColumn(edgeWidget.render(44)) === 41, "an unpainted run cropped the idle saucer's track");
     edge.setWorking(true);
+    edge.tick();
+    check(edge.position() === 38, "the first warp tick wrapped against the previous idle track");
     edgeWidget.dispose();
     const widened = createCalmWorkingSpaceshipWidget(tui, edge);
     check(warpColumn(widened.render(50)) === 41, "an unpainted warp cropped the frozen column before a wider render");
     widened.dispose();
+
+    const landing = createCalmWorkingSpaceshipAnimation();
+    landing.setWorking(true);
+    landing.render(44);
+    for (let step = 0; step < 38 * 4; step += 1) landing.tick();
+    check(warpColumn(landing.render(44)) === 38, "warp did not reach its right edge");
+    landing.setWorking(false);
+    for (let step = 0; step < 4; step += 1) landing.tick();
+    check(saucerColumn(landing.render(44)) === 39, "the first eased move wrapped against the previous warp track");
     check(delays.length > 0 && delays.every((delay) => delay === 220), "a spaceship widget scheduled a non-220ms tick");
   } finally {
     globalThis.setInterval = realSetInterval;

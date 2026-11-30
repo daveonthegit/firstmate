@@ -781,6 +781,7 @@ else console.log(`event\t${d.event}`);
       cleared) rm -f "$(fm_backend_t3code_escalation_marker "$state" "$a")" ;;
       blocked)
         fm_transition_record "$a" "$b" "" blocked t3code
+        printf '\n'
         return 0
         ;;
       event) [ "$a" != none ] || sleep "$timeout" ;;

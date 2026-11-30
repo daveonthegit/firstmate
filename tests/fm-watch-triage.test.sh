@@ -789,25 +789,25 @@ test_signal_paths_checkpoint_between_workers() {
     # shellcheck disable=SC2034 # Read by the sourced watcher.
     TURNEND_CHURN_ABSORB_SECS=60
     # shellcheck disable=SC2329 # Runtime override called by the sourced watcher.
-    watcher_checkpoint() { printf 'x\n' >> "$count_file"; }
+    watcher_checkpoint() { printf 'checkpoint\n' >> "$count_file"; }
     # shellcheck disable=SC2329 # Runtime override called by the sourced watcher.
-    crew_is_provably_working() { return 0; }
+    crew_is_provably_working() { printf 'classify %s\n' "$1" >> "$count_file"; }
     signal_crew_provably_working "$state/a.status" "$state/b.status" \
       || fail "the signal classifier rejected provably working workers"
     : > "$state/a.turn-ended"; : > "$state/b.turn-ended"
     printf '%s' '00000000000000000000000000000000' > "$state/.hash-$(window_key sb:fm-a)"
     printf '%s' '11111111111111111111111111111111' > "$state/.hash-$(window_key sb:fm-b)"
     # shellcheck disable=SC2034,SC2329 # Runtime override called by the sourced watcher, which reads WATCHER_CAPTURE.
-    watcher_capture() { WATCHER_CAPTURE='new pane'; }
+    watcher_capture() { printf 'capture %s\n' "$2" >> "$count_file"; WATCHER_CAPTURE='new pane'; }
     # shellcheck disable=SC2329 # Runtime override called by the sourced watcher.
     wedge_episode_end() { return 0; }
     # shellcheck disable=SC2329 # Runtime override called by the sourced watcher.
-    crew_is_provably_working() { return 1; }
+    crew_is_provably_working() { printf 'classify %s\n' "$1" >> "$count_file"; return 1; }
     signal_turnend_panes_churned "$state/a.turn-ended" "$state/b.turn-ended" \
       || fail "the churn classifier rejected churning workers"
   ) || fail "signal checkpoint regression setup failed"
-  [ "$(wc -l < "$count_file" | tr -d ' ')" = 3 ] \
-    || fail "expected checkpoints between workers in each signal phase"
+  assert_equals $'classify a\ncheckpoint\nclassify b\nclassify a\ncheckpoint\nclassify b\ncapture sb:fm-a\ncheckpoint\ncapture sb:fm-b' \
+    "$(cat "$count_file")" "the classifier and capture phases must checkpoint between workers"
   pass "signal paths checkpoint between workers"
 }
 

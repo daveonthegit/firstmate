@@ -3616,18 +3616,36 @@ fm_capture_output_cleanup() {
 # watcher_cleanup stops one still in flight. Its own setup failures return 2,
 # which the event wait reads as an unusable event path (sleep the budget).
 watcher_waited() {  # <deadline-or-empty> <command...>
-  local deadline=$1 rc=0 pgid
+  local deadline=$1 rc=0 pgid remaining fifo
   shift
   fm_capture_output_cleanup
   WATCHER_CAPTURE=
   FM_CAPTURE_OUTPUT=$(mktemp "$STATE/.fm-capture-output.XXXXXX") || return 2
+  if [ -n "$deadline" ]; then
+    fifo="$WATCHER_WAIT_TMP/completion"
+    if ! mkfifo "$fifo" || ! exec 8<> "$fifo"; then
+      fm_capture_output_cleanup
+      return 2
+    fi
+  fi
   FM_CHECK_SIGNAL_PENDING=
   trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
   # The group's stderr is redirected before the fork: bash 3.2 on macOS can
   # print a harmless "child setpgid ... Operation not permitted" race from the
   # child before the command's own redirections apply.
   set -m
-  { "$@" < /dev/null > "$FM_CAPTURE_OUTPUT" & } 2>/dev/null
+  if [ -n "$deadline" ]; then
+    {
+      (
+        set +m
+        "$@" 8>&- || rc=$?
+        printf '\n' >&8
+        exit "$rc"
+      ) < /dev/null > "$FM_CAPTURE_OUTPUT" &
+    } 2>/dev/null
+  else
+    { "$@" < /dev/null > "$FM_CAPTURE_OUTPUT" & } 2>/dev/null
+  fi
   FM_ACTIVE_CHECK_PID=$!
   FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
   set +m
@@ -3638,25 +3656,28 @@ watcher_waited() {  # <deadline-or-empty> <command...>
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null)
   pgid=${pgid//[[:space:]]/}
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
+    [ -z "$deadline" ] || exec 8>&-
     fm_active_check_stop || true
     fm_capture_output_cleanup
     return 2
   fi
   if [ -n "$deadline" ]; then
-    while kill -0 "$FM_ACTIVE_CHECK_PID" 2>/dev/null; do
-      if [ "$SECONDS" -ge "$deadline" ]; then
-        rc=124
-        break
-      fi
-      command sleep 0.05
-    done
+    remaining=$((deadline - SECONDS))
+    if [ "$remaining" -le 0 ] || ! IFS= read -r -t "$remaining" -u 8 _; then
+      rc=124
+    fi
+    exec 8>&-
   fi
   if [ "$rc" -ne 124 ]; then
     wait "$FM_ACTIVE_CHECK_PID" || rc=$?
     FM_ACTIVE_CHECK_PID=
   fi
   fm_active_check_stop || { fm_capture_output_cleanup; return 2; }
-  { WATCHER_CAPTURE=$(< "$FM_CAPTURE_OUTPUT"); } 2>/dev/null || WATCHER_CAPTURE=
+  if [ -n "$deadline" ]; then
+    IFS= read -r -d '' WATCHER_CAPTURE < "$FM_CAPTURE_OUTPUT" || true
+  else
+    { WATCHER_CAPTURE=$(< "$FM_CAPTURE_OUTPUT"); } 2>/dev/null || WATCHER_CAPTURE=
+  fi
   fm_capture_output_cleanup
   return "$rc"
 }
@@ -3860,6 +3881,7 @@ watcher_native_wait() {
 
 event_wait_or_sleep() {
   local bound=$((WATCHER_CHECKPOINT_GRACE - 2)) deadline header key ok rec rc=0
+  local transition_shape=$'^[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*\t[^\t\r\n]+\t[^\t\r\n]*\t[^\t\r\n]*$'
   if [ "$bound" -le 0 ] || [ "$WATCHER_WAIT_RESERVE" -le 0 ]; then
     watcher_poll_sleep
     return
@@ -3868,8 +3890,11 @@ event_wait_or_sleep() {
   watcher_checkpoint "$((bound + 1))"
   deadline=$((SECONDS + bound))
   fm_wait_tmp_cleanup
-  WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX") || WATCHER_WAIT_TMP=
-  TMPDIR=${WATCHER_WAIT_TMP:-${TMPDIR:-/tmp}} \
+  if ! WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX"); then
+    watcher_poll_sleep
+    return
+  fi
+  TMPDIR=$WATCHER_WAIT_TMP \
     watcher_waited "$deadline" watcher_native_wait "$deadline" || rc=$?
   fm_wait_tmp_cleanup
 
@@ -3882,12 +3907,20 @@ event_wait_or_sleep() {
       _event_cap_key=$key
       _event_cap_ok=$ok
       ;;
+    *) ok=0 ;;
   esac
   case "$rc" in
-    0)
-      _event_cap_fails=0
+    0|124)
+      [ "$rc" -ne 0 ] || _event_cap_fails=0
       rec=${WATCHER_CAPTURE#*$'\n'}
-      [ "$rec" = "$WATCHER_CAPTURE" ] || handle_push_transition "${key%%:*}" "${key#*:}" "$rec"
+      if [ "$ok" = 1 ] && [[ "$rec" == *$'\n' ]]; then
+        rec=${rec%$'\n'}
+        if [[ "$rec" =~ $transition_shape ]] &&
+          [ "$(fm_transition_policy "$(fm_transition_to_status "$rec")")" = actionable ]; then
+          _event_cap_fails=0
+          handle_push_transition "${key%%:*}" "${key#*:}" "$rec"
+        fi
+      fi
       ;;
     2)
       # Event path unusable this cycle (connect/subscribe failure). Sleep the
@@ -3900,7 +3933,6 @@ event_wait_or_sleep() {
       watcher_poll_sleep
       ;;
     3) watcher_poll_sleep ;;
-    124) return 0 ;;
     *)
       # 1: a clean full-budget wait with no actionable edge - the reader already
       # blocked ~POLL, so just continue; the next cycle re-scans.
