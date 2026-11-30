@@ -20,12 +20,14 @@ mkdir -p "$STATE_DIR"
 # lock/loop, so only the functions load.
 export FM_STATE_OVERRIDE="$STATE_DIR"
 export FM_ROOT_OVERRIDE="$ROOT"
+export FM_POLL=8 FM_GUARD_GRACE=10 FM_WATCHER_STALE_GRACE=10
+unset FM_WATCHER_CHECKPOINT_SECS
 # Production modules are independently linted canonical roots. Keep this test's
 # ShellCheck context local while preserving its unchanged runtime source path.
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-watch.sh"
 
-# Overrides: capture wake reasons and neutralize real sleeps (POLL is 15s).
+# Overrides: capture wake reasons and neutralize real sleeps.
 WAKE_LOG="$TMP/wakes"
 SLEEP_LOG="$TMP/sleeps"
 wake() { printf '%s\n' "$1" >> "$WAKE_LOG"; return 0; }
@@ -184,5 +186,43 @@ event_wait_or_sleep   # disabled: sleeps without calling wait_transition
 WTN=$(wc -l < "$TMP/wtcalls" | tr -d '[:space:]')
 [ "$WTN" = 2 ] || fail "after EVENT_CAP_FAIL_MAX connect failures the event path must be disabled for the process (expected 2 wait_transition calls, got $WTN)"
 pass "event_wait_or_sleep: consecutive event-path failures disable the fast-path and revert to pure polling (fail-closed)"
+
+assert_terminal_wait_fits_grace() {
+  assert_equals 8 "$1" "the terminal wait should keep the requested eight-second poll"
+  [ $((SECONDS - WATCHER_BEAT_AT + 8)) -lt 10 ] || fail "the terminal wait can outlive the beacon"
+}
+
+sleep() {
+  assert_terminal_wait_fits_grace "$1"
+  printf 'sleep\n' >> "$SLEEP_LOG"
+}
+
+watcher_waited() {
+  assert_terminal_wait_fits_grace "$4"
+  printf 'native\n' >> "$SLEEP_LOG"
+  SECONDS=$((SECONDS + 8))
+  WATCHER_CAPTURE=''
+  return 2
+}
+
+reset_state
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals sleep "$(cat "$SLEEP_LOG")" "a plain poll must get a fresh enough beacon"
+
+fm_write_meta "$STATE_DIR/tk5.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
+fm_backend_events_capable() { return 1; }
+: > "$SLEEP_LOG"
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals sleep "$(cat "$SLEEP_LOG")" "an unsupported event path must get a fresh enough beacon"
+
+_event_cap_key=""
+fm_backend_events_capable() { return 0; }
+: > "$SLEEP_LOG"
+WATCHER_BEAT_AT=$((SECONDS - 4))
+event_wait_or_sleep
+assert_equals $'native\nsleep' "$(cat "$SLEEP_LOG")" "the native wait and fallback sleep need separate reservations"
+pass "event_wait_or_sleep reserves beacon grace at every blocking wait"
 
 echo "# fm-supervision-events.test.sh: all assertions passed"

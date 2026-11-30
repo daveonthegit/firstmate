@@ -144,7 +144,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
   let easeMovesRemaining = 0;
   let width: number | undefined;
   let renderedPosition = position;
-  let renderedSpan = span;
+  let renderedWidth = width;
   let renderedPhase = phase;
   let renderedTicks = ticks;
   let renderedNextMoveIn = nextMoveIn;
@@ -164,7 +164,7 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const commitRenderedState = (): void => {
     renderedPosition = position;
-    renderedSpan = span;
+    renderedWidth = width;
     renderedPhase = phase;
     renderedTicks = ticks;
     renderedNextMoveIn = nextMoveIn;
@@ -174,12 +174,17 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
 
   const restoreLastRenderedState = (): void => {
     position = renderedPosition;
-    span = renderedSpan;
     phase = renderedPhase;
     ticks = renderedTicks;
     nextMoveIn = renderedNextMoveIn;
     moveInterval = renderedMoveInterval;
     easeMovesRemaining = renderedEaseMovesRemaining;
+    if (renderedWidth === undefined) {
+      width = undefined;
+      span = 0;
+    } else {
+      applyWidth(renderedWidth);
+    }
   };
 
   /** One colored field run covering absolute columns [from, from + count). */
@@ -242,14 +247,14 @@ export function createCalmWorkingSpaceshipAnimation(): CalmWorkingSpaceshipAnima
       }
       working = active;
       if (active) {
-        easeMovesRemaining = 0;
+        renderedEaseMovesRemaining = easeMovesRemaining = 0;
       } else {
         // Settle: ease the pace from the cruise cadence back into the drift cadence.
         // The first eased move runs at the cruise pace, then each later move waits one
         // tick longer, so the transition is smooth, bounded, and never teleports.
-        easeMovesRemaining = CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES;
-        moveInterval = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
-        nextMoveIn = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
+        renderedEaseMovesRemaining = easeMovesRemaining = CALM_WORKING_SPACESHIP_SETTLE_EASE_MOVES;
+        renderedMoveInterval = moveInterval = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
+        renderedNextMoveIn = nextMoveIn = CALM_WORKING_SPACESHIP_TICKS_PER_MOVE;
       }
       // The track bound depends on the sprite the mode renders.
       if (width !== undefined) applyWidth(width);

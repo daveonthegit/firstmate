@@ -380,6 +380,19 @@ WATCHER_CHECKPOINT_LIMIT=$((WATCHER_CHECKPOINT_GRACE / 2))
 if [ "$WATCHER_CHECKPOINT_SECS" -gt "$WATCHER_CHECKPOINT_LIMIT" ]; then
   WATCHER_CHECKPOINT_SECS=$WATCHER_CHECKPOINT_LIMIT
 fi
+WATCHER_WAIT_SECS=$POLL
+watch_poll_whole=${POLL%%.*}
+case "$watch_poll_whole" in ''|*[!0-9]*) watch_poll_whole=0 ;; esac
+WATCHER_WAIT_RESERVE=$((10#$watch_poll_whole))
+case "$POLL" in *.*) WATCHER_WAIT_RESERVE=$((WATCHER_WAIT_RESERVE + 1)) ;; esac
+if [ "$WATCHER_WAIT_RESERVE" -ge "$WATCHER_CHECKPOINT_GRACE" ] && [ "$watch_poll_whole" -gt 0 ]; then
+  WATCHER_WAIT_RESERVE=$((WATCHER_CHECKPOINT_GRACE - 1))
+  WATCHER_WAIT_SECS=$WATCHER_WAIT_RESERVE
+  if [ "$WATCHER_WAIT_RESERVE" -lt 1 ]; then
+    WATCHER_WAIT_RESERVE=1
+    WATCHER_WAIT_SECS=0.5
+  fi
+fi
 WATCHER_BEAT_AT=$SECONDS
 watcher_beat_touch() {
   touch "$STATE/.last-watcher-beat"
@@ -389,8 +402,11 @@ watcher_beat_touch() {
 # Short cycles keep their cycle-top-only beacon writes. A command substitution
 # may touch without updating the parent's clock, causing one harmless extra touch.
 watcher_checkpoint() {
-  [ $((SECONDS - WATCHER_BEAT_AT)) -ge "$WATCHER_CHECKPOINT_SECS" ] || return 0
-  watcher_beat_touch
+  local age=$((SECONDS - WATCHER_BEAT_AT)) reserve=${1:-0}
+  if [ "$age" -ge "$WATCHER_CHECKPOINT_SECS" ] ||
+    { [ "$reserve" -gt 0 ] && [ $((age + reserve)) -ge "$WATCHER_CHECKPOINT_GRACE" ]; }; then
+    watcher_beat_touch
+  fi
 }
 HEARTBEAT=${FM_HEARTBEAT:-600}        # base seconds between heartbeat scans
 HEARTBEAT_MAX=${FM_HEARTBEAT_MAX:-7200}  # heartbeat backoff cap
@@ -3763,12 +3779,17 @@ heartbeat_scan_finds_actionable() {
 # bounded wait on the backend's native transition stream, so a crew going
 # `blocked` wakes the supervisor sub-second instead of after the stale-pane
 # wedge timer. For every other home - no push-capable window, backend not
-# capable, or the event path proven unreliable this process - it sleeps POLL,
-# byte-for-byte today's behavior. The poll loop above still runs every cycle, so
+# capable, or the event path proven unreliable this process - it sleeps for
+# the bounded poll interval. The poll loop above still runs every cycle, so
 # this only ever SHORTENS latency; it can never drop an escalation (the poll
 # loop is the permanent fail-closed backstop). This preserves the single live
 # supervision cycle: the reader is a short-lived subprocess of THIS watcher, not
-# a second watcher, so every guard/beacon/arm/turn-end mechanism is unchanged.
+# a second watcher, and each wait reserves its time against the beacon grace.
+watcher_poll_sleep() {
+  watcher_checkpoint "$WATCHER_WAIT_RESERVE"
+  sleep "$WATCHER_WAIT_SECS"
+}
+
 event_wait_or_sleep() {
   local w b session first_backend="" first_session="" rec rc
   local windows=() t3_windows=()
@@ -3803,7 +3824,7 @@ event_wait_or_sleep() {
   fi
 
   if [ "${#windows[@]}" -eq 0 ]; then
-    sleep "$POLL"
+    watcher_poll_sleep
     return
   fi
 
@@ -3819,7 +3840,7 @@ event_wait_or_sleep() {
     _event_cap_fails=0
   fi
   if [ "$_event_cap_ok" != 1 ]; then
-    sleep "$POLL"
+    watcher_poll_sleep
     return
   fi
 
@@ -3827,8 +3848,9 @@ event_wait_or_sleep() {
   # signal for all of it (watcher_waited).
   fm_wait_tmp_cleanup
   WATCHER_WAIT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-watch-wait.XXXXXX") || WATCHER_WAIT_TMP=
+  watcher_checkpoint "$WATCHER_WAIT_RESERVE"
   TMPDIR=${WATCHER_WAIT_TMP:-${TMPDIR:-/tmp}} FM_BACKEND_EVENTS_CAPABILITY_CONFIRMED=1 watcher_waited \
-    fm_backend_wait_transition "$first_backend" "$first_session" "$POLL" "$STATE" "${windows[@]}"
+    fm_backend_wait_transition "$first_backend" "$first_session" "$WATCHER_WAIT_SECS" "$STATE" "${windows[@]}"
   rc=$?
   rec=$WATCHER_CAPTURE
   fm_wait_tmp_cleanup
@@ -3843,7 +3865,7 @@ event_wait_or_sleep() {
       # pure polling for the rest of this watcher process.
       _event_cap_fails=$((_event_cap_fails + 1))
       [ "$_event_cap_fails" -ge "$EVENT_CAP_FAIL_MAX" ] && _event_cap_ok=0
-      sleep "$POLL"
+      watcher_poll_sleep
       ;;
     *)
       # 1: a clean full-budget wait with no actionable edge - the reader already

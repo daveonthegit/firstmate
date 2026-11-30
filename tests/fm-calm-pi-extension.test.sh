@@ -4448,6 +4448,35 @@ check(
       parked.position() === 0 && parked.starPhase() === 0,
       "unpainted ticks leaked into the frozen idle state",
     );
+
+    const switching = createCalmWorkingSpaceshipAnimation();
+    const inFlight = createCalmWorkingSpaceshipWidget(tui, switching);
+    switching.setWorking(true);
+    inFlight.render(44);
+    for (let step = 0; step < 8; step += 1) switching.tick();
+    inFlight.render(44);
+    const lastWarpColumn = switching.position();
+
+    switching.setWorking(false);
+    for (let step = 0; step < 6; step += 1) callbacks[callbacks.length - 1]();
+    inFlight.dispose();
+    const easing = createCalmWorkingSpaceshipWidget(tui, switching);
+    check(easing.render(44).length === 2, "hiding before the settle paint lost the resting pose");
+    check(switching.isGliding(), "hiding before the settle paint discarded the slowdown");
+    for (let step = 0; step < 3; step += 1) switching.tick();
+    check(switching.position() === lastWarpColumn, "unpainted easing ticks advanced the restored countdown");
+    switching.tick();
+    check(switching.position() === lastWarpColumn + 1, "the restored ease missed its first cruise-paced move");
+    easing.render(44);
+
+    switching.setWorking(true);
+    for (let step = 0; step < 8; step += 1) callbacks[callbacks.length - 1]();
+    easing.dispose();
+    check(!switching.isGliding(), "hiding before the warp paint restored the old easing state");
+    check(switching.position() === lastWarpColumn + 1, "unpainted warp ticks moved the frozen spaceship");
+    const warping = createCalmWorkingSpaceshipWidget(tui, switching);
+    check(warping.render(44).length === 1, "hiding before the warp paint lost the working pose");
+    warping.dispose();
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;

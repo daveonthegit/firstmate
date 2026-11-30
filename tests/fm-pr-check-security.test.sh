@@ -926,9 +926,10 @@ test_scan_records_a_pr_reported_in_a_done_line() {
   dir=$(make_case scan-records-reported-pr)
   state="$dir/home/state"
   write_task_meta "$dir" task-a
+  awk 'BEGIN { for (i = 0; i < 100000; i++) print "working: earlier history" }' > "$state/task-a.status"
   printf '%s\n' \
     'working [at=1]: rebasing the PR branch' \
-    'done [at=2]: PR https://github.com/o/r/pull/7 checks green' > "$state/task-a.status"
+    'done [at=2]: PR https://github.com/o/r/pull/7 checks green' >> "$state/task-a.status"
   write_task_meta "$dir" task-prose
   printf '%s\n' 'done [at=2]: opened https://github.com/o/r/pull/8' > "$state/task-prose.status"
   fm_write_meta "$state/task-scout.meta" 'window=firstmate:fm-task-scout' 'endpoint_task_id=task-scout' \
@@ -938,7 +939,7 @@ test_scan_records_a_pr_reported_in_a_done_line() {
   printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/12 checks green' > "$state/task-held.status"
   cp "$state/task-held.meta" "$dir/held.before"
 
-  out=$(run_check_entry "$dir" scan 2> "$dir/stderr") || fail "the scan failed: $(cat "$dir/stderr")"
+  out=$(FM_CHECK_TIMEOUT=15 run_check_entry "$dir" scan 2> "$dir/stderr") || fail "the scan failed: $(cat "$dir/stderr")"
   [ -z "$out" ] || fail "a scan that recorded everything printed: $out"
   grep -qxF 'pr=https://github.com/o/r/pull/7' "$state/task-a.meta" \
     || fail "the PR named in a done line was not recorded"
@@ -1194,10 +1195,13 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   dir=$(make_case scan-paused-same-pr)
   state="$dir/home/state"
   write_task_meta "$dir" task-same
-  printf '%s\n' \
-    'done [at=2]: PR https://github.com/o/r/pull/7 checks green' \
-    'paused [at=2]: waiting for review on PR https://github.com/o/r/pull/7 until 2026-12-01T00:00Z' \
-    'paused [at=93]: still waiting on https://github.com/o/r/pull/7 until 2026-12-02T00:00Z' > "$state/task-same.status"
+  {
+    printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green'
+    awk 'BEGIN { for (i = 0; i < 250; i++) print "Additional review context." }'
+    printf '%s\n' \
+      'paused [at=2]: waiting for review on PR https://github.com/o/r/pull/7 until 2026-12-01T00:00Z' \
+      'paused [at=93]: still waiting on [this PR](<https://github.com/o/r/pull/7> "review") until 2026-12-02T00:00Z'
+  } > "$state/task-same.status"
   write_task_meta "$dir" task-other
   printf '%s\n' \
     'done [at=2]: PR https://github.com/o/r/pull/8 checks green' \
@@ -1214,7 +1218,7 @@ test_scan_reads_the_ready_line_past_a_wait_on_the_same_pr() {
   write_task_meta "$dir" task-other-punct
   printf '%s\n' \
     'done [at=2]: PR https://github.com/o/r/pull/14 checks green' \
-    'paused [at=3]: https://github.com/o/r/pull/14 waits on https://github.com/o/r/pull/15, until 2026-12-01T00:00Z' > "$state/task-other-punct.status"
+    'paused [at=3]: https://github.com/o/r/pull/14 waits on [the replacement](https://github.com/o/r/pull/15), until 2026-12-01T00:00Z' > "$state/task-other-punct.status"
   write_task_meta "$dir" task-working
   printf '%s\n' \
     'done [at=2]: PR https://github.com/o/r/pull/12 checks green' \
@@ -1374,31 +1378,40 @@ test_scan_does_not_replace_a_pr_whose_merge_is_being_recorded() {
   pass "a merge record holding its lock blocks the scan from replacing that PR"
 }
 
-test_scan_keeps_the_watch_when_replacement_status_changes_during_reads() {
-  local dir state before scan_pid
-  dir=$(make_case scan-status-race)
-  state="$dir/home/state"
-  write_task_meta "$dir"
-  printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green' > "$state/task-a.status"
-  run_check_entry "$dir" scan >/dev/null 2>"$dir/stderr" || fail "the first scan failed: $(cat "$dir/stderr")"
-  printf '%s\n' 'done [at=3]: PR https://github.com/o/r/pull/8 checks green' >> "$state/task-a.status"
-  before=$(poll_artifact_snapshot "$state" task-a)
+test_scan_keeps_registration_unchanged_when_status_is_withdrawn() {
+  local operation dir state before scan_pid
+  for operation in register repair replace; do
+    dir=$(make_case "scan-status-race-$operation")
+    state="$dir/home/state"
+    write_task_meta "$dir"
+    case "$operation" in
+      repair) printf '%s\n' 'pr=https://github.com/o/r/pull/8' >> "$state/task-a.meta" ;;
+      replace)
+        printf '%s\n' 'done [at=2]: PR https://github.com/o/r/pull/7 checks green' > "$state/task-a.status"
+        run_check_entry "$dir" scan >/dev/null 2>"$dir/stderr" || fail "the first scan failed: $(cat "$dir/stderr")"
+        fm_pr_poll_artifacts_valid "$state" task-a "$POLL" || fail "the original PR has no poll"
+        ;;
+    esac
+    printf '%s\n' 'done [at=3]: PR https://github.com/o/r/pull/8 checks green' \
+      'paused [at=4]: waiting for review on https://github.com/o/r/pull/8' >> "$state/task-a.status"
+    before=$(poll_artifact_snapshot "$state" task-a)
 
-  FM_CHECK_TIMEOUT=60 FM_TEST_GH_SLOW_URL=pull/8 FM_TEST_GH_SLOW_SECONDS=3 \
-    run_check_entry "$dir" scan >/dev/null 2>"$dir/stderr" &
-  scan_pid=$!
-  for _ in $(seq 100); do
-    grep -q 'pull/8' "$dir/gh.log" 2>/dev/null && break
-    kill -0 "$scan_pid" 2>/dev/null || fail "the scan exited before reading pull/8: $(cat "$dir/stderr")"
-    sleep 0.1
+    FM_CHECK_TIMEOUT=60 FM_TEST_GH_SLOW_URL=pull/8 FM_TEST_GH_SLOW_SECONDS=3 \
+      run_check_entry "$dir" scan >/dev/null 2>"$dir/stderr" &
+    scan_pid=$!
+    for _ in $(seq 100); do
+      grep -q 'pull/8' "$dir/gh.log" 2>/dev/null && break
+      kill -0 "$scan_pid" 2>/dev/null || fail "the scan exited before reading pull/8: $(cat "$dir/stderr")"
+      sleep 0.1
+    done
+    grep -q 'pull/8' "$dir/gh.log" || fail "the scan never started reading pull/8"
+    printf '%s\n' 'working: fixing review notes' >> "$state/task-a.status"
+    wait "$scan_pid" || fail "the scan failed: $(cat "$dir/stderr")"
+
+    [ "$(poll_artifact_snapshot "$state" task-a)" = "$before" ] \
+      || fail "a withdrawn ready report changed task metadata or its poll during $operation"
   done
-  grep -q 'pull/8' "$dir/gh.log" || fail "the scan never started reading pull/8"
-  printf '%s\n' 'working: replacement withdrawn' >> "$state/task-a.status"
-  wait "$scan_pid" || fail "the scan failed: $(cat "$dir/stderr")"
-
-  grep -qxF 'pr=https://github.com/o/r/pull/7' "$state/task-a.meta" || fail "a withdrawn replacement changed pr="
-  [ "$(poll_artifact_snapshot "$state" task-a)" = "$before" ] || fail "a withdrawn replacement changed the pull/7 poll"
-  pass "a scan keeps the recorded PR when its ready status is withdrawn during forge reads"
+  pass "a scan leaves registration unchanged when readiness is withdrawn during forge reads"
 }
 
 # A refused replacement keeps the current watch and reports the refusal, and a
@@ -5794,7 +5807,7 @@ test_scan_failed_replacement_restores_previous_watch
 test_scan_keeps_a_recorded_pr_the_log_never_named
 test_scan_does_not_replace_a_merged_pr
 test_scan_does_not_replace_a_pr_whose_merge_is_being_recorded
-test_scan_keeps_the_watch_when_replacement_status_changes_during_reads
+test_scan_keeps_registration_unchanged_when_status_is_withdrawn
 test_scan_replacement_keeps_the_watch_it_cannot_take_over
 test_scan_reports_a_timed_out_registration_once_and_retries
 test_scan_keeps_a_notice_owed_until_its_wake_is_queued

@@ -99,9 +99,8 @@ DEGRADED_WATCH_ENABLED=0
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
-pr_check_reported_url() (  # <status-file>
-  local line verb ready='' url wait word edge named words waits=() annotations legacy_re
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || exit 1
+pr_check_fold_reported_url() {
+  local line verb ready='' decisive=0 url wait word edge named words waits=() annotations legacy_re
   fm_status_crew_annotation_pattern annotations
   legacy_re="^[[:space:]]*(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})"
   while IFS= read -r line || [ -n "$line" ]; do
@@ -109,40 +108,48 @@ pr_check_reported_url() (  # <status-file>
     _fm_status_line_is_event "$line" "$legacy_re" || continue
     status_line_verb "$line" verb
     case "$verb" in
-      done) ready=$line; waits=() ;;
+      done) ready=$line; waits=(); decisive=1 ;;
       "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}")
         if [ -n "$ready" ]; then
           status_line_note "$line" wait
           waits+=("$wait")
         fi
         ;;
-      *) ready=''; waits=() ;;
+      *) ready=''; waits=(); decisive=1 ;;
     esac
-  done < "$1"
-  [ -n "$ready" ] || exit 1
-  url=$(fm_dod_ready_note_url "$(status_line_note "$ready")") || exit 1
-  fm_pr_url_parse "$url" || exit 1
+  done
+  [ "$decisive" = 1 ] || return 2
+  [ -n "$ready" ] || return 1
+  url=$(fm_dod_ready_note_url "$(status_line_note "$ready")") || return 1
+  fm_pr_url_parse "$url" || return 1
   url=$FM_PR_URL
   # A later wait keeps the ready report only when every PR it names is this one.
   if [ -n "${waits[0]+x}" ]; then
     for wait in "${waits[@]}"; do
-      [ -n "$wait" ] || exit 1
       named=0
-      read -r -a words <<< "$wait"
+      read -r -a words <<< "$(printf '%s\n' "$wait" | tr '()[]<>"\047\140,;!?' ' ')" || return 1
+      [ -n "${words[0]+x}" ] || return 1
       for word in "${words[@]}"; do
         word=${word%%#*}
-        edge=${word%%[!\(\[\<\"\']*}
-        word=${word#"$edge"}
-        edge=${word##*[!.,\;:\!?\)\]\>\"\']}
+        edge=${word##*[!.:]}
         word=${word%"$edge"}
         fm_pr_url_parse "$word" || continue
-        [ "$FM_PR_URL" = "$url" ] || exit 1
+        [ "$FM_PR_URL" = "$url" ] || return 1
         named=1
       done
-      [ "$named" = 1 ] || exit 1
+      [ "$named" = 1 ] || return 1
     done
   fi
   printf '%s\n' "$url"
+}
+
+pr_check_reported_url() (  # <status-file>
+  local rc=0
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || exit 1
+  set -o pipefail
+  tail -n "$FM_CLASSIFY_EVENT_WINDOW_LINES" "$1" | pr_check_fold_reported_url || rc=$?
+  [ "$rc" = 2 ] || exit "$rc"
+  pr_check_fold_reported_url < "$1"
 )
 
 pr_check_rotate() {  # <last-id>: start the lines on stdin just after the line for last-id, wrapping
@@ -509,10 +516,6 @@ if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
     fm_lock_acquire_wait "$MERGE_NOTICE_LOCK"
     MERGE_NOTICE_LOCK_HELD=1
     pr_check_pr_retired "$ID" "$RECORDED_PR" && exit 0
-    if [ "$RECORDED_PR" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ]; then
-      reported=$(pr_check_reported_url "$STATE/$ID.status") || exit 0
-      [ "$reported" = "$URL" ] || exit 0
-    fi
   fi
   [ -z "$RECORDED_PR" ] || [ "$RECORDED_PR" = "$URL" ] \
     || [ "$RECORDED_PR" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ] || exit 0
@@ -536,6 +539,14 @@ fm_pr_metadata_identity_parse "$META_TMP" || exit 1
   && [ "$FM_PR_META_HOST" = "$HOST" ] && [ "$FM_PR_META_PATH" = "$PROJECT_PATH" ] \
   && [ "$FM_PR_META_NUMBER" = "$NUMBER" ] || exit 1
 fm_pr_regular_destination_on_device_or_absent "$META" "$STATE_DEVICE" || exit 1
+
+PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
+fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
+PR_POLL_PUBLISH_LOCK_HELD=1
+if [ "${FM_PR_CHECK_SCAN:-}" = 1 ]; then
+  reported=$(pr_check_reported_url "$STATE/$ID.status") || exit 0
+  [ "$reported" = "$URL" ] || exit 0
+fi
 
 # Keep the current registration recoverable until all replacement files commit.
 if [ "${FM_PR_CHECK_MERGE:-}" != 1 ] && { [ "$DEGRADED_WATCH_ENABLED" = 1 ] || { [ "${FM_PR_CHECK_SCAN:-}" = 1 ] && [ "${RECORDED_PR:-}" = "${FM_PR_CHECK_SCAN_REPLACES:-}" ] && [ -n "${RECORDED_PR:-}" ]; }; }; then
@@ -580,9 +591,6 @@ if [ "$MERGE_NOTICE_LOCK_HELD" = 1 ]; then
   MERGE_NOTICE_LOCK_HELD=0
 fi
 
-PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
-fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
-PR_POLL_PUBLISH_LOCK_HELD=1
 if [ -n "${BASELINE_BACKUP:-}" ]; then
   for artifact in "$STATE/$ID.check.sh" "$STATE/$ID.pr-poll" "$STATE/$ID.pr-poll-registration"; do
     [ -e "$artifact" ] || [ -L "$artifact" ] || continue

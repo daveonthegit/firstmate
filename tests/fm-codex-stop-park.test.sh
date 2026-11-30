@@ -181,7 +181,7 @@ test_unconfigured_home_keeps_the_foreground_checkpoint() {
     "the session start must receive the native payload unchanged"
   assert_equals "" "$(cat "$home/sessionstart-park-session")" \
     "a home without the opt-in must not select the park for its session start"
-  assert_contains "$out" "capable=1" "a home without the opt-in must not report a capable park: $out"
+  grep -qxF 'capable=1' <<< "$out" || fail "a home without the opt-in must not report a capable park: $out"
   assert_contains "$out" "stop=0" "the asynchronous Stop hook must exit at once without the opt-in: $out"
   assert_equals 0 "$(arm_count "$home")" "a home without the opt-in must not arm a park"
   assert_absent "$home/state/.codex-park.lock" "a home without the opt-in must not take the park claim"
@@ -189,7 +189,7 @@ test_unconfigured_home_keeps_the_foreground_checkpoint() {
   assert_contains "$out" "guard=0" "the synchronous guard must defer to the turn-end guard without the opt-in: $out"
   assert_equals ran "$(cat "$home/turnend-guard-ran" 2>/dev/null)" "the turn-end guard must run exactly once"
   assert_absent "$home/state/.codex-park-fallback" "a home without the opt-in must not latch a fallback"
-  assert_contains "$out" "opted-in-capable=0" "the same session must be capable once opted in, or the gate is untested: $out"
+  grep -qxF 'opted-in-capable=0' <<< "$out" || fail "the same session must be capable once opted in: $out"
   pass "an unconfigured home keeps the foreground checkpoint and every park hook is inert"
 }
 
@@ -205,23 +205,26 @@ test_version_gate_selects_supported_numeric_releases() {
     out=$(under_codex "$home" '
       printf "%s" "{\"session_id\":\"$SESSION_ID\",\"transcript_path\":\"$FM_HOME/transcript.jsonl\"}" \
         | "$PARK" --session-start; echo "session-start=$?"
+      if [ -f "$FM_HOME/state/.codex-park-session" ]; then
+        cp "$FM_HOME/state/.codex-park-session" "$FM_HOME/native-park-receipt"
+      fi
       "$PARK" --capable; echo "capable=$?"
       '"$REGISTER"'
       "$PARK" --capable; echo "registered-capable=$?"
     ' FM_FAKE_CODEX_OUTPUT="codex-cli $version" 2>&1)
-    assert_contains "$out" "session-start=0" "session start under codex-cli $version: $out"
+    grep -qxF 'session-start=0' <<< "$out" || fail "session start under codex-cli $version: $out"
+    grep -qxF "capable=$expected" <<< "$out" || fail "native capability under codex-cli $version: $out"
+    grep -qxF "registered-capable=$expected" <<< "$out" || fail "seeded capability under codex-cli $version: $out"
     if [ "$expected" = 0 ]; then
-      assert_equals "$SESSION_ID" "$(sed -n 1p "$home/state/.codex-park-session" 2>/dev/null)" \
+      assert_equals "$(printf '%s\n%s\n' "$SESSION_ID" "$(cat "$home/state/.lock")")" \
+        "$(cat "$home/native-park-receipt" 2>/dev/null)" \
         "the supported CLI's native session start must register the session"
       assert_equals "$SESSION_ID" "$(cat "$home/sessionstart-park-session")" \
         "the supported CLI's session start must select the park"
-      assert_contains "$out" "capable=0" "a supported session must be capable: $out"
-      assert_contains "$out" "registered-capable=0" "a registered supported session must be capable: $out"
     else
+      assert_absent "$home/native-park-receipt" "an unsupported CLI must not register a native receipt"
       assert_equals "" "$(cat "$home/sessionstart-park-session")" \
         "an unsupported CLI's session start must not select the park"
-      assert_contains "$out" "capable=1" "an unsupported CLI must not be capable: $out"
-      assert_contains "$out" "registered-capable=1" "an unsupported CLI must not be capable even when registered: $out"
     fi
   done
   for version in 'Codex 0.166.0' 'codex-cli v0.166.0' 'codex-cli 0.166.0 extra' $'codex-cli 0.166.0\nwarning' ''; do
@@ -229,12 +232,12 @@ test_version_gate_selects_supported_numeric_releases() {
     case_id=$((case_id + 1))
     out=$(under_codex "$home" "$REGISTER"'"$PARK" --capable; echo "capable=$?"' \
       FM_FAKE_CODEX_OUTPUT="$version" 2>&1)
-    assert_contains "$out" "capable=1" "malformed output must fail closed: $out"
+    grep -qxF 'capable=1' <<< "$out" || fail "malformed output must fail closed: $out"
   done
   home=$(make_home failed-version opted-in)
   out=$(under_codex "$home" "$REGISTER"'"$PARK" --capable; echo "capable=$?"' \
     FM_FAKE_CODEX_VERSION_RC=1 2>&1)
-  assert_contains "$out" "capable=1" "a failed version command must fail closed: $out"
+  grep -qxF 'capable=1' <<< "$out" || fail "a failed version command must fail closed: $out"
   pass "the park admits numeric releases >=0.163.0 and fails closed on other version output"
 }
 
