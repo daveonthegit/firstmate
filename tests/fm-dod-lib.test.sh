@@ -627,6 +627,12 @@ test_pr_based_dod_draft_check_uses_gh_axi() {
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
     assert_grep 'confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`' "$out" \
       "$mode: DoD must read the draft state through gh-axi"
+    if [ "$mode" = no-mistakes ]; then
+      assert_grep 'After /no-mistakes reports CI green' "$out" \
+        "$mode: automatic delivery must wait for the pipeline's CI verdict"
+      assert_no_grep 'gh-axi pr view <number> --full' "$out" \
+        "$mode: the draft check does not need to read the full PR body"
+    fi
   done
   pass "PR-based DoD draft check uses gh-axi"
 }

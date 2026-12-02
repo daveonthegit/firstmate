@@ -272,13 +272,11 @@ test_forge_selection_renders_correct_cli() {
     "a no-mistakes --forge forgejo brief must render the tea Rule 3 line"
   grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
     || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
-  assert_grep "find the sole login whose bare hostname matches the URL host" "$brief" \
-    "a no-mistakes --forge forgejo brief must require a unique host match"
-  assert_grep "If zero or multiple logins match, stop" "$brief" \
-    "a no-mistakes --forge forgejo brief must stop on ambiguous credentials"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep 'Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`' "$brief" \
-    "a no-mistakes --forge forgejo DOD must read the draft state from the URL's host and repository"
+  assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
+    "a no-mistakes --forge forgejo DOD must read the draft state through tea"
+  assert_no_grep 'to update its description' "$brief" \
+    "a no-mistakes --forge forgejo brief must leave body publication to the pipeline"
   assert_no_grep 'gh-axi pr view' "$brief" \
     "a no-mistakes --forge forgejo DOD must not send the worker to gh-axi for the draft read-back"
   assert_no_grep 'gh-axi pr ready' "$brief" \
@@ -575,22 +573,18 @@ test_pr_based_dod_requires_merge_risk() {
           "$variant: the first PR body must include merge risk"
         ;;
       no-mistakes:manual)
-        assert_grep "gh-axi pr create --title '<title>' --body-file <path>" "$brief" \
+        assert_grep 'using the prepared PR body' "$brief" \
           "$variant: create must submit the prepared body containing merge risk"
         ;;
     esac
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  assert_grep 'gh-axi pr edit <number> --body-file <path>' "$brief" \
-    "no-mistakes: the worker must update the pipeline-written GitHub PR body"
-  assert_grep "glab mr update <number> --description \"\$(cat \"\$body_file\")\"" "$brief" \
-    "no-mistakes: the worker must update the pipeline-written GitLab MR description"
-  assert_grep 'When the drive call returns at the CI-ready point' "$brief" \
-    "no-mistakes: PR body work must begin at the CI-ready return"
-  assert_grep 'Read the full body fresh at that return' "$brief" \
-    "no-mistakes: the worker must use the body after any CI repair"
-  assert_grep 'in one body edit before reporting done' "$brief" \
-    "no-mistakes: the body guidance must call for a single edit before done"
+  assert_grep 'when the pipeline creates or refreshes the PR body' "$brief" \
+    "no-mistakes: merge risk belongs in the pipeline-written body"
+  assert_no_grep 'gh-axi pr edit' "$brief" \
+    "no-mistakes: the worker must not edit the automatic GitHub PR body"
+  assert_no_grep 'glab mr update' "$brief" \
+    "no-mistakes: the worker must not edit the automatic GitLab MR description"
   assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
     "no-mistakes: the standard CI-green report must remain the completion signal"
   assert_no_grep '[key=nm-merge-risk-' "$brief" \
