@@ -328,15 +328,18 @@ fi
 # the --yes ban is the delivery hole this file used to leave open.
 INSTRUCTIONS="$DATA/$ID/ship-instructions.md"
 SCOUT_GATES=$(fm_brief_gates "$SCOUT_BRIEF") || exit 1
+SCOUT_CONTRACT=$(fm_brief_contract "$SCOUT_BRIEF") || exit 1
 PROMOTION_GATE_RULE=
-if [ -n "$SCOUT_GATES" ]; then
-  if [ "$MODE" = no-mistakes ]; then
-    PROMOTION_GATE_RULE='The no-mistakes pipeline replaces the scout completion gates for this ship.'
-  else
-    PROMOTION_GATE_RULE='Rerun and pass all Completion gates from the task brief against the final ship work before reporting done, even if they passed during the scout.'
-  fi
-  umask 077
+if [ "$MODE" = no-mistakes ]; then
+  [ -z "$SCOUT_GATES$SCOUT_CONTRACT" ] ||
+    PROMOTION_GATE_RULE='The no-mistakes pipeline replaces the scout completion gates and completion contract for this ship.'
+else
+  [ -z "$SCOUT_CONTRACT" ] ||
+    PROMOTION_GATE_RULE='Check the final ship work against the Completion contract from the task brief before reporting done.'
+  [ -z "$SCOUT_GATES" ] ||
+    PROMOTION_GATE_RULE="${PROMOTION_GATE_RULE:+$PROMOTION_GATE_RULE }Rerun and pass all Completion gates from the task brief against the final ship work before reporting done, even if they passed during the scout."
 fi
+[ -z "$SCOUT_GATES$SCOUT_CONTRACT" ] || umask 077
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -408,7 +411,7 @@ BRIEF_FENCE_CLOSE=$(fm_brief_heading_parse "$SCOUT_BRIEF" '' fence-close) || {
 BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
 {
   if [ "$MODE" = no-mistakes ]; then
-    fm_brief_without_gates "$SCOUT_BRIEF"
+    fm_brief_without_completion "$SCOUT_BRIEF"
   else
     cat "$SCOUT_BRIEF"
   fi &&

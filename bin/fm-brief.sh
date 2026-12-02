@@ -478,7 +478,14 @@ BRANCH="$BRANCH_PREFIX$ID"
 # Completion gates are opt-in deterministic checks for the deliveries that have
 # no validation pipeline of their own (bin/fm-brief-gates-lib.sh).
 if [ "${FM_BRIEF_REPLAY_GATES:-0}" = 1 ]; then
-  while IFS= read -r gate || [ -n "$gate" ]; do GATES+=("$gate"); done
+  IFS= read -r -d '' replay_gates || true
+  replay_contract=$(cat)
+  if [ -n "$replay_gates" ]; then
+    while IFS= read -r gate; do GATES+=("$gate"); done <<<"$replay_gates"
+  fi
+  if [ -n "$replay_contract" ]; then
+    while IFS= read -r field; do CONTRACT_ARGS+=("$field"); done <<<"$replay_contract"
+  fi
 fi
 for opt in gate contract; do
   if [ "$opt" = gate ]; then count=${#GATES[@]}; else count=${#CONTRACT_ARGS[@]}; fi
@@ -771,8 +778,8 @@ GATES_SECTION=$(fm_contract_section)
 [ -z "$GATES_SECTION" ] || GATES_SECTION+=$'\n\n'
 if [ "${#ALL_GATES[@]}" -gt 0 ]; then
   GATES_SECTION+=$(fm_gate_section "${ALL_GATES[@]}")$'\n\n'
-  umask 077
 fi
+[ -z "$GATES_SECTION" ] || umask 077
 if [ "$JOURNAL_FORCED" = 1 ] || FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-vault.sh" path >/dev/null 2>&1; then
   SCOUT_WRITES="the report, the status file below, and the work-journal file named under Work journal"
   IFS= read -r -d '' JOURNAL_SECTION <<EOF || true

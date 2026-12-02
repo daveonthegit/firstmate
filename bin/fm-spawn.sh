@@ -90,12 +90,12 @@
 #   plants the copy at the carried commit (bin/fm-remote-worker-control.sh).
 #   --host <worker-host-id> places a fresh ship or scout on a worker host named
 #   in data/worker-hosts.md instead of launching it here (docs/remote-workers.md).
-#   The brief's `# Task` body and completion gates cross over on stdin. The
+#   The brief's `# Task` body, completion gates, and completion contract
+#   cross over on stdin. The
 #   flags that shape the host's scaffold include the delivery flags above,
 #   the brief's recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
-#   isolation contract, --journal when it has a Work journal section, one
-#   --contract per Completion contract field, and any
+#   isolation contract, --journal when it has a Work journal section, and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
 #   re-validates that brief against its own project registry, capacity, and
 #   backend; here only the brief's Task, Delivery contract, Ship branch, Base
@@ -2006,7 +2006,7 @@ spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
   local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
-  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp gates=
+  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp gates= contract=
   local -a host_args
   [ "${#POS[@]}" -ge 2 ] && [ "${#POS[@]}" -le 3 ] || {
     echo "error: --host takes <task-id> <project> [harness]" >&2
@@ -2135,11 +2135,8 @@ spawn_worker_host() {
   # The host renders exactly this brief's completion gates, never its own preset.
   if [ "$KIND" = scout ] || [ "$MODE" != no-mistakes ]; then
     gates=$(fm_brief_gates "$brief") || exit 1
-    [ -z "$gates" ] || host_args+=(--brief-payload)
-    value=$(fm_brief_contract "$brief") || exit 1
-    if [ -n "$value" ]; then
-      while IFS= read -r key; do host_args+=(--contract "$key"); done <<<"$value"
-    fi
+    contract=$(fm_brief_contract "$brief") || exit 1
+    [ -z "$gates$contract" ] || host_args+=(--brief-payload)
   fi
   [ -z "$harness" ] || host_args+=(--harness "$harness")
   [ -z "$MODEL" ] || host_args+=(--model "$MODEL")
@@ -2224,7 +2221,7 @@ spawn_worker_host() {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! { fm_brief_heading_body "$brief" "# Task" && { [ -z "$gates" ] || printf '\0%s\0' "$gates"; }; } > "$body_file"; then
+  if ! { fm_brief_heading_body "$brief" "# Task" && { [ -z "$gates$contract" ] || printf '\0%s\0%s\0' "$gates" "$contract"; }; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
@@ -5393,13 +5390,14 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   BRIEF="$DATA/$ID/launch-brief.md"
   BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
   LAUNCH_GATES=$(fm_brief_gates "$SOURCE_BRIEF") || exit 1
+  LAUNCH_CONTRACT=$(fm_brief_contract "$SOURCE_BRIEF") || exit 1
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
-      if [ -n "$LAUNCH_GATES" ]; then
-        printf '%s\n' "$FM_GATE_HEADING" &&
-          printf 'Read the Completion gates section in `%s` and follow it before reporting done.\n\n' "$SOURCE_BRIEF" &&
-          fm_brief_without_gates "$SOURCE_BRIEF"
+      if [ -n "$LAUNCH_GATES$LAUNCH_CONTRACT" ]; then
+        { [ -z "$LAUNCH_CONTRACT" ] || printf '%s\nRead the Completion contract section in `%s` and follow it before reporting done.\n\n' "$FM_CONTRACT_HEADING" "$SOURCE_BRIEF"; } &&
+          { [ -z "$LAUNCH_GATES" ] || printf '%s\nRead the Completion gates section in `%s` and follow it before reporting done.\n\n' "$FM_GATE_HEADING" "$SOURCE_BRIEF"; } &&
+          fm_brief_without_completion "$SOURCE_BRIEF"
       else
         cat "$SOURCE_BRIEF"
       fi &&

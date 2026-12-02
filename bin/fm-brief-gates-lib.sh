@@ -21,6 +21,8 @@
 # single-line fields given as repeatable `--contract <field>=<text>`: outcome,
 # verification, constraints, boundaries, and stop_when. A brief without any
 # field has no section. This file renders the section and reads it back.
+# Contract text is as private as gate text: it crosses to a worker host only
+# on stdin and stays out of the adapter launch prompt.
 #
 # Preset: the optional local, gitignored config/brief-gates/<repo-name> file
 # holds one gate per line, preserving surrounding whitespace; blank lines and
@@ -125,8 +127,14 @@ fm_brief_gates() {  # <brief>
   fi
 }
 
-fm_brief_without_gates() {  # <brief>
-  fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO"
+# Print a brief without its `# Completion gates` and `# Completion contract`
+# sections.
+fm_brief_without_completion() {  # <brief>
+  (
+    set -o pipefail
+    fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO" |
+      fm_brief_heading_parse - "$FM_CONTRACT_HEADING" omit "$FM_CONTRACT_INTRO"
+  )
 }
 
 # Set one FM_CONTRACT field from <field>=<text>. A field already set is an

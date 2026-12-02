@@ -2088,7 +2088,9 @@ The same briefs can also carry an opt-in completion contract: repeatable `--cont
 The five fields are `outcome`, `verification`, `constraints`, `boundaries`, and `stop_when`; each value is one nonblank line, and a brief given no field has no contract section.
 The worker reports `done:` only when every given field holds for its final work, and once the `stop_when` condition is met it stops working.
 `--contract` is refused on no-mistakes ships and secondmate charters, like `--gate`.
-A continuation keeps the source brief's contract fields unless the same field is given again, and worker-host placement forwards each field as a `--contract` flag.
+Contract text is treated as privately as gate commands: the launch brief carries only a pointer to the section in `brief.md`, and worker-host placement sends the fields on stdin with the gates.
+A continuation keeps the source brief's contract fields unless the same field is given again.
+Direct-PR and local-only promotions keep the scout's contract for the final ship work, while no-mistakes promotion drops it from the relaunch brief along with the gates.
 When filling `# Task`, replace the placeholder lines in their named subsections and close any Markdown fence before the generated scaffold sections.
 
 [`fm-brief-gates-lib.sh`](../bin/fm-brief-gates-lib.sh) owns gate command and contract field validation and how both sections are rendered and read back.

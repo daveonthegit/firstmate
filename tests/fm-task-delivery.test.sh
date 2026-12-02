@@ -289,7 +289,8 @@ test_promotion_applies_completion_gate_policy() {
   mkdir -p "$home/state" "$home/config"
   for mode in direct-PR local-only no-mistakes; do
     id="gated-${mode%%-*}"
-    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" proj --scout --gate "$command" >/dev/null || fail "scaffolding gated scout failed"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" proj --scout --gate "$command" \
+      --contract 'stop_when=the first draft exists' >/dev/null || fail "scaffolding gated scout failed"
     brief="$home/data/$id/brief.md"
     instructions="$home/data/$id/ship-instructions.md"
     fill_brief_subsections "$brief" 'Exercise gate promotion.' 'Check the existing README.'
@@ -297,9 +298,12 @@ test_promotion_applies_completion_gate_policy() {
     out=$(FM_HOME="$home" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) || fail "gated promotion to $mode failed: $out"
     if [ "$mode" = no-mistakes ]; then
       assert_no_grep "$command" "$brief" "the no-mistakes relaunch still carried scout gates"
-      assert_grep 'pipeline replaces the scout completion gates' "$instructions" "the live steer did not retire the gates"
+      assert_no_grep 'the first draft exists' "$brief" "the no-mistakes relaunch still carried the scout contract"
+      assert_grep 'pipeline replaces the scout completion gates and completion contract' "$instructions" "the live steer did not retire the gates and contract"
     else
       assert_grep "$command" "$brief" "the $mode relaunch lost its gate"
+      assert_equals 'stop_when=the first draft exists' \
+        "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$brief")" "the $mode relaunch lost its contract"
       for contract in "$instructions" "$brief"; do
         assert_grep 'against the final ship work before reporting done' "$contract" "the $mode contract did not require rerunning the gate"
       done

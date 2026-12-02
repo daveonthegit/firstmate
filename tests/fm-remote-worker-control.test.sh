@@ -220,7 +220,7 @@ test_spawn_requires_complete_gate_frame() {
   local out frame gates=$'  git diff --check  \nprintf "%s\\n" ok'
   make_host gate-frame g1
   for frame in '\0' '\0git diff --check' '\0git diff --check\nprintf' \
-    '\0\0' '\0git diff --check\0\n' '\0git diff --check\0\0'; do
+    '\0\0' '\0git diff --check\0' '\0\0\0' '\0git diff --check\0\0\n' '\0git diff --check\0\0\0'; do
     if out=$({ printf '%s\n' "$TASK_BODY"; printf '%b' "$frame"; } |
       on_host "$CONTROL" spawn g1 sample --scout --brief-payload --harness claude 2>&1); then
       fail "spawn accepted a malformed gate frame: $frame"
@@ -230,13 +230,17 @@ test_spawn_requires_complete_gate_frame() {
     assert_absent "$HOST_HOME/data/g1/brief.md" "malformed input left a brief"
     assert_absent "$HOST_HOME/state/g1.meta" "malformed input left a worker record"
   done
-  out=$(printf '%s\n\0%s\0' "$TASK_BODY" "$gates" |
+  out=$(printf '%s\n\0%s\0%s\0' "$TASK_BODY" "$gates" 'stop_when=the diff is clean' |
     on_host "$CONTROL" spawn g1 sample --scout --brief-payload --harness claude 2>&1) \
     || fail "retry with a complete gate frame failed: $out"
   assert_contains "$out" "task=g1" "a complete frame did not place the worker"
   assert_equals "$gates" \
     "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$HOST_HOME/data/g1/brief.md")" \
     "a complete gate frame did not preserve both commands in order"
+  assert_equals 'stop_when=the diff is clean' \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$HOST_HOME/data/g1/brief.md")" \
+    "a complete frame did not carry the completion contract"
+  assert_not_contains "$(cat "$HOST_HOME/data/g1/launch-brief.md")" 'the diff is clean' "the contract reached the host's adapter prompt"
   pass "spawn requires a complete gate frame before placing a worker"
 }
 

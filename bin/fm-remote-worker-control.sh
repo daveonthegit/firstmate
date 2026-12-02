@@ -39,9 +39,10 @@
 # spawn re-renders the brief HERE with this host's bin/fm-brief.sh, so every
 # path a worker is told (status file, steering inbox, report, journal) is this
 # home's, then replaces the scaffold's `# Task` section with the primary's
-# `# Task` body read from stdin. With --brief-payload, a NUL separates that
-# body from the source brief's nonempty completion gate list, one command per
-# line. A second NUL ends the list and must be the final byte.
+# `# Task` body read from stdin. With --brief-payload, that body, the source
+# brief's completion gate list (one command per line), and its completion
+# contract (one <field>=<text> line per field) each end with a NUL, the last
+# NUL is the final byte, and the gate list and contract are not both empty.
 # The primary forwards the other scaffold-shaping facts as flags:
 #   --scout                      scout instead of ship
 #   --mode <m> --yolo <on|off>   ship delivery contract (both required on a ship)
@@ -52,7 +53,6 @@
 #   --forge <f> [--shape <s>] [--pr <auto|manual>]  the project's forge binding
 #   --herdr-lab                  the Herdr isolation contract
 #   --journal                    include the work-journal section
-#   --contract <field>=<text>    one Completion contract field (repeatable)
 #   --harness <h> --model <m> --effort <e> --backend <b>  launch profile
 #   --continue-from <old-id>     continue <old-id> (bin/fm-handoff.sh --to <host>)
 #   --carried-remote <r> --carried-branch <b> --carried-head <sha>  a ship's carried work
@@ -213,7 +213,7 @@ replace_task_section() { # <brief> <body-file>
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
   local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0 closes=''
-  local brief_payload=0 task_text gates=''
+  local brief_payload=0 task_text gates='' contract=''
   local -a brief_args spawn_args
   shift 2
   validate_id "$id"
@@ -237,7 +237,7 @@ cmd_spawn() {
       --mode|--branch-prefix|--base-branch|--upstream-consent)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
-      --forge|--shape|--pr|--contract) brief_args+=("$flag" "$value") ;;
+      --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
       --continue-from) validate_id "$value"; cont_from=$value ;;
       --carried-remote) cont_remote=$value ;;
@@ -301,10 +301,10 @@ cmd_spawn() {
   # shellcheck disable=SC2064 # both paths are fixed for this invocation.
   trap "rm -f -- '$body'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
   if [ "$brief_payload" -eq 1 ]; then
-    if ! IFS= read -r -d '' task_text || ! IFS= read -r -d '' gates; then
+    if ! IFS= read -r -d '' task_text || ! IFS= read -r -d '' gates || ! IFS= read -r -d '' contract; then
       die "the primary sent an incomplete brief payload for $id"
     fi
-    [ -n "$gates" ] || die "the primary sent an empty completion gate list for $id"
+    [ -n "$gates$contract" ] || die "the primary sent an empty completion gate list and contract for $id"
     if LC_ALL=C IFS= read -r -d '' -n 1 _; then
       die "the primary sent trailing bytes after the brief payload for $id"
     fi
@@ -332,7 +332,7 @@ cmd_spawn() {
     rm -f -- "$claim" "$brief" "$DATA/$id/launch-brief.md"
     rmdir -- "$DATA/$id" 2>/dev/null || true
   }
-  if ! out=$(printf '%s' "$gates" | FM_BRIEF_REPLAY_GATES=1 "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
+  if ! out=$(printf '%s\0%s' "$gates" "$contract" | FM_BRIEF_REPLAY_GATES=1 "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
     printf '%s\n' "$out" >&2
     spawn_abandon
     die "could not render the brief for $id on this worker host"

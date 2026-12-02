@@ -221,6 +221,8 @@ MD
     "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$HOST_HOME/data/t1/brief.md")" \
     "the brief's completion contract was not forwarded to the host"
   assert_no_grep 'gate one' "$CASE/decoded-ssh-argv.log" "the gate traveled in SSH arguments"
+  assert_no_grep 'README.md only' "$CASE/decoded-ssh-argv.log" "the contract traveled in SSH arguments"
+  assert_no_grep 'README.md only' "$HOST_HOME/data/t1/launch-brief.md" "the contract reached the adapter prompt"
   assert_no_grep 'gate one' "$HOST_HOME/data/t1/launch-brief.md" "the gate reached the adapter prompt"
   assert_grep "$HOST_HOME/data/t1/brief.md" "$HOST_HOME/data/t1/launch-brief.md" "the launch prompt did not direct the worker to its gates"
   assert_not_contains "$brief" "host-preset-gate" "the host added its own gate preset to a forwarded brief"
