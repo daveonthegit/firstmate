@@ -510,8 +510,9 @@ never_send_check() {
   done <<<"$list"
 }
 
-# Use the whole-brief fallback only after checking for gates so their commands
-# stay out of provider requests for legacy Task bodies.
+# Use the whole-brief fallback only after checking for gates and a completion
+# contract so their private text stays out of provider requests for legacy Task
+# bodies.
 brief_kind() {
   if tr -d '\r' < "$BRIEF" | grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.'; then
     printf 'Brief kind: scout (report only)\n\n'
@@ -529,11 +530,12 @@ LAT_MS=null
 command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
 TASK_BODY=$(fm_brief_heading_body "$BRIEF" '# Task') || never_send_off "could not isolate # Task in $BRIEF"
 BRIEF_GATES=$(fm_brief_gates "$BRIEF") || never_send_off "could not isolate completion gates in $BRIEF"
+BRIEF_CONTRACT=$(fm_brief_contract "$BRIEF") || never_send_off "could not isolate the completion contract in $BRIEF"
 SECTIONS=$(task_sections) || never_send_off "could not read Task subsections in $BRIEF"
 if [ -n "$SECTIONS" ]; then
   { brief_kind; printf '%s\n' "$SECTIONS"; } > "$TASK_TEXT" || die "could not read brief: $BRIEF"
-elif [ -n "$BRIEF_GATES" ]; then
-  [ -n "$TASK_BODY" ] || never_send_off "gated brief has no # Task body in $BRIEF"
+elif [ -n "$BRIEF_GATES$BRIEF_CONTRACT" ]; then
+  [ -n "$TASK_BODY" ] || never_send_off "brief with completion gates or contract has no # Task body in $BRIEF"
   { brief_kind; printf '%s\n' "$TASK_BODY"; } > "$TASK_TEXT" || die "could not read brief: $BRIEF"
 else
   cp "$BRIEF" "$TASK_TEXT" || die "could not read brief: $BRIEF"

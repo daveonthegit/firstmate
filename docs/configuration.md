@@ -2429,13 +2429,13 @@ OpenRouter's Decisions API and a `systemone` host accept the same Choice request
 For OpenAI's Decisions API the resolver rewrites that request into OpenAI's shape - the state as JSON text `input` and one `choice` question named `rule` whose `choices` are the same options - and maps the answer's per-option probability array back; a refusal, a missing or duplicated rule answer, or duplicated option values is rejected as malformed.
 Every provider then uses the same response validation and post-model gates.
 The resolver extracts `## Captain's intent` and `## Firstmate spec` from `# Task` with the same parser used for spawn validation and the no-mistakes `--intent` contract.
-If neither subsection is present, it sends the `# Task` body for a brief with recognized completion gates or the whole brief when it finds no gate section.
-If the parser cannot isolate the Task or gate sections, or a gated brief has an empty `# Task` body, the resolver reports `off` without sending a request.
+If neither subsection is present, it sends the `# Task` body for a brief with recognized completion gates or a completion contract, or the whole brief when it finds neither section.
+If the parser cannot isolate the Task, gate, or contract sections, or such a brief has an empty `# Task` body, the resolver reports `off` without sending a request.
 
 The resolver adds `Brief kind: scout (report only)` when it sends extracted Task text from a brief with the scaffold's scout contract line.
 Extracted Task text omits the scaffold's delivery mode because naming it pushed a routine ship brief toward the hardest tier in [live verification](verification/dispatch-resolve.md).
 
-Sending extracted Task text keeps the recognized completion gate section out of the model request and prevents routine scaffold instructions from influencing routing.
+Sending extracted Task text keeps the recognized completion gate and contract sections out of the model request and prevents routine scaffold instructions from influencing routing.
 Keep private gate commands in the generated completion gate section because the resolver can send commands quoted under `# Task` as task text.
 
 **Never-send list (config/dispatch-never-send)**
