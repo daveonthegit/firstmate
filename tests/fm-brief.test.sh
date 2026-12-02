@@ -275,8 +275,8 @@ test_forge_selection_renders_correct_cli() {
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
   assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state through tea"
-  assert_no_grep 'to update its description' "$brief" \
-    "a no-mistakes --forge forgejo brief must leave body publication to the pipeline"
+  assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
+    "a no-mistakes --forge forgejo brief must require the merge-risk body edit"
   assert_no_grep 'gh-axi pr view' "$brief" \
     "a no-mistakes --forge forgejo DOD must not send the worker to gh-axi for the draft read-back"
   assert_no_grep 'gh-axi pr ready' "$brief" \
@@ -514,8 +514,10 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_grep "omit IDs that step already decided" "$brief" \
       "no-mistakes pr=$pr: a fix response must preserve decided IDs"
     # shellcheck disable=SC2016
-    assert_grep 'list every remaining undecided ID in `--ignore`, including any fresh ID that repeats a previously flagged bug class' "$brief" \
-      "no-mistakes pr=$pr: a fresh same-class ID still needs a disposition"
+    assert_grep 'list every remaining undecided ID in `--ignore`, including fresh IDs that duplicate an already reported defect' "$brief" \
+      "no-mistakes pr=$pr: a fresh duplicate ID still needs a disposition"
+    assert_grep 'A materially new failure remains eligible for a fix even when its bug class was flagged before' "$brief" \
+      "no-mistakes pr=$pr: a new regression in a known bug class must remain eligible"
     assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
       "no-mistakes pr=$pr: the cap must leave ask-user escalation intact"
   done
@@ -558,15 +560,7 @@ test_pr_based_dod_requires_merge_risk() {
       "$variant: merge risk must state the blast radius"
     assert_grep "and the verification evidence" "$brief" \
       "$variant: merge risk must carry verification evidence"
-    if [ "$mode" = no-mistakes ]; then
-      # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-      assert_grep 'list them under a `## Follow-ups` heading in the same body' "$brief" \
-        "$variant: capped findings must reach the PR body as follow-ups"
-      assert_grep 'Keep public follow-ups free of private or internal-environment details' "$brief" \
-        "$variant: public follow-ups must omit internal details"
-    else
-      assert_no_grep "Follow-ups" "$brief" "$variant: a path with no review cap has no follow-ups to record"
-    fi
+    assert_no_grep '## Follow-ups' "$brief" "$variant: review dispositions stay in the gate record"
     case "$variant" in
       direct-PR:auto)
         assert_grep 'Include the Merge risk section in the body you submit when opening the PR' "$brief" \
@@ -579,12 +573,10 @@ test_pr_based_dod_requires_merge_risk() {
     esac
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  assert_grep 'when the pipeline creates or refreshes the PR body' "$brief" \
-    "no-mistakes: merge risk belongs in the pipeline-written body"
-  assert_no_grep 'gh-axi pr edit' "$brief" \
-    "no-mistakes: the worker must not edit the automatic GitHub PR body"
-  assert_no_grep 'glab mr update' "$brief" \
-    "no-mistakes: the worker must not edit the automatic GitLab MR description"
+  assert_grep 'At that CI-ready return, use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
+    "no-mistakes: the worker must read the current body at CI-ready"
+  assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
+    "no-mistakes: the worker must submit the merge-risk body edit before done"
   assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
     "no-mistakes: the standard CI-green report must remain the completion signal"
   assert_no_grep '[key=nm-merge-risk-' "$brief" \
