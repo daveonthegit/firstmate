@@ -2069,20 +2069,23 @@ The text is static and never executed or expanded; secondmate charters never tak
 
 ## Completion gate presets (config/brief-gates/)
 
-Firstmate can attach opt-in completion gates to a task: shell commands such as `rojo build -o /dev/null`, `selene src`, or `pytest -q` that the worker must run and pass before it reports `done:`.
-Pass each one to `bin/fm-brief.sh` as a repeatable `--gate "<command>"` flag.
-The optional local, gitignored `config/brief-gates/<repo-name>` file holds a project's standing gates, one command per line, and blank lines and `#` comment lines are ignored.
-When the file exists, its gates come first in every direct-PR, local-only, and scout brief for that project, followed by any `--gate` flags.
+Completion gates are optional shell checks for direct-PR ships, local-only ships, and scouts, such as `rojo build -o /dev/null`, `selene src`, or `pytest -q`.
+Use the repeatable `--gate` option for one task, or keep standing checks in the home-local, gitignored `config/brief-gates/<repo-name>` preset.
+See [`fm-brief.sh`](../bin/fm-brief.sh) or its `--help` output for the command syntax.
+The preset takes one command per line and skips blank lines and lines whose first nonblank character is `#`.
+A fresh brief renders the preset gates first, followed by the task's `--gate` commands in order.
 
-Gates apply only where no validation pipeline runs: a no-mistakes ship refuses `--gate` and never reads the preset, and secondmate charters take neither.
-The brief renders the gates in a `# Completion gates` section that tells the worker to report a gate it cannot pass for reasons outside its work as a blocker.
-Nothing runs the gates automatically.
+The worker runs the `# Completion gates` checks in order from the worktree root and must pass all of them against the final work before reporting `done:`.
+The brief instructs the worker to report a blocker and stop if a gate cannot pass for reasons outside its work, keeping commands and output out of status lines.
+Firstmate leaves gate execution and pass reporting to the worker.
+The launch brief points the worker to the task's `brief.md` for the commands.
 A continuation uses the source brief's gates in place of the current preset, followed by any explicit `--gate` flags.
-A worker-host brief uses the gates forwarded by the primary.
+See [worker-host placement](remote-workers.md#how-it-works) for how a host receives gates.
 Direct-PR and local-only promotions require passing the scout's gates on the final ship work, while no-mistakes promotion drops the gates from the relaunch brief.
-A present preset path that is not a readable regular file, or a gate that spans lines, stops the scaffold before anything is written.
+Scaffolding stops before writing the brief if it finds a preset path that cannot be read as a regular file or if an explicit gate is blank or spans lines.
+When filling `# Task`, replace the placeholder lines in their named subsections and close any Markdown fence before the generated scaffold sections.
 
-`bin/fm-brief-gates-lib.sh` owns the gate format, the preset file, the rendered section, and its reader.
+[`fm-brief-gates-lib.sh`](../bin/fm-brief-gates-lib.sh) owns command validation and how gates are rendered and read back.
 
 ## Home branch prompt include (config/branch-prompt-include.md)
 
@@ -2417,10 +2420,12 @@ When on and at least one rule exists, the tool sends the project name and the br
 OpenRouter's Decisions API and a `systemone` host accept the same Choice request shape and return the same typed answer, including confidence and a probability per option.
 For OpenAI's Decisions API the resolver rewrites that request into OpenAI's shape - the state as JSON text `input` and one `choice` question named `rule` whose `choices` are the same options - and maps the answer's per-option probability array back; a refusal, a missing or duplicated rule answer, or duplicated option values is rejected as malformed.
 Every provider then uses the same response validation and post-model gates.
-The task-specific text is the brief's `## Captain's intent` and `## Firstmate spec` sections under `# Task` that `bin/fm-brief.sh` scaffolds, read by the same parser that feeds `fm-spawn.sh` validation and the no-mistakes `--intent` contract; a brief with neither section is sent whole.
+The resolver extracts `## Captain's intent` and `## Firstmate spec` from `# Task` with the same parser used for spawn validation and the no-mistakes `--intent` contract.
+If neither subsection is present, it sends the `# Task` body for a brief with recognized completion gates or the whole brief when it finds no gate section.
+If the parser cannot isolate the Task or gate sections, or a gated brief has an empty `# Task` body, the resolver reports `off` without sending a request.
 
-When the sections are sent from a scout brief, the line `Brief kind: scout (report only)` comes first, taken from the scaffold's scout contract line; ship briefs and briefs sent whole get no kind line.
-A ship brief's delivery mode is deliberately not sent, because in live runs naming it pushed a routine ship brief toward the hardest tier (see [the verification record](verification/dispatch-resolve.md)).
+The resolver adds `Brief kind: scout (report only)` when it sends extracted Task text from a brief with the scaffold's scout contract line.
+Extracted Task text omits the scaffold's delivery mode because naming it pushed a routine ship brief toward the hardest tier in [live verification](verification/dispatch-resolve.md).
 
 The scaffold's standard setup, rules, and definition-of-done text is the same in every brief, so leaving it out keeps its safety language from reading as a signal about the task.
 

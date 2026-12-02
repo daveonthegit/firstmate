@@ -43,9 +43,9 @@
 #   credential, and runs no credential tool, so a configuration installer can
 #   refuse an unsupported activation before it writes anything.
 #
-# What it does when on with at least one rule: one POST with the project name and the brief's
-#   `## Captain's intent` and `## Firstmate spec` sections, tagged when it is a
-#   scout brief (the whole brief when it has neither section), as state and
+# What it does when on with at least one rule: one POST with the project name
+#   and the task text as state, as described in docs/configuration.md under
+#   "Typed dispatch resolution", and
 #   ONE Choice question whose options are every rule's `when` from
 #   config/crew-dispatch.json plus one fixed generic none option. The provider
 #   returns the matched rule, a probability per option, and a confidence. Everything
@@ -510,11 +510,8 @@ never_send_check() {
   done <<<"$list"
 }
 
-# Send Jev only the task-specific sections bin/fm-brief.sh scaffolds, plus a
-# scout tag from the scout contract line; the rest of a scaffolded brief is
-# standard boilerplate whose safety language reads as high stakes on every task.
-# A brief with neither section goes whole only when ungated. Ship delivery mode is deliberately
-# not sent: live runs showed it pushing routine ship briefs to the top tier.
+# Use the whole-brief fallback only after checking for gates so their commands
+# stay out of provider requests for legacy Task bodies.
 brief_kind() {
   if grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$BRIEF"; then
     printf 'Brief kind: scout (report only)\n\n'
