@@ -2072,12 +2072,13 @@ The text is static and never executed or expanded; secondmate charters never tak
 Firstmate can attach opt-in completion gates to a task: shell commands such as `rojo build -o /dev/null`, `selene src`, or `pytest -q` that the worker must run and pass before it reports `done:`.
 Pass each one to `bin/fm-brief.sh` as a repeatable `--gate "<command>"` flag.
 The optional local, gitignored `config/brief-gates/<repo-name>` file holds a project's standing gates, one command per line, and blank lines and `#` comment lines are ignored.
-When the file exists, its gates come first in every direct-PR, local-only, and scout brief for that project, followed by any `--gate` flags, and `--no-gate-preset` leaves the preset out for one task.
+When the file exists, its gates come first in every direct-PR, local-only, and scout brief for that project, followed by any `--gate` flags.
 
 Gates apply only where no validation pipeline runs: a no-mistakes ship refuses `--gate` and never reads the preset, and secondmate charters take neither.
-The brief renders the gates in a `# Completion gates` section that tells the worker to record each result in `data/<task-id>/gates.md` and to report a gate it cannot pass for reasons outside its work as a blocker rather than looping.
+The brief renders the gates in a `# Completion gates` section that tells the worker to report a gate it cannot pass for reasons outside its work as a blocker.
 Nothing runs the gates automatically, and a continuation or worker-host brief carries the original brief's exact gates rather than reading a preset again.
-A present preset path that is not a readable regular file, or a gate that spans lines or contains three backticks, stops the scaffold before anything is written.
+Direct-PR and local-only promotions require passing the scout's gates on the final ship work, while no-mistakes promotion drops the gates from the relaunch brief.
+A present preset path that is not a readable regular file, or a gate that spans lines, stops the scaffold before anything is written.
 
 `bin/fm-brief-gates-lib.sh` owns the gate format, the preset file, the rendered section, and its reader.
 

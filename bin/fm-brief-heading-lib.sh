@@ -16,14 +16,14 @@
 # contract supersede a scout's earlier contract while ignoring fenced examples.
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close> [prefix]
-  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit> [prefix] [stop-heading]
+  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} stop=${5:-}
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
     [ -f "$file" ] || { [ "$mode" != present ]; return; }
   fi
-  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" '
+  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" -v stop="$stop" '
     BEGIN {
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
@@ -56,6 +56,31 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       }
 
       if (mode == "fence-close") next
+      level = 0
+      while (substr(scan, level + 1, 1) == "#") level++
+      boundary = !was_fenced && level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/
+      if (mode == "omit" || (mode == "body" && prefix != "")) {
+        if (pending) {
+          pending = 0
+          if (line == prefix) {
+            found = grab = 1
+            if (mode == "body") print line
+            next
+          }
+          if (mode == "omit") print heading
+        }
+        if (grab && boundary) {
+          if (mode == "body") exit
+          grab = 0
+        }
+        if (!was_fenced && stop != "" && line == stop) found = 1
+        if (!found && !was_fenced && line == heading) {
+          pending = 1
+          next
+        }
+        if ((mode == "body" && grab) || (mode == "omit" && !grab)) print line
+        next
+      }
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
@@ -72,9 +97,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
         next
       }
 
-      level = 0
-      while (substr(scan, level + 1, 1) == "#") level++
-      if (level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/) {
+      if (boundary) {
         if (mode != "last-first-line") exit
         grab = 0
         next
@@ -87,6 +110,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
+      if (mode == "omit" && pending) print heading
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker
         printf "\n"

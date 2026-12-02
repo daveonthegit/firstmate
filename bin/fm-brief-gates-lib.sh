@@ -10,16 +10,13 @@
 #
 # Gates apply to direct-PR and local-only ships and to scouts only: a
 # no-mistakes ship already runs its validation pipeline, and a secondmate
-# charter is not a task. Nothing runs a gate automatically; the rendered
-# section instructs the worker, who records results in data/<id>/gates.md.
+# charter is not a task. The rendered section instructs the worker to run gates.
 #
 # A gate is one nonblank line of shell, run from the top level of the task's
-# worktree. It may not contain a newline, a carriage return, or a run of
-# three backticks, because the section renders gates one per line inside a
-# ``` fence that the reader must find again unchanged.
+# worktree. It may not contain a newline or a carriage return.
 #
 # Preset: the optional local, gitignored config/brief-gates/<repo-name> file
-# holds one gate per line, trimmed of surrounding whitespace; blank lines and
+# holds one gate per line, preserving surrounding whitespace; blank lines and
 # lines whose first nonblank character is `#` are ignored. Its gates come first, then each --gate in
 # order. A repo name that is not a plain file name has no preset.
 
@@ -30,14 +27,15 @@ fi
 
 FM_GATE_ERROR=
 FM_GATE_PRESET=()
+FM_GATE_HEADING='# Completion gates'
+FM_GATE_INTRO='Before your first `done:` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command.'
 
 # Validate one gate command; on failure set FM_GATE_ERROR and return 1.
 fm_gate_valid() {  # <command>
   local cmd=$1 cr=$'\r'
   FM_GATE_ERROR=
   case "$cmd" in
-    *$'\n'* | *"$cr"*) FM_GATE_ERROR="a gate must be a single line: $cmd" ;;
-    *'```'*) FM_GATE_ERROR="a gate must not contain a run of three backticks: $cmd" ;;
+    *$'\n'* | *"$cr"*) FM_GATE_ERROR="a gate must be a single line" ;;
   esac
   if [ -z "$FM_GATE_ERROR" ] && [ -z "$(printf '%s' "$cmd" | tr -d '[:space:]')" ]; then
     FM_GATE_ERROR="a gate must not be blank"
@@ -48,7 +46,7 @@ fm_gate_valid() {  # <command>
 # The preset path for a repo name, or nothing when the name cannot name one.
 fm_gate_preset_path() {  # <config-dir> <repo-name>
   case "$2" in
-    '' | .* | *[!A-Za-z0-9._-]*) return 0 ;;
+    '' | . | .. | */* | *\\* | *$'\n'* | *$'\r'*) return 0 ;;
   esac
   printf '%s\n' "$1/brief-gates/$2"
 }
@@ -58,7 +56,7 @@ fm_gate_preset_path() {  # <config-dir> <repo-name>
 # file, or holds an invalid gate, sets FM_GATE_ERROR and returns 1. It assigns
 # globals, so call it directly rather than in a command substitution.
 fm_gate_preset_read() {  # <config-dir> <repo-name>
-  local path line body
+  local path line body first
   FM_GATE_ERROR=
   FM_GATE_PRESET=()
   path=$(fm_gate_preset_path "$1" "$2")
@@ -70,37 +68,41 @@ fm_gate_preset_read() {  # <config-dir> <repo-name>
   }
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line%"${line##*[![:space:]]}"}
-    case "$line" in '' | '#'*) continue ;; esac
+    first=${line#"${line%%[![:space:]]*}"}
+    case "$first" in '' | '#'*) continue ;; esac
     fm_gate_valid "$line" || { FM_GATE_ERROR="$path: $FM_GATE_ERROR"; return 1; }
     FM_GATE_PRESET+=("$line")
   done <<<"$body"
 }
 
 # Render the brief's `# Completion gates` section for the given gates.
-fm_gate_section() {  # <results-file> <command>...
-  local results=$1 cmd
-  shift
-  printf '%s\n' '# Completion gates'
-  printf '%s\n' "Before your first \`done:\` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command."
-  printf '%s\n' '```sh'
-  for cmd in "$@"; do printf '%s\n' "$cmd"; done
-  printf '%s\n' '```'
+fm_gate_section() {  # <command>...
+  local cmd fence='```'
+  for cmd in "$@"; do
+    while [[ "$cmd" == *"$fence"* ]]; do fence=$fence'`'; done
+  done
+  printf '%s\n' "$FM_GATE_HEADING" "$FM_GATE_INTRO" "${fence}sh" "$@" "$fence"
   printf '%s\n' "A gate passes only when it exits 0."
-  printf '%s\n' "Write each gate's command, exit status, and the last lines of its output to \`$results\`, replacing the file's contents on every run."
   printf '%s\n' "Report \`done:\` only after one run in which every gate passed against your final work; if the work changes after a passing run, run them all again."
   printf '%s\n' "If a gate fails because of your work, fix the work and rerun every gate."
   printf '%s\n' "Never edit, skip, reorder, or weaken a gate, and never change the project only to silence one."
-  printf '%s\n' "If a gate cannot pass for a reason outside your work - a missing tool, a broken environment, or a failure already present where your work started - or still fails after your second fix attempt, append \`blocked [at=<epoch>]: gate failed: {command}: {one-line cause}\` instead of \`done:\` and stop."
+  printf '%s\n' "If a gate cannot pass for a reason outside your work - a missing tool, a broken environment, or a failure already present where your work started - append \`blocked [at=<epoch>]: gate failed: {command}: {one-line cause}\` instead of \`done:\` and stop."
 }
 
 # Print the gates recorded in a brief's `# Completion gates` section, one per
 # line, in order. A brief without the section prints nothing.
 fm_brief_gates() {  # <brief>
-  fm_brief_heading_body "$1" "# Completion gates" | awk '
-    !open && /^```/ { open = 1; next }
-    open && /^```[[:space:]]*$/ { exit }
-    open && /[^[:space:]]/ { print }
-  '
+  local section
+  section=$(fm_brief_heading_parse "$1" "$FM_GATE_HEADING" body "$FM_GATE_INTRO" '# Home brief additions') || return
+  awk '
+    NR == 2 && /^```+sh$/ { fence = substr($0, 1, length($0) - 2); next }
+    fence != "" && $0 == fence { printf "%s", commands; exit }
+    fence != "" && index($0, fence) { exit }
+    fence != "" && /[^[:space:]]/ { commands = commands $0 "\n"; next }
+    NR >= 2 { exit }
+  ' <<<"$section"
+}
+
+fm_brief_without_gates() {  # <brief>
+  fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO" '# Home brief additions'
 }

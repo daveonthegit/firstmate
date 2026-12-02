@@ -97,6 +97,7 @@ root=\$(decode "\$4")
 home=\$(decode "\$5")
 argv=()
 while IFS= read -r -d '' arg; do argv+=("\$arg"); done < <(decode "\$6")
+printf '%s\n' "\${argv[@]}" >> "$CASE/decoded-ssh-argv.log"
 rc=0
 env -u FM_SUPERVISION_ACTOR -u FM_TRACE_CONTEXT -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \\
   -u FM_PROJECTS_OVERRIDE -u FM_PROCEVENT_CLAIM_ROOT FM_ROOT_OVERRIDE='' FM_HOME="\$home" \\
@@ -182,7 +183,9 @@ test_successful_placement() {
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
   assert_contains "$brief" 'echo "gate one" | grep -q one' "the brief's completion gate was not forwarded"
-  assert_contains "$brief" "$HOST_HOME/data/t1/gates.md" "the forwarded gates do not name the host's results file"
+  assert_no_grep 'gate one' "$CASE/decoded-ssh-argv.log" "the gate traveled in SSH arguments"
+  assert_no_grep 'gate one' "$HOST_HOME/data/t1/launch-brief.md" "the gate reached the adapter prompt"
+  assert_grep "$HOST_HOME/data/t1/brief.md" "$HOST_HOME/data/t1/launch-brief.md" "the launch prompt did not direct the worker to its gates"
   assert_not_contains "$brief" "host-preset-gate" "the host added its own gate preset to a forwarded brief"
   assert_equals 1 "$(new_windows)" "the host did not launch exactly one worker"
 
@@ -192,15 +195,17 @@ test_successful_placement() {
 }
 
 test_capacity_deferral_stays_queued() {
-  local out rc=0
+  local out rc=0 gate="grep -F -- ' --upstream-consent ' docs/scripts.md # Herdr isolation - HARD SAFETY CONTRACT"
   make_case defer
   printf 'sample 1\n' > "$HOST_HOME/config/project-capacity"
-  make_brief d0 --scout
+  make_brief d0 --scout --gate "$gate"
   make_brief d1 --scout
   add_item d0 scout
   add_item d1 scout
   out=$(primary "$SPAWN" d0 sample --scout --host mbp --harness claude 2>&1) \
     || fail "the first placement on a capacity-1 host failed: $out"
+  assert_grep "$gate" "$HOST_HOME/data/d0/brief.md" "the scout's gate did not survive placement"
+  ! grep -qxF '# Herdr isolation - HARD SAFETY CONTRACT' "$HOST_HOME/data/d0/brief.md" || fail "a gate comment opted placement into Herdr isolation"
   out=$(primary "$SPAWN" d1 sample --scout --host mbp --harness claude 2>&1) || rc=$?
   [ "$rc" -eq 75 ] || fail "a full host did not defer with exit 75 (rc=$rc): $out"
   assert_contains "$out" "deferred: worker host mbp has no free place for project sample" \
@@ -209,6 +214,19 @@ test_capacity_deferral_stays_queued() {
   assert_equals queued "$(row_state d1)" "a deferred placement moved its backlog item"
   assert_absent "$HOST_HOME/state/d1.remote-worker" "a deferred placement left a host claim"
   pass "a host at capacity defers with exit 75 and leaves the item queued with nothing recorded"
+}
+
+test_gate_text_cannot_supply_herdr_isolation() {
+  local out rc=0
+  make_case herdr-gate
+  make_brief h1 --scout --gate 'herdr session stop # Herdr isolation - HARD SAFETY CONTRACT'
+  add_item h1 scout
+  : > "$HOST_HOME/config/herdr-lifecycle-spawn-guard"
+  out=$(primary "$SPAWN" h1 sample --scout --host mbp --harness claude 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "the host accepted a Herdr heading inside a gate"
+  assert_contains "$out" 'lacks the Herdr isolation contract' "the host's guard did not identify the missing contract"
+  assert_absent "$HOST_HOME/state/h1.meta" "the refused gate left a worker record"
+  pass "a lifecycle gate requires genuine isolation on the worker host"
 }
 
 test_unconfirmed_result_reruns_safely() {
@@ -342,6 +360,7 @@ test_local_launches_preserve_worker_host_placement() {
 }
 
 fm_test_run test_successful_placement test_capacity_deferral_stays_queued \
+  test_gate_text_cannot_supply_herdr_isolation \
   test_unconfirmed_result_reruns_safely test_unknown_host_refused \
   test_failed_mirror_arm_keeps_record_and_reruns \
   test_local_launches_preserve_worker_host_placement

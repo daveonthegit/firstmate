@@ -1401,11 +1401,11 @@ test_home_brief_include_is_appended_last() {
 # a no-mistakes ship and a secondmate charter take none, and a bad gate or preset
 # stops the scaffold before anything is written.
 test_completion_gates_render_for_unpipelined_deliveries() {
-  local home config id brief out rc got expected
+  local home config id brief out rc got expected rejected
   home="$TMP_ROOT/gates home"
   config="$home/config"
   mkdir -p "$config/brief-gates" "$home/data"
-  printf '%s\n' '# Roblox checks' '  rojo build -o /dev/null  ' '' 'selene src' > "$config/brief-gates/game"
+  printf '%s\n' '  # Roblox checks' '  rojo build -o /dev/null  ' '' "test 'ready ' = ready\\ " > "$config/brief-gates/Robot Game"
 
   for id in gates-direct gates-local gates-scout; do
     case "$id" in
@@ -1414,14 +1414,14 @@ test_completion_gates_render_for_unpipelined_deliveries() {
       gates-scout) set -- --scout ;;
     esac
     # shellcheck disable=SC2016 # Gate text is literal and must never expand.
-    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" game "$@" --gate 'pytest -q' --gate='echo "$HOME" | grep -q /' >/dev/null \
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" 'Robot Game' "$@" --gate 'pytest -q' --gate "grep -Fq '\`\`\`' docs.md" >/dev/null \
       || fail "$id scaffold with gates failed"
     brief="$home/data/$id/brief.md"
     got=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$brief")
-    # shellcheck disable=SC2016 # Literal expected gate text.
-    expected=$(printf '%s\n' 'rojo build -o /dev/null' 'selene src' 'pytest -q' 'echo "$HOME" | grep -q /')
+    expected=$(printf '%s\n' '  rojo build -o /dev/null  ' "test 'ready ' = ready\\ " 'pytest -q' "grep -Fq '\`\`\`' docs.md")
     assert_equals "$expected" "$got" "$id did not carry the preset gates then the --gate gates, in order"
-    assert_grep "\`$home/data/$id/gates.md\`" "$brief" "$id did not name its gate results file"
+    assert_no_grep 'gates.md' "$brief" "$id required a separate gate transcript"
+    assert_no_grep 'second fix attempt' "$brief" "$id imposed a gate-specific retry cutoff"
     # shellcheck disable=SC2016 # Literal brief text.
     assert_grep 'Report `done:` only after one run in which every gate passed against your final work' "$brief" \
       "$id did not require passing gates before done"
@@ -1430,14 +1430,17 @@ test_completion_gates_render_for_unpipelined_deliveries() {
     [ "$(grep -n -x -e '# Completion gates' -e '# Definition of done' "$brief" | cut -d: -f2 | tr '\n' '|')" = '# Completion gates|# Definition of done|' ] \
       || fail "$id did not place the gates immediately before its Definition of done"
   done
-  assert_grep 'write only the report, the status file below, and the gate results file named under Completion gates' \
-    "$home/data/gates-scout/brief.md" "scout outside-write rule did not permit the gate results file"
+  assert_grep 'write only the report and status file below' \
+    "$home/data/gates-scout/brief.md" "the scout gate broadened outside-worktree writes"
 
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nopreset game --scout --no-gate-preset >/dev/null || fail "--no-gate-preset scaffold failed"
-  assert_no_grep '# Completion gates' "$home/data/gates-nopreset/brief.md" "--no-gate-preset still rendered the preset"
+  for rejected in --no-gate-preset '--gate=pytest -q'; do
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-rejected 'Robot Game' --scout "$rejected" 2>&1); rc=$?
+    expect_code 1 "$rc" "the unsupported gate option must be refused"
+    assert_absent "$home/data/gates-rejected" "a rejected option left a partial scaffold behind"
+  done
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-other other --mode local-only >/dev/null || fail "scaffold without a preset failed"
   assert_no_grep '# Completion gates' "$home/data/gates-other/brief.md" "a project without a preset or --gate got gates"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm game --mode no-mistakes >/dev/null || fail "no-mistakes scaffold failed"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm 'Robot Game' --mode no-mistakes >/dev/null || fail "no-mistakes scaffold failed"
   assert_no_grep '# Completion gates' "$home/data/gates-nm/brief.md" "a no-mistakes ship took the preset"
 
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm-flag game --mode no-mistakes --gate 'pytest -q' 2>&1); rc=$?
@@ -1447,14 +1450,14 @@ test_completion_gates_render_for_unpipelined_deliveries() {
   out=$(FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" gates-mate --secondmate --no-projects --gate x 2>&1); rc=$?
   expect_code 1 "$rc" "--gate on a secondmate charter must be refused"
   assert_absent "$home/data/gates-mate" "a refused charter gate left a partial scaffold behind"
-  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-fence game --scout --gate 'a ``` b' 2>&1); rc=$?
-  expect_code 1 "$rc" "a gate with a backtick fence must be refused"
-  assert_contains "$out" "three backticks" "fence refusal did not explain itself"
+  printf '%s\n' '# Completion gates' '```sh' 'example-only' '```' > "$config/brief-include.md"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-example game --scout >/dev/null || fail "scaffold with example failed"
+  got=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$home/data/gates-example/brief.md")
+  assert_equals '' "$got" "a home addition example became a gate"
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-blank game --scout --gate '  ' 2>&1); rc=$?
   expect_code 1 "$rc" "a blank gate must be refused"
   assert_absent "$home/data/gates-blank" "a refused blank gate left a partial scaffold behind"
 
-  rm -f "$config/brief-gates/game"
   mkdir "$config/brief-gates/game"
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-unusable game --scout 2>&1); rc=$?
   expect_code 1 "$rc" "an unusable preset path must stop the scaffold"

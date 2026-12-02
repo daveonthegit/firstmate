@@ -90,11 +90,11 @@
 #   plants the copy at the carried commit (bin/fm-remote-worker-control.sh).
 #   --host <worker-host-id> places a fresh ship or scout on a worker host named
 #   in data/worker-hosts.md instead of launching it here (docs/remote-workers.md).
-#   Only the brief's `# Task` body crosses over, with the flags that shape the
-#   host's scaffold: the delivery flags above, the brief's recorded forge,
+#   The brief's `# Task` body and completion gates cross over on stdin. The
+#   flags that shape the host's scaffold include the delivery flags above,
+#   the brief's recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
-#   isolation contract, --journal when it has a Work journal section, its
-#   completion gates with --no-gate-preset (bin/fm-brief-gates-lib.sh), and any
+#   isolation contract, --journal when it has a Work journal section, and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
 #   re-validates that brief against its own project registry, capacity, and
 #   backend; here only the brief's Task, Delivery contract, Ship branch, Base
@@ -1998,6 +1998,19 @@ spawn_worker_host_stage() {  # <handoff|report> <file>
   exit "$rc"
 }
 
+spawn_check_herdr_brief() {
+  local brief=$1 guard command
+  guard=$(fm_config_source_present "$CONFIG/herdr-lifecycle-spawn-guard") || return 1
+  [ "$guard" = 1 ] || return 0
+  command=$(perl -ne '
+    if (m{(bin/fm-herdr-lab\.sh|(?<![[:alnum:]_])herdr[[:space:]]+(?:session|server)[[:space:]]+(?:start|stop|delete|restart|reload-config|live-handoff)(?![[:alnum:]_-]))}) { print $1; exit }
+  ' -- "$brief") || return 1
+  if [ -n "$command" ] && ! fm_brief_heading_present "$brief" '# Herdr isolation - HARD SAFETY CONTRACT'; then
+    echo "error: $brief names the Herdr lifecycle command \`$command\` but lacks the Herdr isolation contract; regenerate it with bin/fm-brief.sh --herdr-lab" >&2
+    return 1
+  fi
+}
+
 # --host (the header owns the contract): place this fresh ship or scout through
 # the host leg's spawn, after the task-set lock and before any local backend,
 # capacity, worktree, or launch-brief step, then exit.
@@ -2005,7 +2018,7 @@ spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
   local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
-  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp gate
+  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp gates=
   local -a host_args
   [ "${#POS[@]}" -ge 2 ] && [ "${#POS[@]}" -le 3 ] || {
     echo "error: --host takes <task-id> <project> [harness]" >&2
@@ -2045,6 +2058,7 @@ spawn_worker_host() {
     echo "error: task $ID has no brief at $brief" >&2
     exit 1
   }
+  spawn_check_herdr_brief "$brief" || exit 1
   if fm_brief_task_placeholders_present "$brief"; then
     echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; fill ## Captain's intent and ## Firstmate spec before spawn" >&2
     exit 1
@@ -2096,7 +2110,7 @@ spawn_worker_host() {
     exit 1
   fi
 
-  host_args=()
+  host_args=(--brief-payload)
   if [ "$KIND" = scout ]; then
     host_args+=(--scout)
   else
@@ -2129,14 +2143,11 @@ spawn_worker_host() {
     [ -z "$brief_pr" ] || [ "$brief_pr" = auto ] || host_args+=(--pr "$brief_pr")
   fi
   [ "$BASE_BRANCH_SET" -eq 0 ] || host_args+=(--base-branch "$BASE_BRANCH")
-  ! grep -Fq '# Herdr isolation - HARD SAFETY CONTRACT' "$brief" || host_args+=(--herdr-lab)
+  ! fm_brief_heading_present "$brief" '# Herdr isolation - HARD SAFETY CONTRACT' || host_args+=(--herdr-lab)
   ! fm_brief_heading_present "$brief" "# Work journal" || host_args+=(--journal)
   # The host renders exactly this brief's completion gates, never its own preset.
   if [ "$KIND" = scout ] || [ "$MODE" != no-mistakes ]; then
-    host_args+=(--no-gate-preset)
-    while IFS= read -r gate; do
-      [ -z "$gate" ] || host_args+=(--gate "$gate")
-    done < <(fm_brief_gates "$brief")
+    gates=$(fm_brief_gates "$brief") || exit 1
   fi
   [ -z "$harness" ] || host_args+=(--harness "$harness")
   [ -z "$MODEL" ] || host_args+=(--model "$MODEL")
@@ -2221,7 +2232,7 @@ spawn_worker_host() {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! fm_brief_heading_body "$brief" "# Task" > "$body_file"; then
+  if ! { fm_brief_heading_body "$brief" "# Task" && printf '\0%s' "$gates"; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
@@ -5312,16 +5323,7 @@ fi
   exit 1
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
-  HERDR_LIFECYCLE_BRIEF_GUARD=$(fm_config_source_present "$CONFIG/herdr-lifecycle-spawn-guard") || exit 1
-  if [ "$HERDR_LIFECYCLE_BRIEF_GUARD" = 1 ]; then
-    HERDR_LIFECYCLE_COMMAND=$(perl -ne '
-      if (m{(bin/fm-herdr-lab\.sh|(?<![[:alnum:]_])herdr[[:space:]]+(?:session|server)[[:space:]]+(?:start|stop|delete|restart|reload-config|live-handoff)(?![[:alnum:]_-]))}) { print $1; exit }
-    ' -- "$BRIEF")
-    if [ -n "$HERDR_LIFECYCLE_COMMAND" ] && ! grep -Fq '# Herdr isolation - HARD SAFETY CONTRACT' "$BRIEF"; then
-      echo "error: $BRIEF names the Herdr lifecycle command \`$HERDR_LIFECYCLE_COMMAND\` but lacks the Herdr isolation contract; regenerate it with bin/fm-brief.sh --herdr-lab" >&2
-      exit 1
-    fi
-  fi
+  spawn_check_herdr_brief "$BRIEF" || exit 1
   if fm_brief_task_placeholders_present "$BRIEF"; then
     echo "error: $BRIEF still contains {TASK} or {FIRSTMATE_SPEC}; fill ## Captain's intent and ## Firstmate spec before spawn" >&2
     exit 1
@@ -5389,10 +5391,17 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   SOURCE_BRIEF=$BRIEF
   BRIEF="$DATA/$ID/launch-brief.md"
   BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  LAUNCH_GATES=$(fm_brief_gates "$SOURCE_BRIEF") || exit 1
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
-      cat "$SOURCE_BRIEF" &&
+      if [ -n "$LAUNCH_GATES" ]; then
+        printf '%s\n' "$FM_GATE_HEADING" &&
+          printf 'Read the Completion gates section in `%s` and follow it before reporting done.\n\n' "$SOURCE_BRIEF" &&
+          fm_brief_without_gates "$SOURCE_BRIEF"
+      else
+        cat "$SOURCE_BRIEF"
+      fi &&
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
       fi

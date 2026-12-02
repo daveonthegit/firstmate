@@ -14,8 +14,8 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--gate <command>]... [--no-gate-preset] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
-#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--gate <command>]... [--no-gate-preset] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--gate <command>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--gate <command>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
@@ -55,11 +55,11 @@
 #   --gate <command> (repeatable) adds an opt-in completion gate: a shell
 #   command the worker must run and pass before its `done:` line, rendered as a
 #   `# Completion gates` section before the Definition of done. The local
-#   config/brief-gates/<repo-name> preset, when present, supplies gates first;
-#   --no-gate-preset skips it for this task. Gates apply to direct-PR and
+#   config/brief-gates/<repo-name> preset, when present, supplies gates first.
+#   Gates apply to direct-PR and
 #   local-only ships and to scouts: --gate is refused on a no-mistakes ship,
 #   whose pipeline already validates, where the preset is not read either, and
-#   both flags are refused on --secondmate. bin/fm-brief-gates-lib.sh owns the
+#   --gate is refused on --secondmate. bin/fm-brief-gates-lib.sh owns the
 #   gate format, the preset file, the rendered section, and its reader.
 #   --continue-source <brief> reads the two subsections from that file instead
 #   of <old-id>'s brief in this home; the worker-host leg passes the
@@ -281,7 +281,6 @@ CONTINUE_FROM=
 CONTINUE_FROM_SET=0
 CONTINUE_SOURCE=
 GATES=()
-NO_GATE_PRESET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -336,12 +335,11 @@ for a in "$@"; do
     --continue-source) want_value="continue-source" ;;
     --continue-source=*) CONTINUE_SOURCE=${a#--continue-source=} ;;
     --gate) want_value=gate ;;
-    --gate=*) GATES+=("${a#--gate=}") ;;
-    --no-gate-preset) NO_GATE_PRESET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
     --yolo|--yolo=*) echo "error: --yolo is not a brief input; pass it to bin/fm-spawn.sh, which records the task's merge posture" >&2; exit 1 ;;
+    --*) echo "error: unknown brief option: ${a%%=*}" >&2; exit 1 ;;
     *) POS+=("$a") ;;
   esac
 done
@@ -470,8 +468,11 @@ ID=${POS[0]}
 BRANCH="$BRANCH_PREFIX$ID"
 # Completion gates are opt-in deterministic checks for the deliveries that have
 # no validation pipeline of their own (bin/fm-brief-gates-lib.sh).
-if [ "$KIND" = secondmate ] && { [ "${#GATES[@]}" -gt 0 ] || [ "$NO_GATE_PRESET" -eq 1 ]; }; then
-  echo "error: --gate and --no-gate-preset apply only to ship and scout briefs; a secondmate charter is not a task" >&2
+if [ "${FM_BRIEF_REPLAY_GATES:-0}" = 1 ]; then
+  while IFS= read -r gate || [ -n "$gate" ]; do GATES+=("$gate"); done
+fi
+if [ "$KIND" = secondmate ] && [ "${#GATES[@]}" -gt 0 ]; then
+  echo "error: --gate applies only to ship and scout briefs; a secondmate charter is not a task" >&2
   exit 1
 fi
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ] && [ "${#GATES[@]}" -gt 0 ]; then
@@ -483,7 +484,7 @@ for gate in ${GATES[@]+"${GATES[@]}"}; do
 done
 ALL_GATES=()
 if [ "$KIND" != secondmate ] && ! { [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; }; then
-  if [ "$NO_GATE_PRESET" -eq 0 ]; then
+  if [ "${FM_BRIEF_REPLAY_GATES:-0}" != 1 ]; then
     fm_gate_preset_read "$CONFIG" "${POS[1]:-}" || { echo "error: $FM_GATE_ERROR" >&2; exit 1; }
     ALL_GATES+=(${FM_GATE_PRESET[@]+"${FM_GATE_PRESET[@]}"})
   fi
@@ -736,15 +737,11 @@ JOURNAL_SECTION=
 SCOUT_WRITES="the report and status file below"
 GATES_SECTION=
 if [ "${#ALL_GATES[@]}" -gt 0 ]; then
-  GATES_SECTION=$(fm_gate_section "$DATA/$ID/gates.md" "${ALL_GATES[@]}")$'\n\n'
-  SCOUT_WRITES="the report, the status file below, and the gate results file named under Completion gates"
+  GATES_SECTION=$(fm_gate_section "${ALL_GATES[@]}")$'\n\n'
+  umask 077
 fi
 if [ "$JOURNAL_FORCED" = 1 ] || FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-vault.sh" path >/dev/null 2>&1; then
-  if [ -n "$GATES_SECTION" ]; then
-    SCOUT_WRITES="the report, the status file below, the gate results file named under Completion gates, and the work-journal file named under Work journal"
-  else
-    SCOUT_WRITES="the report, the status file below, and the work-journal file named under Work journal"
-  fi
+  SCOUT_WRITES="the report, the status file below, and the work-journal file named under Work journal"
   IFS= read -r -d '' JOURNAL_SECTION <<EOF || true
 
 # Work journal

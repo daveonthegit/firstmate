@@ -283,6 +283,31 @@ test_promote_requires_and_records_the_delivery_contract() {
   pass "fm-promote: promotion requires the delivery contract and records it exactly once"
 }
 
+test_promotion_applies_completion_gate_policy() {
+  local home mode id brief instructions out contract command='test -f README.md'
+  home="$TMP_ROOT/promote-gates/home"
+  mkdir -p "$home/state" "$home/config"
+  for mode in direct-PR local-only no-mistakes; do
+    id="gated-${mode%%-*}"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" proj --scout --gate "$command" >/dev/null || fail "scaffolding gated scout failed"
+    brief="$home/data/$id/brief.md"
+    instructions="$home/data/$id/ship-instructions.md"
+    fill_brief_subsections "$brief" 'Exercise gate promotion.' 'Check the existing README.'
+    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
+    out=$(FM_HOME="$home" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) || fail "gated promotion to $mode failed: $out"
+    if [ "$mode" = no-mistakes ]; then
+      assert_no_grep "$command" "$brief" "the no-mistakes relaunch still carried scout gates"
+      assert_grep 'pipeline replaces the scout completion gates' "$instructions" "the live steer did not retire the gates"
+    else
+      assert_grep "$command" "$brief" "the $mode relaunch lost its gate"
+      for contract in "$instructions" "$brief"; do
+        assert_grep 'against the final ship work before reporting done' "$contract" "the $mode contract did not require rerunning the gate"
+      done
+    fi
+  done
+  pass "fm-promote: eligible ships rerun scout gates and pipeline ships retire them"
+}
+
 # A home with config/spawn-base-primary-checkout can start a scout from the
 # primary checkout's default branch, which may carry commits origin has never
 # received, so a promotion to a publishing mode names origin's default branch as
@@ -1985,6 +2010,7 @@ test_spawn_refuses_a_brief_mode_mismatch
 test_spawn_notices_a_rigor_downgrade_against_the_registry
 test_scout_records_no_delivery_posture
 test_promote_requires_and_records_the_delivery_contract
+test_promotion_applies_completion_gate_policy
 test_promote_names_origin_for_a_publishing_mode_in_an_opted_in_home
 test_promote_refuses_a_symlinked_task_record
 test_promotion_delivers_the_real_definition_of_done

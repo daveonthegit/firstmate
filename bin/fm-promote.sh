@@ -68,6 +68,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-brief-gates-lib.sh
+. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
@@ -325,6 +327,16 @@ fi
 # promoted no-mistakes worker that never received the ask-user escalation rule or
 # the --yes ban is the delivery hole this file used to leave open.
 INSTRUCTIONS="$DATA/$ID/ship-instructions.md"
+SCOUT_GATES=$(fm_brief_gates "$SCOUT_BRIEF") || exit 1
+PROMOTION_GATE_RULE=
+if [ -n "$SCOUT_GATES" ]; then
+  if [ "$MODE" = no-mistakes ]; then
+    PROMOTION_GATE_RULE='The no-mistakes pipeline replaces the scout completion gates for this ship.'
+  else
+    PROMOTION_GATE_RULE='Rerun and pass all Completion gates from the task brief against the final ship work before reporting done, even if they passed during the scout.'
+  fi
+  umask 077
+fi
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -359,6 +371,7 @@ EOF
     printf '\nThe no-mistakes ask-user escalation below supersedes the scout rule 6 escalation shape.\n'
     printf '%s\n' "$PROMOTION_ASK_USER_BLOCK"
   fi
+  [ -z "$PROMOTION_GATE_RULE" ] || printf '\n%s\n' "$PROMOTION_GATE_RULE"
   printf '\n'
   fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES"
 }
@@ -394,11 +407,14 @@ BRIEF_FENCE_CLOSE=$(fm_brief_heading_parse "$SCOUT_BRIEF" '' fence-close) || {
 }
 BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
 {
-  cat "$SCOUT_BRIEF"
-  [ -z "$BRIEF_FENCE_CLOSE" ] || printf '\n%s\n' "$BRIEF_FENCE_CLOSE"
-  printf '\n\n'
-  printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"
-  promote_delivery_contract
+  if [ "$MODE" = no-mistakes ]; then
+    fm_brief_without_gates "$SCOUT_BRIEF"
+  else
+    cat "$SCOUT_BRIEF"
+  fi &&
+    { [ -z "$BRIEF_FENCE_CLOSE" ] || printf '\n%s\n' "$BRIEF_FENCE_CLOSE"; } &&
+    printf '\n\n# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC" &&
+    promote_delivery_contract
 } > "$BRIEF_REPLACEMENT" || {
   echo "error: could not render the promoted brief for mode=$MODE" >&2
   exit 1

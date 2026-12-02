@@ -2,7 +2,7 @@
 # Host-local leg for ship and scout workers a primary places on a worker host.
 #
 # Usage (reached through bin/fm-on.sh <worker-host-id> on the primary):
-#   fm-remote-worker-control.sh spawn <task-id> <project> [--scout] [flags...]  # # Task body on stdin
+#   fm-remote-worker-control.sh spawn <task-id> <project> [--scout] [flags...]  # brief input on stdin
 #   fm-remote-worker-control.sh route <task-id>
 #   fm-remote-worker-control.sh state <task-id>
 #   fm-remote-worker-control.sh send <task-id> <delivery-id> <message>
@@ -39,8 +39,9 @@
 # spawn re-renders the brief HERE with this host's bin/fm-brief.sh, so every
 # path a worker is told (status file, steering inbox, report, journal) is this
 # home's, then replaces the scaffold's `# Task` section with the primary's
-# `# Task` body read from stdin. Only that section crosses the machine
-# boundary; the primary forwards the scaffold-shaping facts as flags:
+# `# Task` body read from stdin. With --brief-payload, a NUL separates that
+# body from the source brief's completion gates, one command per line.
+# The primary forwards the other scaffold-shaping facts as flags:
 #   --scout                      scout instead of ship
 #   --mode <m> --yolo <on|off>   ship delivery contract (both required on a ship)
 #   --branch-prefix <p>          ship branch prefix
@@ -50,7 +51,6 @@
 #   --forge <f> [--shape <s>] [--pr <auto|manual>]  the project's forge binding
 #   --herdr-lab                  the Herdr isolation contract
 #   --journal                    include the work-journal section
-#   --gate <cmd>... --no-gate-preset  the brief's exact completion gates
 #   --harness <h> --model <m> --effort <e> --backend <b>  launch profile
 #   --continue-from <old-id>     continue <old-id> (bin/fm-handoff.sh --to <host>)
 #   --carried-remote <r> --carried-branch <b> --carried-head <sha>  a ship's carried work
@@ -228,6 +228,7 @@ replace_task_section() { # <brief> <body-file>
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
   local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0 closes=''
+  local brief_payload=0 consent_set=0 task_text gates=''
   local -a brief_args spawn_args
   shift 2
   validate_id "$id"
@@ -242,16 +243,17 @@ cmd_spawn() {
       --auto-placement) auto_placement=1; continue ;;
       --herdr-lab) brief_args+=(--herdr-lab); continue ;;
       --journal) brief_args+=(--journal); continue ;;
-      --no-gate-preset) brief_args+=(--no-gate-preset); continue ;;
+      --brief-payload) brief_payload=1; continue ;;
     esac
     [ "$#" -gt 0 ] || die "$flag requires a value"
     value=$1
     shift
     case "$flag" in
-      --mode|--branch-prefix|--base-branch|--upstream-consent)
+      --mode|--branch-prefix|--base-branch)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
+      --upstream-consent) consent_set=1; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
-      --forge|--shape|--pr|--gate) brief_args+=("$flag" "$value") ;;
+      --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
       --continue-from) validate_id "$value"; cont_from=$value ;;
       --carried-remote) cont_remote=$value ;;
@@ -266,9 +268,7 @@ cmd_spawn() {
   if [ ! -d "$proj_dir" ] || [ -L "$proj_dir" ] || ! git -C "$proj_dir" rev-parse --git-dir >/dev/null 2>&1; then
     die "project $project is not cloned on this worker host at $proj_dir"
   fi
-  case " ${brief_args[*]} " in
-    *' --upstream-consent '*) brief_args+=(--project "$proj_dir") ;;
-  esac
+  [ "$consent_set" -eq 0 ] || brief_args+=(--project "$proj_dir")
   if [ -n "$cont_from" ]; then
     [ "$cont_from" != "$id" ] || die "task $id cannot continue itself"
     fm_continuation_fields_valid "$kind" "$cont_remote" "$cont_branch" "$cont_head" \
@@ -314,7 +314,13 @@ cmd_spawn() {
   body=$(mktemp "${TMPDIR:-/tmp}/fm-remote-worker-task.XXXXXX") || die "cannot stage the task body"
   # shellcheck disable=SC2064 # both paths are fixed for this invocation.
   trap "rm -f -- '$body'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
-  cat > "$body"
+  if [ "$brief_payload" -eq 1 ]; then
+    IFS= read -r -d '' task_text || die "the primary sent an incomplete brief payload for $id"
+    printf '%s' "$task_text" > "$body"
+    gates=$(cat) || die "cannot read completion gates for $id"
+  else
+    cat > "$body"
+  fi
   [ -n "$(tr -d '[:space:]' < "$body")" ] || die "the primary sent an empty # Task body for $id"
   if [ -n "$cont_from" ]; then
     # The carried Task comes from the primary's body, not a brief of this home.
@@ -335,7 +341,7 @@ cmd_spawn() {
     rm -f -- "$claim" "$brief" "$DATA/$id/launch-brief.md"
     rmdir -- "$DATA/$id" 2>/dev/null || true
   }
-  if ! out=$("$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
+  if ! out=$(printf '%s' "$gates" | FM_BRIEF_REPLAY_GATES="$brief_payload" "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
     printf '%s\n' "$out" >&2
     spawn_abandon
     die "could not render the brief for $id on this worker host"
