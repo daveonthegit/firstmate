@@ -177,6 +177,11 @@
 # regular file, or text carrying its own "Delivery contract: mode=" line (which
 # a later scout promotion could not outrank), stops the scaffold before
 # anything is written. Secondmate charters never take it.
+# When the project named by <repo-name> has a standing-knowledge file in this
+# home, ship and scout scaffolds embed it whole as "# Project standing
+# knowledge" right after the Task (and any Continuation), so it is never part
+# of the captain's intent; bin/fm-standing.sh owns the file, the section, and
+# its refusals, and a refusal stops the scaffold before anything is written.
 # When bin/fm-vault.sh path confirms config/obsidian-vault is enabled, ship and
 # scout briefs also request data/<task-id>/journal.md from its template.
 # Refuses to overwrite an existing brief.
@@ -522,6 +527,16 @@ append_brief_include() {
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 
+# The project's standing knowledge is rendered whole before anything is
+# written, so a file render refuses stops the scaffold instead of leaving a
+# partial brief or a truncated copy (bin/fm-standing.sh owns the section).
+STANDING_SECTION=
+if [ "$KIND" != secondmate ]; then
+  STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-standing.sh" render "${POS[1]:-}" --task "$ID") || exit 1
+  [ -z "$STANDING_SECTION" ] || STANDING_SECTION+=$'\n\n'
+fi
+
 BRIEF="$DATA/$ID/brief.md"
 [ -e "$BRIEF" ] && { echo "error: $BRIEF already exists" >&2; exit 1; }
 mkdir -p "$DATA/$ID"
@@ -840,7 +855,7 @@ You are a crewmate: an autonomous worker agent managed by firstmate. Work on you
 
 $TASK_SECTION
 
-$CONTINUATION_BLOCK$HERDR_SECTION
+$CONTINUATION_BLOCK$STANDING_SECTION$HERDR_SECTION
 
 # Setup
 $SETUP_BASE
@@ -920,7 +935,7 @@ You are a crewmate: an autonomous worker agent managed by firstmate. Work on you
 
 $TASK_SECTION
 
-$CONTINUATION_BLOCK$HERDR_SECTION
+$CONTINUATION_BLOCK$STANDING_SECTION$HERDR_SECTION
 
 # Setup
 $SETUP_BASE

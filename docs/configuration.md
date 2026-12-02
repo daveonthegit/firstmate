@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [project standing knowledge](#project-standing-knowledge-dataprojectsstandingmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Sharing one fleet's records between machines | [Supervisor lease](#supervisor-lease-datasupervisorlease) and [supervising from another machine](supervisor-takeover.md) |
@@ -103,6 +103,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Project and secondmate registries.
 - Captain preferences and optional shared captain preferences.
+- Optional per-project [standing knowledge](#project-standing-knowledge-dataprojectsstandingmd) under `data/projects/<project>/`.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 - The optional [supervisor lease](#supervisor-lease-datasupervisorlease), only when `data/` is a git repository with a remote.
@@ -1384,6 +1385,33 @@ Before changing it, inspect the current file and curate the matching bullet in p
 
 Shared captain preferences that apply across secondmate domains live only in the primary home's optional `data/captain-shared.md`.
 `secondmate-provisioning` owns its propagation contract, including the required header, read-only secondmate copies, quarantine diagnostics, and the rollout rule that existing homes trim `data/captain.md` by hand after first propagation rather than deleting private content automatically.
+
+## Project standing knowledge (data/projects/.../standing.md)
+
+The optional local, gitignored `data/projects/<project>/standing.md` holds the captain's standing directions for one project: the designs and assets the captain approved, each with its source files and whether it is wired into the product yet, and the captain's standing rules for that project.
+`<project>` is the project's registry name in `data/projects.md`, the same name `bin/fm-brief.sh` is given.
+Every entry carries its date and a quote of the captain's own words, and entries are written only from those words, never from firstmate's inference.
+This is a captain-private firstmate-home surface, not project memory: a project's committed `AGENTS.md` stays human-extended only.
+
+Every ship and scout brief for that project embeds the file whole, in its own bounded `# Project standing knowledge` section after the task, so workers never search for it and it never becomes part of the captain's intent.
+A file over the byte cap, or one that would break the brief's structure, stops the scaffold rather than being truncated.
+A cited source whose file changed or vanished since it was recorded is shown as needing rechecking, and the brief asks the worker to report a `Sources used:` line naming the entries and files it relied on.
+
+Firstmate records entries through `bin/fm-standing.sh`:
+
+- When firstmate records a captain approval of a design or asset set, through a captain-hold answer or directly from chat, run `bin/fm-standing.sh approve` with the captain's words and the approved source files, which records wired status `not yet`, then file the backlog task that wires the set in.
+  Run `bin/fm-standing.sh wired` when that work lands.
+- Record a standing rule the captain states for one project with `bin/fm-standing.sh rule`; preferences that are not project-scoped stay in `data/captain.md`.
+- After any change to the file, run `bin/fm-standing.sh resend <project>`, which steers every live worker of that project still holding an older copy; after a worker reports a context compaction or restart, resend to that one task with `--force`.
+
+No worker signal reports a compaction yet, so that resend stays a manual step.
+A worker running on another machine through a [worker host](#worker-hosts-dataworker-hostsmd) does not receive the section in its brief, because only the task text crosses to that host, so `check` lists it as stale until `resend` delivers the section through the ordinary steer path.
+
+Each secondmate home keeps its own files under its own `data/projects/`, and nothing propagates them between homes.
+To adopt this in a home that already keeps an approved-canon ledger, such as a table of approved sets plus a list of design rules read before every brief, enter each approved set with `approve` (its source files, the captain's approval words, and its current wired status through `--wired`) and each design rule the captain stated with `rule`, then retire the ledger and any captain-preference rule telling firstmate to read it.
+A ledger row or rule whose captain words cannot be found stays out until the captain confirms it.
+
+The script header owns the file format, digests, render refusals, the byte cap, and the resend mechanics.
 
 ## Operational learnings (data/learnings.md)
 
