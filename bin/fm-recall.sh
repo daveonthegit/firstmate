@@ -2,44 +2,38 @@
 # fm-recall.sh - zero-LLM full-text recall over this home's private records.
 #
 # Usage:
-#   fm-recall.sh refresh
-#   fm-recall.sh query [--limit N] [--any] [--no-refresh] <words>...
+#   fm-recall.sh query <words>...
 #   fm-recall.sh --help
 #
-# refresh brings the home's SQLite FTS5 index at state/recall-index.sqlite3 up
-#   to date and prints one summary line. Only files whose mtime or size changed
-#   since the last refresh are re-read; files that disappeared are dropped.
-# query refreshes first (unless --no-refresh), then prints up to N (default 10)
-#   BM25-ranked hits, best first, as two lines each:
+# query incrementally updates the private SQLite FTS5 index at
+#   state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
 #     <absolute-path>:<line>  [<kind>]  <section heading>
 #         <snippet with matched terms in [brackets]>
-#   Every word must match (porter-stemmed, case-insensitive); --any matches any
-#   word. Punctuation is ignored, so FTS5 operators cannot be injected.
+#   Beads hits use the task reference beads:<id> and a line in the listed record.
+#   Every word must match (porter-stemmed, case-insensitive).
+#   Punctuation separates words. FTS5 operators are treated as plain text.
 #
 # Indexed sources, all under this home's data directory unless noted:
 #   <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
 #   learnings.md, captain.md, captain-shared.md         kinds learnings, captain
 #   memory-archive.md (the stow cold tier)              kind memory-archive
-#   backlog.md Done section and done-archive.md, one    kind backlog-done
-#     chunk per closed item, so resolved captain holds and their recorded
-#     decisions are searchable (markdown backlog backend only)
+#   Recorded captain resolutions from the Markdown     kind backlog-done
+#     backlog and its in-home data archive, or from the Beads backlog
 #   <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
 #     resolves a configured Obsidian vault
 # Files are chunked at Markdown headings and into windows of at most 60 lines.
-# Symlinks, dot-directories, and files over 8 MiB are skipped. The index is a
-# disposable cache: deleting it only costs one full rebuild on the next call.
+# Symlinked records and dot-directories are skipped. Removing the disposable
+# index triggers one full rebuild on the next query.
 #
-# Exit codes: 0 success or hits printed, 1 no hits, 2 usage or index error.
-# Requires python3 whose sqlite3 module has FTS5. No network, no model calls.
+# Exit codes: 0 hits printed or help, 1 no hits, 2 usage or index error.
+# Requires Python 3.11+ with SQLite FTS5, plus tasks-axi for a Beads backlog.
+# No network or model calls from recall.
 #
-# Environment: FM_HOME, FM_DATA_OVERRIDE, FM_STATE_OVERRIDE select the home.
+# Environment: FM_HOME selects the home.
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-FM_ROOT=${FM_ROOT_OVERRIDE:-$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)}
-FM_HOME=${FM_HOME:-$FM_ROOT}
-DATA=${FM_DATA_OVERRIDE:-$FM_HOME/data}
-STATE=${FM_STATE_OVERRIDE:-$FM_HOME/state}
+FM_ROOT=${FM_ROOT_OVERRIDE:-$SCRIPT_DIR/..}
 
 usage() {
   awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
@@ -50,19 +44,11 @@ die() { printf 'fm-recall: %s\n' "$1" >&2; exit 2; }
 [ "$#" -ge 1 ] || { usage >&2; exit 2; }
 case "$1" in
   -h|--help) usage; exit 0 ;;
-  refresh) [ "$#" -eq 1 ] || die "refresh takes no arguments" ;;
   query) [ "$#" -ge 2 ] || die "query needs at least one word" ;;
   *) die "unknown command: $1 (see fm-recall.sh --help)" ;;
 esac
+shift
 
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
-[ -d "$DATA" ] || die "no data directory at $DATA"
-
-journal=
-if vault=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-vault.sh" path 2>/dev/null) \
-  && [ -d "$vault/Journal" ] && [ ! -L "$vault/Journal" ]; then
-  journal="$vault/Journal"
-fi
-
-exec python3 "$SCRIPT_DIR/fm-recall.py" --db "$STATE/recall-index.sqlite3" \
-  --data "$DATA" --journal "$journal" "$@"
+FM_HOME=$(CDPATH='' cd -- "${FM_HOME:-$FM_ROOT}" && pwd -P) || die "cannot resolve FM_HOME"
+FM_HOME="$FM_HOME" exec python3 "$SCRIPT_DIR/fm-recall.py" "$@"

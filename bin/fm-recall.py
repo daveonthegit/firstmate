@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
-"""SQLite FTS5 index engine for fm-recall.sh.
-
-The shell wrapper owns the public command line and home resolution.
-This helper owns the source walk, chunking, the incremental mtime refresh,
-and ranked queries. It makes no network and no model calls.
-"""
+"""SQLite FTS5 index engine for fm-recall.sh."""
 
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
+from dataclasses import dataclass
+from hashlib import sha256
+import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 import stat
+import subprocess
 import sys
-from dataclasses import dataclass
+import tomllib
 from typing import Iterator
+from uuid import uuid4
 
-SCHEMA_VERSION = 1
-MAX_FILE_BYTES = 8 * 1024 * 1024
+SCHEMA_VERSION = 2
 WINDOW_LINES = 60
 HEADING = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
-DONE_ITEM = re.compile(r"^- \[[xX]\] ")
-TOP_SECTION = re.compile(r"^## ")
-WORD = re.compile(r"\w+", re.UNICODE)
+TASK_ROW = re.compile(r"^- \[[ xX]\] ")
+RESOLUTION = re.compile(
+    r"(?m)^[ \t]*Resolution recorded by fm-(?:captain|decision)-hold\.[ \t]*$"
+)
+DECISION_LABEL = re.compile(r"(?m)^[ \t]*(?:Captain decision|Reconciliation evidence):")
 TASK_FILES = (("report.md", "report"), ("brief.md", "brief"), ("journal.md", "journal"))
 HOME_FILES = (
     ("learnings.md", "learnings"),
@@ -40,77 +43,177 @@ class RecallError(RuntimeError):
 
 @dataclass
 class Source:
-    path: str
     kind: str
-    mtime_ns: int
-    size: int
+    signature: str
+    decision: tuple[str, str] | None = None
 
 
 @dataclass
 class Chunk:
     line: int
+    title_line: int
     title: str
     body: str
 
 
-def regular_file(path: str) -> os.stat_result | None:
-    """Stat a regular, non-symlink file within the size cap, else None."""
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
-        return None
-    return st
+def fingerprint(st: os.stat_result) -> str:
+    return f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}:{st.st_mtime_ns}:{st.st_size}"
 
 
-def plain_dirs(parent: str) -> Iterator[os.DirEntry]:
+def add_source(found: dict[str, Source], path: Path, kind: str) -> None:
     try:
-        entries = sorted(os.scandir(parent), key=lambda e: e.name)
-    except OSError:
+        st = path.lstat()
+    except FileNotFoundError:
         return
-    for entry in entries:
-        if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
-            yield entry
+    if stat.S_ISREG(st.st_mode):
+        found[str(path)] = Source(kind, fingerprint(st))
 
 
-def add_source(found: dict[str, Source], path: str, kind: str) -> None:
-    st = regular_file(path)
-    if st is not None:
-        found[path] = Source(path, kind, st.st_mtime_ns, st.st_size)
+def entries(parent: Path) -> Iterator[os.DirEntry]:
+    with os.scandir(parent) as children:
+        yield from (entry for entry in children if not entry.name.startswith("."))
 
 
-def collect_sources(data: str, journal: str | None) -> dict[str, Source]:
+def read_config(path: Path) -> dict:
+    try:
+        with path.open("rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        raise RecallError(f"invalid tasks-axi configuration at {path}: {exc}") from exc
+
+
+def toon_row(line: str) -> list[str]:
+    fields = []
+    decoder = json.JSONDecoder()
+    while True:
+        if line.startswith('"'):
+            field, end = decoder.raw_decode(line)
+            fields.append(field)
+            line = line[end:]
+            if not line:
+                return fields
+            if not line.startswith(","):
+                raise RecallError("invalid tasks-axi row")
+            line = line[1:]
+        else:
+            field, separator, line = line.partition(",")
+            fields.append(field)
+            if not separator:
+                return fields
+
+
+def is_resolution(body: str) -> bool:
+    marker = RESOLUTION.search(body)
+    return marker is not None and DECISION_LABEL.search(body, marker.end()) is not None
+
+
+def beads_sources(home: Path, found: dict[str, Source]) -> None:
+    result = subprocess.run(
+        ["tasks-axi", "list", "--backend", "beads", "--fields", "body"],
+        cwd=home, capture_output=True, text=True, timeout=20,
+    )
+    if result.returncode:
+        reason = (result.stderr or result.stdout).strip().partition("\n")[0]
+        raise RecallError(f"tasks-axi could not list Beads decisions: {reason}")
+    lines = result.stdout.split("\n")
+    header = re.fullmatch(r"tasks\[(\d+)\]\{id,state,kind,repo,title,body\}:", lines[1]) if len(lines) > 1 else None
+    if lines[:2] == ["count: 0", "tasks: 0 tasks in this backlog"]:
+        return
+    if header is None:
+        raise RecallError("unexpected tasks-axi listing format for Beads decisions")
+    count = int(header[1])
+    rows = lines[2:2 + count]
+    if len(rows) != count or lines[0] != f"count: {count}":
+        raise RecallError("incomplete tasks-axi listing for Beads decisions")
+    for row in rows:
+        if not row.startswith("  "):
+            raise RecallError("incomplete tasks-axi row for Beads decisions")
+        key, _, _, _, title, body = toon_row(row[2:])
+        if is_resolution(body):
+            signature = sha256(row.encode()).hexdigest()
+            found[f"beads:{key}"] = Source("backlog-done", signature, (title, body))
+
+
+def collect_sources(home: Path) -> dict[str, Source]:
+    data = home / "data"
     found: dict[str, Source] = {}
     for name, kind in HOME_FILES:
-        add_source(found, os.path.join(data, name), kind)
-    add_source(found, os.path.join(data, "backlog.md"), "backlog-done")
-    add_source(found, os.path.join(data, "done-archive.md"), "backlog-done")
-    for entry in plain_dirs(data):
-        for name, kind in TASK_FILES:
-            add_source(found, os.path.join(entry.path, name), kind)
-    if journal:
+        add_source(found, data / name, kind)
+    for entry in entries(data):
+        if entry.is_dir(follow_symlinks=False):
+            for name, kind in TASK_FILES:
+                add_source(found, Path(entry.path) / name, kind)
+    local = read_config(home / ".tasks.toml")
+    user = read_config(Path.home() / ".tasks-axi" / "config.toml") if os.environ.get("HOME") else {}
+    backend = os.environ.get("TASKS_AXI_BACKEND", local.get("backend", user.get("backend", "markdown")))
+    if backend == "markdown":
+        add_source(found, data / "backlog.md", "backlog-done")
+        archive = local.get("markdown", {}).get("archive") or user.get("markdown", {}).get("archive")
+        if archive and not isinstance(archive, str):
+            raise RecallError("the Markdown archive path must be a string")
+        path = Path(os.path.abspath(home / archive)) if archive else data / "done-archive.md"
+        if data in path.parents:
+            try:
+                parent = path.parent.resolve(strict=True)
+            except FileNotFoundError:
+                pass
+            else:
+                if parent == data or data in parent.parents:
+                    add_source(found, parent / path.name, "backlog-done")
+    elif backend == "beads":
+        beads_sources(home, found)
+    else:
+        raise RecallError(f"unsupported tasks-axi backend: {backend}")
+
+    journal = vault_journal(home)
+    if journal is not None:
         stack = [journal]
         while stack:
-            current = stack.pop()
-            for entry in plain_dirs(current):
-                stack.append(entry.path)
-            try:
-                names = sorted(os.listdir(current))
-            except OSError:
-                continue
-            for name in names:
-                if name.endswith(".md") and not name.startswith("."):
-                    add_source(found, os.path.join(current, name), "vault")
+            for entry in entries(stack.pop()):
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.name.endswith(".md"):
+                    add_source(found, Path(entry.path), "vault")
     return found
 
 
-def read_lines(path: str) -> list[str]:
-    with open(path, "rb") as handle:
-        return handle.read().decode("utf-8", errors="replace").splitlines()
+def vault_journal(home: Path) -> Path | None:
+    config = home / "config" / "obsidian-vault"
+    try:
+        if not stat.S_ISREG(config.stat().st_mode):
+            raise RecallError(f"not a regular vault configuration: {config}")
+        config.read_bytes()
+    except FileNotFoundError:
+        return None
+    env = dict(os.environ, FM_HOME=str(home), FM_CONFIG_OVERRIDE=str(home / "config"))
+    result = subprocess.run(
+        [str(Path(__file__).with_name("fm-vault.sh")), "path"],
+        env=env, capture_output=True, text=True,
+    )
+    if result.returncode == 1 and not result.stderr:
+        return None
+    if result.returncode:
+        raise RecallError(result.stderr.strip() or "could not resolve the configured vault")
+    journal = Path(result.stdout.rstrip("\n")) / "Journal"
+    try:
+        return journal if stat.S_ISDIR(journal.lstat().st_mode) else None
+    except FileNotFoundError:
+        return None
 
 
-def windowed(start: int, title: str, lines: list[str]) -> Iterator[Chunk]:
+def open_source(path: str, source: Source):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    handle = os.fdopen(fd, encoding="utf-8", errors="replace")
+    st = os.fstat(handle.fileno())
+    if not stat.S_ISREG(st.st_mode) or fingerprint(st) != source.signature:
+        handle.close()
+        raise RecallError(f"source changed during recall: {path}")
+    return handle
+
+
+def windowed(start: int, title_line: int, title: str, lines: list[str]) -> Iterator[Chunk]:
     for offset in range(0, len(lines), WINDOW_LINES):
         part = lines[offset:offset + WINDOW_LINES]
         lead = 0
@@ -118,7 +221,7 @@ def windowed(start: int, title: str, lines: list[str]) -> Iterator[Chunk]:
             lead += 1
         body = "\n".join(part[lead:]).rstrip()
         if body:
-            yield Chunk(start + offset + lead, title, body)
+            yield Chunk(start + offset + lead, title_line, title, body)
 
 
 def chunk_markdown(lines: list[str]) -> Iterator[Chunk]:
@@ -129,166 +232,155 @@ def chunk_markdown(lines: list[str]) -> Iterator[Chunk]:
             fenced = not fenced
         match = None if fenced else HEADING.match(line)
         if match and current:
-            yield from windowed(start, title, current)
+            yield from windowed(start, start, title, current)
             start, current = number, []
         if match:
             title = match.group(1)
         current.append(line)
-    yield from windowed(start, title, current)
+    yield from windowed(start, start, title, current)
 
 
-def chunk_done_items(lines: list[str], whole_file: bool) -> Iterator[Chunk]:
-    """One chunk per closed backlog item; backlog.md only inside its Done section."""
-    in_done = whole_file
+def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
     start, current = 0, []
 
     def flush() -> Iterator[Chunk]:
-        if current:
-            title = DONE_ITEM.sub("", current[0])[:120]
-            yield from windowed(start, title, current)
+        if current and is_resolution("\n".join(current[1:])):
+            title = TASK_ROW.sub("", current[0])
+            yield from windowed(start, start, title, current)
 
     for number, line in enumerate(lines, 1):
-        if TOP_SECTION.match(line):
-            yield from flush()
-            current = []
-            if not whole_file:
-                in_done = line.strip().lower() == "## done"
-            continue
-        if not in_done:
-            continue
-        if DONE_ITEM.match(line):
+        if TASK_ROW.match(line):
             yield from flush()
             start, current = number, [line]
-        elif current:
+        elif current and (not line.strip() or line.startswith(("  ", "\t"))):
             current.append(line)
+        else:
+            yield from flush()
+            current = []
     yield from flush()
 
 
-def chunks_for(source: Source) -> Iterator[Chunk]:
-    lines = read_lines(source.path)
+def chunks_for(path: str, source: Source) -> Iterator[Chunk]:
+    if source.decision is not None:
+        title, body = source.decision
+        yield from windowed(1, 1, title, [title, *body.split("\n")])
+        return
+    with open_source(path, source) as handle:
+        lines = handle.read().split("\n")
     if source.kind == "backlog-done":
-        whole = os.path.basename(source.path) != "backlog.md"
-        return chunk_done_items(lines, whole)
-    return chunk_markdown(lines)
+        yield from chunk_decisions(lines)
+    else:
+        yield from chunk_markdown(lines)
 
 
-def connect(db_path: str) -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=30)
-    try:
-        conn.execute("CREATE VIRTUAL TABLE temp.fts5_probe USING fts5(x)")
-        conn.execute("DROP TABLE temp.fts5_probe")
-    except sqlite3.OperationalError as exc:
-        raise RecallError(f"this python3 sqlite3 lacks FTS5 support: {exc}") from exc
+def private_cache(db_path: Path) -> None:
+    os.umask(0o077)
+    db_path.parent.mkdir(exist_ok=True)
+    if not stat.S_ISDIR(db_path.parent.lstat().st_mode):
+        raise RecallError(f"not a real state directory: {db_path.parent}")
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        path = str(db_path) + suffix
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
+                raise RecallError(f"not an owner-controlled cache file: {path}")
+            if stat.S_IMODE(st.st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE VIRTUAL TABLE temp.query_text USING fts5(text, tokenize = 'unicode61')")
+    conn.execute("CREATE VIRTUAL TABLE temp.query_terms USING fts5vocab(query_text, 'row')")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version != SCHEMA_VERSION:
-        conn.executescript(
-            "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS chunks;"
-            "CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT NOT NULL,"
-            " mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL);"
-            "CREATE VIRTUAL TABLE chunks USING fts5("
-            " path UNINDEXED, kind UNINDEXED, line UNINDEXED, title, body,"
-            " tokenize = 'porter unicode61');"
-            f"PRAGMA user_version = {SCHEMA_VERSION};"
+    if version == SCHEMA_VERSION:
+        return
+    conn.execute("DROP TABLE IF EXISTS files")
+    conn.execute("DROP TABLE IF EXISTS chunks")
+    conn.execute("CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT NOT NULL, signature TEXT NOT NULL)")
+    conn.execute(
+        "CREATE VIRTUAL TABLE chunks USING fts5("
+        " path UNINDEXED, kind UNINDEXED, line UNINDEXED, title_line UNINDEXED, title, body,"
+        " tokenize = 'porter unicode61')"
+    )
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def refresh(conn: sqlite3.Connection, home: Path) -> None:
+    found = collect_sources(home)
+    known = {path: (kind, signature) for path, kind, signature in
+             conn.execute("SELECT path, kind, signature FROM files")}
+    changed = {}
+    for path, source in found.items():
+        if known.get(path) != (source.kind, source.signature):
+            changed[path] = source
+        elif source.decision is None:
+            open_source(path, source).close()
+    stale = (known.keys() - found.keys()) | (known.keys() & changed.keys())
+    if stale:
+        conn.execute("CREATE TEMP TABLE stale (path TEXT PRIMARY KEY)")
+        conn.executemany("INSERT INTO stale VALUES (?)", ((path,) for path in stale))
+        conn.execute("DELETE FROM chunks WHERE path IN (SELECT path FROM stale)")
+        conn.execute("DELETE FROM files WHERE path IN (SELECT path FROM stale)")
+    for path, source in sorted(changed.items()):
+        conn.executemany(
+            "INSERT INTO chunks (path, kind, line, title_line, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+            ((path, source.kind, c.line, c.title_line, c.title, c.body) for c in chunks_for(path, source)),
         )
-    return conn
+        conn.execute("INSERT INTO files VALUES (?, ?, ?)", (path, source.kind, source.signature))
 
 
-def refresh(conn: sqlite3.Connection, data: str, journal: str | None) -> tuple[int, int, int]:
-    found = collect_sources(data, journal)
-    known = {row[0]: (row[1], row[2], row[3]) for row in
-             conn.execute("SELECT path, kind, mtime_ns, size FROM files")}
-    updated = removed = 0
-    with conn:
-        for path in sorted(set(known) - set(found)):
-            conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-            conn.execute("DELETE FROM files WHERE path = ?", (path,))
-            removed += 1
-        for path in sorted(found):
-            source = found[path]
-            if known.get(path) == (source.kind, source.mtime_ns, source.size):
-                continue
-            try:
-                chunks = list(chunks_for(source))
-            except OSError:
-                continue
-            conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-            conn.executemany(
-                "INSERT INTO chunks (path, kind, line, title, body) VALUES (?, ?, ?, ?, ?)",
-                [(path, source.kind, c.line, c.title, c.body) for c in chunks],
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO files (path, kind, mtime_ns, size) VALUES (?, ?, ?, ?)",
-                (path, source.kind, source.mtime_ns, source.size),
-            )
-            updated += 1
-    return len(found), updated, removed
-
-
-def match_query(terms: list[str], any_term: bool) -> str:
-    quoted = ['"' + term.replace('"', '""') + '"' for term in terms]
-    return (" OR " if any_term else " ").join(quoted)
-
-
-def hit_line(body: str, start: int, terms: list[str]) -> int:
-    """First line of the chunk naming a query term, else the chunk start."""
-    lowered = [term.lower() for term in terms]
-    stems = [term[:max(3, len(term) - 3)] for term in lowered]
-    for needles in (lowered, stems):
-        for offset, line in enumerate(body.split("\n")):
-            text = line.lower()
-            if any(needle in text for needle in needles):
-                return start + offset
-    return start
-
-
-def query(conn: sqlite3.Connection, words: list[str], limit: int, any_term: bool) -> int:
-    terms = [w for word in words for w in WORD.findall(word)]
+def query(conn: sqlite3.Connection, words: list[str]) -> list[tuple[str, str]]:
+    conn.execute("INSERT INTO query_text VALUES (?)", (" ".join(words),))
+    terms = [term for (term,) in conn.execute("SELECT term FROM query_terms")]
     if not terms:
         raise RecallError("query has no searchable words")
+    match = " ".join('"' + term.replace('"', '""') + '"' for term in terms)
+    marker = uuid4().hex
     rows = conn.execute(
-        "SELECT path, kind, line, title, body,"
-        " snippet(chunks, 4, '[', ']', '...', 24)"
+        "SELECT path, kind, line, title_line, title, highlight(chunks, 5, ?, ''),"
+        " snippet(chunks, 5, '[', ']', '...', 24), snippet(chunks, 4, '[', ']', '...', 24)"
         " FROM chunks WHERE chunks MATCH ?"
-        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 4.0, 1.0) LIMIT ?",
-        (match_query(terms, any_term), limit),
-    ).fetchall()
-    for path, kind, line, title, body, snippet in rows:
-        number = hit_line(body, int(line), terms)
+        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0) LIMIT 10",
+        (marker, match),
+    )
+    hits = []
+    for path, kind, line, title_line, title, marked, body_snippet, title_snippet in rows:
+        before, found, _ = marked.partition(marker)
+        number = int(line) + before.count("\n") if found else title_line
+        snippet = body_snippet if found else title_snippet
         heading = f"  {title}" if title else ""
-        print(f"{path}:{number}  [{kind}]{heading}")
-        print("    " + " ".join(snippet.split()))
-    return 0 if rows else 1
+        hits.append((f"{path}:{number}  [{kind}]{heading}", "    " + " ".join(snippet.split())))
+    return hits
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="fm-recall.py")
-    parser.add_argument("--db", required=True)
-    parser.add_argument("--data", required=True)
-    parser.add_argument("--journal", default="")
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("refresh")
-    ask = sub.add_parser("query")
-    ask.add_argument("--limit", type=int, default=10)
-    ask.add_argument("--any", action="store_true")
-    ask.add_argument("--no-refresh", action="store_true")
-    ask.add_argument("words", nargs="+")
+    parser = argparse.ArgumentParser(prog="fm-recall.sh query", add_help=False)
+    parser.add_argument("words", nargs="+")
     args = parser.parse_args(argv)
-    journal = args.journal or None
+    home = Path(os.environ["FM_HOME"])
+    db_path = home / "state" / "recall-index.sqlite3"
     try:
-        conn = connect(args.db)
-        if args.command == "refresh":
-            total, updated, removed = refresh(conn, args.data, journal)
-            print(f"fm-recall: {total} files indexed ({updated} refreshed, {removed} removed)")
-            return 0
-        if args.limit < 1:
-            raise RecallError("--limit must be a positive integer")
-        if not args.no_refresh:
-            refresh(conn, args.data, journal)
-        return query(conn, args.words, args.limit, args.any)
-    except (RecallError, sqlite3.Error) as exc:
+        if not stat.S_ISDIR((home / "data").lstat().st_mode):
+            raise RecallError(f"not a real data directory: {home / 'data'}")
+        private_cache(db_path)
+        with closing(sqlite3.connect(db_path, timeout=30)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            ensure_schema(conn)
+            refresh(conn, home)
+            hits = query(conn, args.words)
+    except (RecallError, sqlite3.Error, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"fm-recall: {exc}", file=sys.stderr)
         return 2
+    for location, snippet in hits:
+        print(location)
+        print(snippet)
+    return 0 if hits else 1
 
 
 if __name__ == "__main__":
