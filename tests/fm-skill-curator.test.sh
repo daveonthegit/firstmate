@@ -22,19 +22,21 @@ curator() {
 # install_skill <home> <name>: install through the public approve path, then
 # age the skill file and its install record to OLD.
 install_skill() {
-  local home=$1 name=$2 body="$TMP_ROOT/$2.body"
+  local home=$1 name=$2 body="$TMP_ROOT/$2.body" digest
   printf '# %s\n\nSteps.\n' "$name" > "$body"
   FM_HOME="$home" bash "$DISTILL" draft task-a "$name" --description "Load when $name applies." --body-file "$body" >/dev/null
-  FM_HOME="$home" bash "$DISTILL" approve "$name" >/dev/null
+  digest=$(FM_HOME="$home" bash "$DISTILL" show "$name" | sed -n 's/^approval_digest=//p')
+  FM_HOME="$home" bash "$DISTILL" approve "$name" "$digest" >/dev/null
   fm_touch_epoch "$OLD" "$home/.agents/skills/$name/SKILL.md"
   awk -F '\t' -v OFS='\t' -v n="$name" -v t="$OLD" '$3 == n { $1 = t } { print }' \
-    "$home/data/local-skills/usage.tsv" > "$home/data/local-skills/usage.tsv.new"
-  mv "$home/data/local-skills/usage.tsv.new" "$home/data/local-skills/usage.tsv"
+    "$home/state/local-skills/usage.tsv" > "$home/state/local-skills/usage.tsv.new"
+  mv "$home/state/local-skills/usage.tsv.new" "$home/state/local-skills/usage.tsv"
 }
 
 new_home() {
   local home="$TMP_ROOT/$1"
   fm_git_init_commit "$home" >/dev/null
+  printf '/state/\n/data/\n' > "$home/.gitignore"
   mkdir -p "$home/data/task-a"
   printf 'report\n' > "$home/data/task-a/report.md"
   mkdir -p "$home/.agents/skills/tracked-skill"
@@ -45,7 +47,7 @@ new_home() {
   printf '%s\n' "$home"
 }
 
-test_stale_listing_uses_ledger_briefs_and_pins() {
+test_stale_listing_uses_ledger_and_pins() {
   local home out
   home=$(new_home stale)
   install_skill "$home" idle-skill
@@ -62,76 +64,86 @@ test_stale_listing_uses_ledger_briefs_and_pins() {
   out=$(curator "$home" list)
   assert_not_contains "$out" "tracked-skill" "tracked skill listed as local"
   assert_contains "$out" "skill=briefed-skill" "local skill missing from list"
-  assert_contains "$out" "idle_days=0 via=brief pinned=no" "brief mention not counted as use"
+  assert_contains "$out" "idle_days=0 via=ledger pinned=no" "recorded use not counted"
   assert_contains "$out" "skill=pinned-skill" "pinned skill missing from list"
   assert_contains "$out" "pinned=yes" "pin not shown"
 
   out=$(curator "$home" stale)
   assert_contains "$out" "stale skill=idle-skill" "idle skill not stale"
   assert_contains "$out" "idle_days=45" "idle days not computed from the aged record"
-  assert_not_contains "$out" "briefed-skill" "brief-mentioned skill reported stale"
+  assert_contains "$out" "stale skill=briefed-skill" "brief mention refreshed last use"
   assert_not_contains "$out" "used-skill" "recorded use reported stale"
   assert_not_contains "$out" "stale skill=pinned-skill" "pinned skill reported stale"
-  assert_contains "$out" "local_skills=4 stale=1 pinned_idle=1 threshold_days=30" "summary wrong"
+  assert_contains "$out" "local_skills=4 stale=2 pinned_idle=1 threshold_days=30" "summary wrong"
   assert_present "$home/.agents/skills/idle-skill/SKILL.md" "stale listing moved a skill"
 
-  out=$(curator "$home" stale --days 60)
-  assert_contains "$out" "stale=0" "threshold not honored"
-  pass "stale lists only unpinned skills idle past the threshold, counting ledger use and brief mentions"
+  if curator "$home" stale --days 60 >/dev/null 2>&1; then fail "stale accepted a threshold override"; fi
+  mv "$home/state/local-skills/usage.tsv" "$home/state/local-skills/usage.saved"
+  mkdir "$home/state/local-skills/usage.tsv"
+  if out=$(curator "$home" archive --stale 2>&1); then fail "archive accepted an unreadable ledger"; fi
+  assert_contains "$out" "cannot read private usage ledger" "unreadable ledger was not reported"
+  assert_present "$home/.agents/skills/idle-skill/SKILL.md" "archive used an incomplete stale set"
+  pass "staleness uses the common threshold, explicit usage, and pins"
 }
 
-test_archive_and_restore_are_recoverable_and_refuse_unsafe_targets() {
-  local home out rc
+test_archive_and_restore_exact_skill_with_private_assets() {
+  local home out base archive ledger
   home=$(new_home archive)
-  install_skill "$home" idle-skill
+  install_skill "$home" mesh
+  install_skill "$home" mesh-3
   install_skill "$home" pinned-skill
+  install_skill "$home" active-skill
+  curator "$home" used active-skill >/dev/null
   curator "$home" pin pinned-skill >/dev/null
+  base="$home/.agents/skills/mesh"
+  ledger="$home/state/local-skills/usage.tsv"
+  printf -- '---\nname: mesh # local note\ndescription: >-\n  Existing mesh procedure.\n---\n\nSteps.\n' > "$base/SKILL.md"
+  mkdir "$base/references"
+  printf 'existing private reference\n' > "$base/references/notes.md"
+  fm_touch_epoch "$OLD" "$base/SKILL.md"
 
-  set +e
-  out=$(curator "$home" archive tracked-skill 2>&1)
-  rc=$?
-  set -e
-  expect_code 1 "$rc" "archive of a tracked skill"
-  assert_present "$home/.agents/skills/tracked-skill/SKILL.md" "tracked skill moved"
-  set +e
-  out=$(curator "$home" archive pinned-skill 2>&1)
-  rc=$?
-  set -e
-  expect_code 1 "$rc" "archive of a pinned skill"
-  assert_contains "$out" "is pinned" "pin refusal not named"
+  if curator "$home" archive active-skill >/dev/null 2>&1; then fail "named archive succeeded"; fi
+  if curator "$home" archive --stale --days 0 >/dev/null 2>&1; then fail "archive accepted a threshold override"; fi
 
   out=$(curator "$home" archive --stale)
-  assert_contains "$out" "archived skill=idle-skill kept=data/local-skills/archive/idle-skill-" "stale archive not reported"
-  assert_not_contains "$out" "pinned-skill" "stale archive touched a pinned skill"
-  assert_absent "$home/.agents/skills/idle-skill" "archived skill still installed"
-  assert_no_grep '/.agents/skills/idle-skill/' "$home/.git/info/exclude" "exclude line kept after archive"
-  assert_grep '/.agents/skills/pinned-skill/' "$home/.git/info/exclude" "unrelated exclude line removed"
-  [ -n "$(find "$home/data/local-skills/archive" -path '*idle-skill-*' -name SKILL.md)" ] \
-    || fail "archived copy missing"
-  assert_grep $'\tarchived\tidle-skill\t' "$home/data/local-skills/usage.tsv" "archive not recorded"
+  assert_contains "$out" "archived skill=mesh kept=state/local-skills/archive/mesh-" "stale archive not reported"
+  assert_contains "$out" "archived skill=mesh-3 " "similarly named stale skill not archived"
+  assert_absent "$base" "archived skill still installed"
+  assert_present "$home/.agents/skills/active-skill/SKILL.md" "active skill archived"
+  assert_present "$home/.agents/skills/pinned-skill/SKILL.md" "pinned skill archived"
+  assert_present "$home/.agents/skills/tracked-skill/SKILL.md" "tracked skill archived"
+  assert_no_grep $'\tarchived\t' "$ledger" "archive appended a usage event"
+  archive=$(printf '%s\n' "$home"/state/local-skills/archive/mesh-????????T??????Z)
+  assert_present "$archive/references/notes.md" "archive lost a supporting file"
 
-  out=$(curator "$home" restore idle-skill)
-  assert_contains "$out" "restored skill=.agents/skills/idle-skill/SKILL.md" "restore not reported"
-  git -C "$home" check-ignore -q -- .agents/skills/idle-skill/SKILL.md || fail "restored skill not ignored"
-  out=$(curator "$home" stale)
-  assert_not_contains "$out" "skill=idle-skill" "restored skill still stale"
-  [ -n "$(find "$home/data/local-skills/archive" -path '*idle-skill-*' -name SKILL.md)" ] \
-    || fail "restore consumed the archived copy"
+  printf '!/.agents/skills/mesh/\n/.agents/skills/mesh/SKILL.md\n' >> "$home/.gitignore"
+  if out=$(curator "$home" restore mesh 2>&1); then fail "restore into a partially ignored directory succeeded"; fi
+  assert_contains "$out" "is not ignored" "whole-directory ignore failure not reported"
+  assert_absent "$base" "failed restore left content"
+  printf '/state/\n/data/\n' > "$home/.gitignore"
 
-  set +e
-  out=$(curator "$home" restore idle-skill 2>&1)
-  rc=$?
-  set -e
-  expect_code 1 "$rc" "restore over an installed skill"
+  mv "$ledger" "$ledger.saved"
+  mkdir "$ledger"
+  if out=$(curator "$home" restore mesh 2>&1); then fail "restore succeeded without recording usage"; fi
+  assert_contains "$out" "could not record restored" "restore usage failure not reported"
+  assert_absent "$base" "failed restore left a colliding install"
+  rmdir "$ledger"
+  mv "$ledger.saved" "$ledger"
+
+  out=$(curator "$home" restore mesh)
+  assert_contains "$out" "restored skill=.agents/skills/mesh/SKILL.md" "exact name restore not reported"
+  cmp "$archive/SKILL.md" "$base/SKILL.md" || fail "restore selected the wrong archive"
+  cmp "$archive/references/notes.md" "$base/references/notes.md" || fail "restore lost private supporting content"
+  git -C "$home" check-ignore -q -- .agents/skills/mesh/references/notes.md || fail "restored reference was not ignored"
+  assert_not_contains "$(curator "$home" stale)" "skill=mesh " "restored skill still stale"
+  if out=$(curator "$home" restore mesh 2>&1); then fail "restore over an installed skill succeeded"; fi
   assert_contains "$out" "already exists" "collision not named"
-
   curator "$home" unpin pinned-skill >/dev/null
-  out=$(curator "$home" archive pinned-skill)
-  assert_contains "$out" "archived skill=pinned-skill" "unpinned skill not archivable"
-  pass "archive and restore move skills recoverably and refuse tracked, pinned, or colliding targets"
+  assert_contains "$(curator "$home" archive --stale)" "archived skill=pinned-skill " "unpinned stale skill not archived"
+  pass "archival preserves private skill trees and restores the exact name through checked installation"
 }
 
 set -e
 fm_test_run \
-  test_stale_listing_uses_ledger_briefs_and_pins \
-  test_archive_and_restore_are_recoverable_and_refuse_unsafe_targets
+  test_stale_listing_uses_ledger_and_pins \
+  test_archive_and_restore_exact_skill_with_private_assets

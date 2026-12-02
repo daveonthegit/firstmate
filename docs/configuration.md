@@ -103,14 +103,14 @@ Each effective `FM_HOME` contains private operational directories.
 - Captain preferences and optional shared captain preferences.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
-- Staged local-skill drafts under `data/skill-drafts/` and local-skill usage, pin, and archive records under `data/local-skills/` ([`bin/fm-local-skill-lib.sh`](../bin/fm-local-skill-lib.sh)).
 - The optional [supervisor lease](#supervisor-lease-datasupervisorlease), only when `data/` is a git repository with a remote.
 
-`state/` holds runtime records:
+`state/` holds runtime and other machine-local records:
 
 - Task metadata, append-only status events, and endpoint signals.
 - Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
+- Private local-skill drafts, usage, pins, and archives under `state/local-skills/` ([`bin/fm-local-skill-lib.sh`](../bin/fm-local-skill-lib.sh)).
 - Enabled extension working namespaces under `state/extensions/`.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
 - One-shot Bearings reconcile requests under `state/reconcile-notify/`.

@@ -3,34 +3,23 @@
 # install it only on the captain's approval.
 #
 # Usage:
-#   fm-skill-distill.sh draft <task-id> <name> --description <text> [--body-file <path>]
+#   fm-skill-distill.sh draft <task-id> <name> --description <text> --body-file <path>
 #   fm-skill-distill.sh list
 #   fm-skill-distill.sh show <name>
-#   fm-skill-distill.sh approve <name>
+#   fm-skill-distill.sh approve <name> <sha256>
 #   fm-skill-distill.sh reject <name>
 #   fm-skill-distill.sh --help
 #
-# draft requires data/<task-id>/report.md or data/<task-id>/journal.md and
-#   writes an agentskills.io-compatible data/skill-drafts/<name>/SKILL.md
-#   (frontmatter: name, description, metadata.distilled-from,
-#   metadata.distilled-at) plus data/skill-drafts/<name>.source provenance.
-#   --description is the skill's whole load trigger, one line, 1-1024 chars.
-#   --body-file supplies the distilled procedure; without it the body is a
-#   scaffold whose fm-distill:todo markers block approval until replaced.
-#   It prints the source paths to distill from. It never touches a skill path.
-# list prints each staged draft: name, source task, and ready or todo.
-# show prints a draft's SKILL.md for the captain to review.
-# approve is run only after the captain's explicit approval of that named
-#   draft. It re-validates the draft, refuses a name tracked in the home clone
-#   or already present under .agents/skills/, appends /.agents/skills/<name>/
-#   to the home clone's repository-local exclude file (never .gitignore),
-#   verifies the path is ignored, then places the skill and records
-#   `installed` in data/local-skills/usage.tsv. Any failure leaves neither
-#   content nor an exclude line behind. The draft is removed once installed.
-# reject moves a draft to data/skill-drafts/.rejected/<name>-<stamp>/.
+# draft reads source paths under data/<task-id>/ and stages the complete
+#   procedure as SKILL.md with separate provenance in private local state.
+#   --description is the one-line load trigger, 1-1024 characters.
+# show prints the draft and the SHA-256 digest of the displayed file.
+# approve requires the digest from the captain's review and installs that
+#   SKILL.md alone as an ignored local skill. It clears the staged draft
+#   after installation and usage recording succeed.
+# reject clears a draft without installing it.
 #
-# home_root is $FM_HOME when set, otherwise the Firstmate code root.
-# bin/fm-local-skill-lib.sh owns the record layout and the install order;
+# bin/fm-local-skill-lib.sh owns the private record layout and dependencies.
 # bin/fm-skill-curator.sh owns usage, staleness, and archival.
 set -eu
 
@@ -43,10 +32,12 @@ FM_LOCAL_SKILL_PROG=skill-distill
 # shellcheck source=bin/fm-local-skill-lib.sh
 . "$SCRIPT_DIR/fm-local-skill-lib.sh"
 
-DRAFTS="$DATA/skill-drafts"
+ROOT_DIR=$(fm_local_skill_home_root)
+SKILL_STATE="$ROOT_DIR/state/local-skills"
+DRAFTS="$SKILL_STATE/drafts"
 
 usage() {
-  sed -n '2,32{s/^# \{0,1\}//;p;}' "$0"
+  sed -n '2,/^set /{ /^set /d; s/^# \{0,1\}//;p; }' "$0"
 }
 
 need_name() {
@@ -57,14 +48,14 @@ need_name() {
 }
 
 need_draft() {
-  if [ ! -d "$DRAFTS/$1" ] || [ -L "$DRAFTS/$1" ]; then
+  if ! fm_local_skill_has_file "$DRAFTS/$1"; then
     fm_local_skill_err "no staged draft named '$1'"
     exit 1
   fi
 }
 
-cmd_draft() {
-  local task=${1:-} name=${2:-} desc='' body='' root sources='' f
+cmd_draft() (
+  local task=${1:-} name=${2:-} desc='' body='' sources='' f tmp rel tracked
   [ -n "$task" ] && [ -n "$name" ] || { usage >&2; exit 2; }
   shift 2
   while [ "$#" -gt 0 ]; do
@@ -78,11 +69,8 @@ cmd_draft() {
   case "$task" in
     ''|.*|*[!A-Za-z0-9._-]*) fm_local_skill_err "invalid task id '$task'"; exit 2 ;;
   esac
-  case "$desc" in
-    *$'\n'*|'') fm_local_skill_err "--description must be one non-empty line"; exit 2 ;;
-  esac
-  if [ "${#desc}" -gt 1024 ]; then
-    fm_local_skill_err "--description exceeds 1024 characters"
+  if [ ! -r "$body" ] || [ ! -f "$body" ] || [ ! -s "$body" ]; then
+    fm_local_skill_err "--body-file must name a readable, non-empty file"
     exit 2
   fi
   for f in report.md journal.md; do
@@ -92,86 +80,80 @@ cmd_draft() {
     fm_local_skill_err "task '$task' has neither data/$task/report.md nor data/$task/journal.md to distill from"
     exit 1
   fi
-  if [ -n "$body" ] && [ ! -f "$body" ]; then
-    fm_local_skill_err "--body-file $body is not a readable file"
-    exit 2
-  fi
-  root=$(fm_local_skill_home_root)
   if [ -e "$DRAFTS/$name" ] || [ -L "$DRAFTS/$name" ]; then
     fm_local_skill_err "a draft named '$name' is already staged"
     exit 1
   fi
-  if [ -e "$root/.agents/skills/$name" ] || { git -C "$root" rev-parse >/dev/null 2>&1 && fm_local_skill_tracked "$root" "$name"; }; then
-    fm_local_skill_err ".agents/skills/$name already exists or is tracked; pick another name"
+  rel=".agents/skills/$name"
+  tracked=$(git -C "$ROOT_DIR" ls-files -- "$rel") || exit 1
+  if [ -e "$ROOT_DIR/$rel" ] || [ -L "$ROOT_DIR/$rel" ] || [ -n "$tracked" ]; then
+    fm_local_skill_err "$rel already exists or is tracked; pick another name"
     exit 1
   fi
-  mkdir -p "$DRAFTS/$name"
+  mkdir -p "$DRAFTS"
+  tmp=$(mktemp -d "$DRAFTS/.draft.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
   {
-    printf -- '---\nname: %s\ndescription: >-\n  %s\nmetadata:\n' "$name" "$desc"
-    printf '  distilled-from: "%s"\n  distilled-at: "%s"\n---\n\n' "$task" "$(date -u +%Y-%m-%d)"
-    if [ -n "$body" ]; then
-      cat "$body"
-    else
-      printf '# %s\n\n' "$name"
-      printf '## When to use\n\n<!-- fm-distill:todo: the situations that call for this procedure -->\n\n'
-      printf '## Procedure\n\n<!-- fm-distill:todo: the reusable steps, without task chronology or private evidence -->\n'
-    fi
-  } > "$DRAFTS/$name/SKILL.md"
-  printf 'task=%s\nsources=%s\ndrafted_at=%s\n' "$task" "${sources# }" "$(date +%s)" > "$DRAFTS/$name.source"
-  printf 'staged draft=data/skill-drafts/%s/SKILL.md\n' "$name"
+    ruby -rpsych -e '
+      name, description = ARGV
+      description = description.dup.force_encoding(Encoding::UTF_8)
+      if !description.valid_encoding? || description.strip.empty? || description.length > 1024 || description.match?(/[\r\n\u0085\u2028\u2029]/)
+        warn "--description must be one non-empty line of 1-1024 characters"
+        exit 2
+      end
+      print Psych.dump({ "name" => name, "description" => description })
+      puts "---", ""
+    ' -- "$name" "$desc"
+    cat "$body"
+  } > "$tmp/SKILL.md"
+  printf 'task=%s\nsources=%s\ndrafted_at=%s\n' "$task" "${sources# }" "$(date +%s)" > "$tmp/source"
+  fm_local_skill_rename "$tmp" "$DRAFTS/$name"
+  printf 'staged draft=%s/%s/SKILL.md\n' "${DRAFTS#"$ROOT_DIR"/}" "$name"
   for f in $sources; do
     printf 'source=%s\n' "$f"
   done
-  printf 'next: fill the draft, then ask the captain to approve it before running approve\n'
-}
+)
 
 cmd_list() {
-  local dir name task state
-  [ -d "$DRAFTS" ] || return 0
-  for dir in "$DRAFTS"/*/; do
-    [ -d "$dir" ] || continue
-    name=$(basename "$dir")
-    task=$(sed -n 's/^task=//p' "$DRAFTS/$name.source" 2>/dev/null || true)
-    if fm_local_skill_validate "$DRAFTS/$name" "$name" 2>/dev/null; then
-      state=ready
-    else
-      state=todo
-    fi
-    printf 'draft=%s task=%s state=%s\n' "$name" "${task:-unknown}" "$state"
+  local dir name task
+  for dir in "$DRAFTS"/*; do
+    name=${dir##*/}
+    fm_local_skill_valid_name "$name" && fm_local_skill_has_file "$dir" || continue
+    task=$(sed -n 's/^task=//p' "$dir/source")
+    printf 'draft=%s task=%s\n' "$name" "$task"
   done
 }
 
 cmd_approve() {
-  local name=$1 root task
+  local name=$1 digest=$2 task
   need_name "$name"
   need_draft "$name"
-  fm_local_skill_validate "$DRAFTS/$name" "$name" || exit 1
-  root=$(fm_local_skill_home_root)
-  fm_local_skill_install "$root" "$DRAFTS/$name" "$name" || exit 1
-  task=$(sed -n 's/^task=//p' "$DRAFTS/$name.source" 2>/dev/null || true)
-  fm_local_skill_record installed "$name" "${task:-unknown}"
+  if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    fm_local_skill_err "approve needs the SHA-256 digest from show"
+    exit 2
+  fi
+  task=$(sed -n 's/^task=//p' "$DRAFTS/$name/source")
+  fm_local_skill_install "$DRAFTS/$name" "$name" installed "$task" "$digest"
   rm -rf "${DRAFTS:?}/$name"
-  rm -f "$DRAFTS/$name.source"
   printf 'installed skill=.agents/skills/%s/SKILL.md exclude=%s\n' "$name" "$(fm_local_skill_exclude_line "$name")"
 }
 
-cmd_reject() {
-  local name=$1 dest
-  need_name "$name"
-  need_draft "$name"
-  dest="$DRAFTS/.rejected/$name-$(fm_local_skill_stamp)"
-  mkdir -p "$dest"
-  mv "$DRAFTS/$name" "$dest/$name"
-  [ ! -f "$DRAFTS/$name.source" ] || mv "$DRAFTS/$name.source" "$dest/"
-  printf 'rejected draft=%s kept=data/%s\n' "$name" "${dest#"$DATA"/}"
-}
+case "${1:-}" in
+  -h|--help|help) usage; exit 0 ;;
+esac
 
+fm_local_skill_private_state || exit 1
 case "${1:-}" in
   draft) shift; cmd_draft "$@" ;;
   list) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_list ;;
-  show) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; need_name "$2"; need_draft "$2"; cat "$DRAFTS/$2/SKILL.md" ;;
-  approve) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; cmd_approve "$2" ;;
-  reject) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; cmd_reject "$2" ;;
-  -h|--help|help) usage ;;
+  show) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; need_name "$2"; need_draft "$2"; fm_local_skill_review "$DRAFTS/$2/SKILL.md" "$2" ;;
+  approve) [ "$#" -eq 3 ] || { usage >&2; exit 2; }; cmd_approve "$2" "$3" ;;
+  reject)
+    [ "$#" -eq 2 ] || { usage >&2; exit 2; }
+    need_name "$2"
+    [ -d "$DRAFTS/$2" ] && [ ! -L "$DRAFTS/$2" ] || { fm_local_skill_err "no staged draft named '$2'"; exit 1; }
+    rm -rf "${DRAFTS:?}/$2"
+    printf 'rejected draft=%s\n' "$2"
+    ;;
   *) usage >&2; exit 2 ;;
 esac

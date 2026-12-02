@@ -198,9 +198,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-gh-shim.sh`          | Repository-aware gh wrapper for shared processes and worker calls |
 | `fm-install-gh-shim.sh`  | Install, inspect, or remove only the Firstmate-owned gh wrapper |
 | `fm-endpoint-rebind.sh`  | Prove or release a legacy Herdr task endpoint from its recorded live identity |
-| [`fm-skill-distill.sh`](../bin/fm-skill-distill.sh) | Stage a local skill distilled from a finished task's report or journal and install it, excluded and untracked, only after the captain approves |
-| [`fm-skill-curator.sh`](../bin/fm-skill-curator.sh) | Record local-skill use, list skills idle past a threshold, and archive or restore them recoverably on request |
-| `fm-local-skill-lib.sh`  | Shared local-skill name rules, frontmatter validation, exclude-file install order, and usage ledger |
+| [`fm-skill-distill.sh`](../bin/fm-skill-distill.sh) | Stage a local skill distilled from a finished task's report or journal and install it, excluded and untracked, only after the captain approves its reviewed contents |
+| [`fm-skill-curator.sh`](../bin/fm-skill-curator.sh) | Record local-skill use, list stale local skills, archive the stale set, or restore a named skill on request |
+| `fm-local-skill-lib.sh`  | Shared local-skill name rules, private record layout, YAML validation and checked installation |
 | `fm-vault.sh`            | Export opt-in work journals and recorded captain decisions under the vault's Journal/ folder |
 | `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, retire secondmate homes |
 | `fm-harness.sh`          | Detect the running harness, resolve crew or secondmate harness, model, and effort, and validate the native-only `ultra` effort |

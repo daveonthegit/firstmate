@@ -25,13 +25,13 @@ Propose a draft only when all of these hold:
 
 ## Draft, approve, install
 
-1. Run `draft <task-id> <name> --description "<trigger>"`, then read the printed source files and write the body yourself, or pass the finished body with `--body-file`.
+1. Read the finished task records, write the reusable procedure, and stage the completed body with `draft` and `--body-file`.
    The body holds only the reusable steps: no task chronology, branch names, temporary paths, credentials, customer data, or other private evidence.
    The description is the skill's entire trigger, so state it as a condition ("Load when ...").
-2. Show the captain the draft with `show <name>` and ask in plain chat for approval of that named draft.
+2. Show the captain the draft with `show <name>` and ask in plain chat for approval of the displayed content.
    A diagnostic finding, a report recommendation, or your own judgment is never approval.
-3. Run `approve <name>` only after the captain's explicit word for that draft; run `reject <name>` when the captain declines.
-   Approval re-checks the draft, refuses a tracked or existing destination, and leaves nothing behind on failure, so never work around a refusal by writing the skill by hand.
+3. Run `approve` with the digest from that review after the captain explicitly approves the content, or run `reject` when the captain declines.
+   If the content changes after review, show it again and obtain a new approval.
 4. A newly installed skill is listed by harnesses that scan the filesystem at session start, so it reaches workers spawned after installation.
 
 Never distill autonomously, never install without that approval, and never write a distilled skill into tracked `.agents/skills/` content or public `skills/`.
@@ -39,8 +39,8 @@ The `/stow` pass itself still never writes a skill; when a stow sweep notices a 
 
 ## Staleness and archival
 
-`stale` is read-only: it lists unpinned local skills idle at least the threshold, counting the skill file's edits, recorded uses, and any task brief that names the skill.
-Record `used <name>` when you put a local skill to work outside a brief, so an actively used skill does not look idle.
-Report stale skills to the captain as a list with their idle days, and run `archive` only on the captain's request, either for named skills or with `--stale`.
-Archival moves a skill into this home's `data/` and never deletes it; `restore` brings the newest archived copy back through the same checked install path.
+`stale` is read-only: it lists unpinned local skills idle at least the threshold, counting the skill file's edits and recorded usage.
+Record `used <name>` when you put a local skill to work, so an actively used skill does not look idle.
+Report stale skills to the captain as a list with their idle days, and run `archive --stale` only on the captain's request.
+Archival keeps the full skill in private local state for recovery with `restore`.
 Pin a skill the captain wants kept regardless of use; `archive` refuses pinned skills.
