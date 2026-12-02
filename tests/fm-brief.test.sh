@@ -276,7 +276,7 @@ test_forge_selection_renders_correct_cli() {
   assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state through tea"
   # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'or returns `passed-with-override` with a published PR' "$brief" \
+  assert_grep 'returns `checks-passed` or `passed-with-override` with a published PR' "$brief" \
     "a no-mistakes --forge forgejo brief must cover published PRs with an approved override"
   assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
     "a no-mistakes --forge forgejo brief must require the merge-risk body edit"
@@ -577,16 +577,21 @@ test_pr_based_dod_requires_merge_risk() {
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
   assert_grep 'At either return, use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
-    "no-mistakes: the worker must read the current body after green CI or an approved override"
-  assert_grep 'record the approved verification exception and its reason in the verification evidence' "$brief" \
-    "no-mistakes: the worker must disclose an approved verification exception in merge risk"
+    "no-mistakes: the worker must read the current body after either publication outcome"
+  assert_grep 'name the affected check or Test step and record that an exception was approved' "$brief" \
+    "no-mistakes: merge risk must identify the affected verification and approved exception"
+  assert_grep "Keep the operator's approval reason private" "$brief" \
+    "no-mistakes: merge risk must keep the local approval reason private"
+  assert_grep 'record that no forge checks ran' "$brief" \
+    "no-mistakes: merge risk must distinguish empty forge CI from passing checks"
   assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
     "no-mistakes: the worker must submit the merge-risk body edit before done"
-  assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
-    "no-mistakes: the standard CI-green report must remain the completion signal"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep '`done [at=<epoch>]: PR {url}` for `passed-with-override`' "$brief" \
-    "no-mistakes: the override report must identify the published PR without claiming green checks"
+  assert_grep '`done [at=<epoch>]: PR {url} checks green` only when the forge reports at least one check for that head and all checks passed, even if the local Test step had an approved exception' "$brief" \
+    "no-mistakes: the green report must follow forge CI even after a local Test exception"
+  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
+  assert_grep 'Otherwise append `done [at=<epoch>]: PR {url}`' "$brief" \
+    "no-mistakes: a published PR without green forge checks must use the bare completion form"
   assert_no_grep '[key=nm-merge-risk-' "$brief" \
     "no-mistakes: merge risk must require no special readiness report"
   pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
@@ -658,16 +663,16 @@ test_no_mistakes_dod_green_detection() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
-  assert_grep "Only a drive call's return reports the green PR" "$brief" \
-    "no-mistakes DOD must make the drive call's return the green signal"
-  assert_grep "never reports \`checks-passed\` while the ci step is still monitoring the PR for merge" "$brief" \
-    "no-mistakes DOD must say axi status cannot show a green PR in merge monitoring"
+  assert_grep "Only a drive call's return reports PR readiness while the ci step is still monitoring for merge" "$brief" \
+    "no-mistakes DOD must make the drive call's return the readiness signal"
+  assert_grep "never reports \`checks-passed\` during that wait" "$brief" \
+    "no-mistakes DOD must say axi status cannot show the outcome in merge monitoring"
   assert_grep "never wait on a status poll for the next gate or outcome" "$brief" \
     "no-mistakes DOD must forbid waiting on a status poll"
   assert_grep "reattach at once by re-running \`no-mistakes axi run\` without flags" "$brief" \
     "no-mistakes DOD must reattach the drive call after a bounded return"
-  assert_grep "once checks are green it returns \`checks-passed\` immediately" "$brief" \
-    "no-mistakes DOD must say a reattach reports an already-green PR"
+  assert_grep "once the pipeline has established PR readiness it returns the outcome immediately" "$brief" \
+    "no-mistakes DOD must say a reattach returns the outcome for an already-ready PR"
   assert_no_grep "poll \`no-mistakes axi status\` from a separate call" "$brief" \
     "no-mistakes DOD still makes a status poll the wait for the next gate or outcome"
   pass "fm-brief.sh: no-mistakes DOD detects a green PR from the drive call, not a status poll"
