@@ -2323,8 +2323,12 @@ spawn_worker_host() {
       echo "error: worker host $HOST_ARG launched $ID, but its task record could not be published here ($FM_BACKLOG_TRANSITION_ERROR); re-run this same spawn to record the existing worker" >&2
       exit 1
     fi
-    fm_standing_receipt "$DATA/$ID" "$route_standing" || \
-      echo "warning: could not record standing knowledge delivered to $ID" >&2
+  fi
+  if [ -n "$route_standing" ] && [ ! -s "$DATA/$ID/standing.delivered" ]; then
+    fm_standing_receipt "$DATA/$ID" "$route_standing" || {
+      echo "error: could not record standing knowledge delivered to $ID; re-run this placement" >&2
+      exit 1
+    }
   fi
   if [ "$BACKLOG_TRANSITION" = 1 ]; then
     commit_rc=0
@@ -2346,6 +2350,11 @@ spawn_worker_host() {
   fi
   SPAWN_META_LOCK_HELD=0
   fm_lock_release "$SPAWN_META_LOCK" || true
+  if ! FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" FM_PROJECTS_OVERRIDE="$PROJECTS" \
+    "$SCRIPT_DIR/fm-standing.sh" resend "$proj_name" "$ID" >/dev/null; then
+    echo "error: $ID is recorded on worker host $HOST_ARG, but its standing knowledge could not be reconciled; re-run this placement" >&2
+    exit 1
+  fi
   SPAWN_TASK_LOCK_HELD=0
   fm_lock_release "$SPAWN_TASK_LOCK" || true
   "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
@@ -3890,7 +3899,8 @@ launch_template() {
     # Claude Code strips invisible characters, U+2063 included, from the
     # launch-prompt argument, so the brief rides the operational-input owner's
     # record-backed doorbell: the full envelope is published into the receiving
-    # home's state/operational-inbox before launch and only a printable doorbell
+    # home's operational inbox or the task's private brief directory before
+    # launch, and only a printable doorbell
     # naming it is passed. A record that cannot be published stops the spawn.
     printf '%s' '__MODELFLAG____EFFORTFLAG____BRIEFDOORBELL__'
     ;;
@@ -5428,7 +5438,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
       { [ -z "$STANDING_SECTION" ] || printf '%s\n\n' "$STANDING_SECTION"; } &&
-      fm_brief_heading_parse "$SOURCE_BRIEF" "$FM_STANDING_HEADING" without &&
+      fm_standing_without_generated "$SOURCE_BRIEF" &&
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
       fi
@@ -8791,7 +8801,8 @@ if [ "$HARNESS" = rovo ]; then
 fi
 case "$LAUNCH" in
 *__BRIEFPROMPT__*)
-  if [ "$BACKEND" != t3code ] && [ "$(wc -c < "$BRIEF")" -ge 65536 ]; then
+  if [ "$BACKEND" != t3code ] &&
+    { [ -n "${STANDING_DIGEST:-}" ] || [ "$(wc -c < "$BRIEF")" -ge 65536 ]; }; then
     brief_prompt=__BRIEFDOORBELL__
   else
     brief_prompt='"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
@@ -8874,14 +8885,17 @@ kiro)
   ;;
 esac
 LAUNCH=${LAUNCH//__WORKTREE__/$sq_worktree}
-# A record-backed launch brief is published into the state dir of the pane
-# receiving it, which for a secondmate is its own home, not this primary's.
+# Record-backed launch briefs with standing knowledge live in the task's
+# brief directory. Other records use the receiving home's state directory.
 case "$LAUNCH" in
 *__BRIEFDOORBELL__*)
-  case "$KIND" in
-    secondmate) brief_opstate="$PROJ_ABS/state" ;;
-    *) brief_opstate=$STATE ;;
-  esac
+  if [ -n "${STANDING_DIGEST:-}" ]; then
+    brief_opstate=$BRIEF_DIR_REAL
+  elif [ "$KIND" = secondmate ]; then
+    brief_opstate="$PROJ_ABS/state"
+  else
+    brief_opstate=$STATE
+  fi
   brief_doorbell=$(FM_STATE_OVERRIDE="$brief_opstate" "$FM_ROOT/bin/fm-operational-input.sh" record launch-brief <"$BRIEF") || {
     echo "error: could not publish the launch brief for $ID as an operational-inbox record under $brief_opstate; the worker was not launched" >&2
     exit 1

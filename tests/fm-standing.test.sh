@@ -210,6 +210,12 @@ test_resend_scope_and_withdrawal() {
   message=$(cat "$home/state/live-ship.inbox/002.msg")
   assert_contains "$message" 'There are no standing entries for this project now.' "withdrawal did not replace the set"
   assert_not_contains "$message" 'use the map kit' "withdrawn instructions were resent"
+  rm "$receipt"
+  out=$(PATH="$tools:$PATH" FM_HOME="$home" "$STANDING" resend "$project" --force live-ship) \
+    || fail "forced withdrawal after an unknown delivery failed"
+  assert_equals 'sent live-ship' "$out" "a missing receipt prevented a forced withdrawal"
+  assert_grep 'There are no standing entries for this project now.' "$home/state/live-ship.inbox/003.msg" \
+    "the forced resend did not withdraw the set"
   pass "fm-standing: resend scopes its recipients and delivers withdrawal"
 }
 

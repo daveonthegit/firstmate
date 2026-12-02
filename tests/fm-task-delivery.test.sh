@@ -368,7 +368,7 @@ test_promote_refuses_a_symlinked_task_record() {
 # prints against a capturing fm-send.sh, and asserts on the message the worker would
 # actually receive - for every supported mode.
 test_promotion_delivers_the_real_definition_of_done() {
-  local home meta out sendroot payload mode id brief_dod delivered_dod contract tools previous delivered
+  local home meta out sendroot payload mode id brief_dod delivered_dod contract tools previous delivered command stale
   home="$TMP_ROOT/promote-dod/home"
   sendroot="$TMP_ROOT/promote-dod/sendroot"
   mkdir -p "$home/state" "$sendroot/bin"
@@ -393,6 +393,7 @@ STUB
       || fail "$mode: scout brief generation should succeed"
     fill_brief_subsections "$home/data/$id/brief.md" \
       "Ship the delivery-contract change." "Preserve the selected delivery mode."
+    printf '\n%s\n\n%s\n' '# Project standing knowledge' 'Preserve these authored notes.' >> "$home/data/$id/brief.md"
     previous=$(printf '%064d' 1)
     printf '%s\n' "$previous" > "$home/data/$id/standing.delivered"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) \
@@ -413,6 +414,20 @@ STUB
       delivered=$(cat "$home/data/$id/standing.delivered")
       assert_not_equals "$previous" "$delivered" "promotion delivery kept the scout's old receipt"
       assert_grep "digest=sha256:$delivered " "$home/state/$id.inbox/001.msg" "promotion receipt does not match the inbox snapshot"
+      assert_grep 'Preserve these authored notes.' "$home/data/$id/brief.md" "promotion deleted an authored section"
+      FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule fixture-project --name 'New rule' --quote 'current promotion direction' >/dev/null \
+        || fail "could not update standing knowledge"
+      PATH="$tools:$PATH" FM_HOME="$home" "$ROOT/bin/fm-standing.sh" resend fixture-project "$id" >/dev/null \
+        || fail "could not deliver the changed set"
+      assert_grep 'current promotion direction' "$home/state/$id.inbox/002.msg" "changed set did not reach the worker"
+      delivered=$(cat "$home/data/$id/standing.delivered")
+      command=$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')
+      if stale=$(cd "$ROOT" && PATH="$tools:$PATH" eval "$command" 2>&1); then
+        fail "a delayed promotion replaced the current set"
+      fi
+      assert_contains "$stale" 'standing knowledge changed before delivery' "the stale promotion was refused for the wrong reason"
+      assert_absent "$home/state/$id.inbox/003.msg" "the stale promotion was enqueued"
+      assert_equals "$delivered" "$(cat "$home/data/$id/standing.delivered")" "the stale promotion modified the delivery receipt"
     fi
 
     grep -qx "Delivery contract: mode=$mode" "$payload" \

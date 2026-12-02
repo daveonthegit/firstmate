@@ -36,7 +36,7 @@ A brief section the primary edited by hand outside `# Task` is not carried.
 The host's spawn re-validates the brief against the host's own `data/projects.md`, capacity declarations, and backend.
 
 The host leg answers only for tasks a primary placed there.
-A spawn for a task the host already holds reports the existing route instead of launching again, which makes a re-run after an unconfirmed SSH spawn safe.
+A spawn for a task the host already holds reports the existing route instead of launching again. Before the primary reports recovery complete, it reconciles that worker with the current standing set through the steering inbox.
 The [controller header](../bin/fm-remote-worker-control.sh) owns delivery identity and retry requirements for steering.
 Cleanup uses the host's ordinary [`fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns the landed-work test, the force exception, and the two-leg worker-host cleanup.
 See that header's worker-host cleanup contract for document refresh, the scout completion gate, failure preservation, and safe retries after an unconfirmed host answer.

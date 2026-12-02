@@ -278,9 +278,29 @@ test_capacity_deferral_passes_through_and_leaves_nothing() {
   pass "a host at capacity defers with exit 75 and leaves no claim or brief behind"
 }
 
+test_headroom_uses_registered_project_names() {
+  local project='# Bake a Critter' out
+  make_host names n1
+  fm_git_init_commit "$HOST_HOME/projects/$project"
+  out=$(on_host "$CONTROL" headroom "$project") || fail "headroom refused a registered project name"
+  assert_contains "$out" "project=$project" "headroom changed the project name"
+  assert_contains "$out" "cloned=yes" "headroom missed the canonical checkout"
+
+  git init --quiet "$HOST_HOME/projects"
+  mkdir "$HOST_HOME/projects/folder-only"
+  out=$(on_host "$CONTROL" headroom folder-only) || fail "headroom could not check for an absent clone"
+  assert_contains "$out" "cloned=no" "headroom treated a subdirectory of another checkout as a clone"
+  if out=$(on_host "$CONTROL" admit n2 folder-only 2>&1); then
+    fail "admission accepted a directory that spawn cannot use"
+  fi
+  assert_contains "$out" 'is not cloned on this worker host' "admission refused for the wrong reason"
+  pass "headroom accepts registered names and agrees with admission on clone identity"
+}
+
 test_spawn_renders_host_brief_and_reports_route
 test_scout_spawn_and_journal_flag
 test_refusals
 test_capacity_deferral_passes_through_and_leaves_nothing
+test_headroom_uses_registered_project_names
 
 echo "all fm-remote-worker-control tests passed"

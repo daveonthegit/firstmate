@@ -413,7 +413,7 @@ BRIEF_FENCE_CLOSE=$(fm_brief_heading_parse "$SCOUT_BRIEF" '' fence-close) || {
 }
 BRIEF_REPLACEMENT=$(mktemp "$DATA/$ID/.brief.md.promote.XXXXXX") || exit 1
 {
-  fm_brief_heading_parse "$SCOUT_BRIEF" "$FM_STANDING_HEADING" without
+  fm_standing_without_generated "$SCOUT_BRIEF"
   [ -z "$BRIEF_FENCE_CLOSE" ] || printf '\n%s\n' "$BRIEF_FENCE_CLOSE"
   printf '\n\n'
   printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"

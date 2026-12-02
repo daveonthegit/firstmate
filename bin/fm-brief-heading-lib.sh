@@ -50,7 +50,7 @@ FM_BRIEF_AWK_SCAN='
     }
 '
 
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|indexed|without> [prefix]
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|indexed|without-marked> [prefix-or-marker-pattern]
   local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
   if [ "$file" = - ]; then
     input=/dev/stdin
@@ -68,10 +68,22 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
         printf "%d\t%s\n", is_fence || was_fenced ? -1 : level, line
         next
       }
-      if (mode == "without") {
-        if (!is_fence && !was_fenced) {
-          if (line == heading) { grab = 1; next }
-          if (level && level <= target_level) grab = 0
+      if (mode == "without-marked") {
+        if (!is_fence && !was_fenced && level && level <= target_level) {
+          printf "%s", pending
+          pending = ""
+          grab = 0
+          if (line == heading) { pending = line ORS; next }
+        }
+        if (pending != "") {
+          if (line !~ /[^[:space:]]/) { pending = pending line ORS; next }
+          if (!is_fence && !was_fenced && line ~ prefix) {
+            pending = ""
+            grab = 1
+            next
+          }
+          printf "%s", pending
+          pending = ""
         }
         if (!grab) print line
         next
@@ -106,6 +118,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
+      if (mode == "without-marked") printf "%s", pending
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker
         printf "\n"

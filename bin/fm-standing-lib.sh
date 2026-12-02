@@ -33,6 +33,11 @@ fm_standing_empty_section() {
     '' "There are no standing entries for this project now. Replace any earlier standing directions with this empty set."
 }
 
+fm_standing_without_generated() {
+  fm_brief_heading_parse "$1" "$FM_STANDING_HEADING" without-marked \
+    '^<!-- fm-standing digest=(empty|sha256:[0-9a-f]+) project=[0-9a-f]+ -->$'
+}
+
 fm_standing_section_digest() { # <project>, section on stdin
   local marker hex
   hex=$(fm_standing_project_hex "$1") || return 1

@@ -231,6 +231,13 @@ replace_task_section() { # <brief> <body-file>
   mv -f -- "$tmp" "$brief"
 }
 
+worker_host_project() {
+  local project=$1 path
+  path=$(fm_standing_registered_checkout "$TARGET_HOME/projects" "$project") || return 1
+  [ "$path" = "${TARGET_HOME%/}/projects/$project" ] || return 1
+  printf '%s\n' "$path"
+}
+
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
   local standing_stdin=0 standing_section standing_file=
@@ -269,9 +276,8 @@ cmd_spawn() {
     esac
   done
   validate_home
-  proj_dir=$(fm_standing_registered_checkout "$TARGET_HOME/projects" "$project") \
+  proj_dir=$(worker_host_project "$project") \
     || die "project $project is not cloned on this worker host at $TARGET_HOME/projects/$project"
-  [ "$proj_dir" = "${TARGET_HOME%/}/projects/$project" ] || die "worker host project path is not canonical: $proj_dir"
   case " ${brief_args[*]} " in
     *' --upstream-consent '*) brief_args+=(--project "$proj_dir") ;;
   esac
@@ -502,10 +508,7 @@ cmd_admit() {
   local id=$1 project=$2 rc=0
   fm_standing_project_valid "$project" || die "invalid project name: $project"
   validate_home
-  if [ ! -d "$TARGET_HOME/projects/$project" ] || [ -L "$TARGET_HOME/projects/$project" ] \
-     || ! git -C "$TARGET_HOME/projects/$project" rev-parse --git-dir >/dev/null 2>&1; then
-    die "project $project is not cloned on this worker host"
-  fi
+  worker_host_project "$project" >/dev/null || die "project $project is not cloned on this worker host"
   require_free_id "$id"
   "$SCRIPT_DIR/fm-capacity.sh" --admit >/dev/null || rc=$?
   [ "$rc" -eq 0 ] || { printf 'error: this worker host does not admit another task now (exit %s)\n' "$rc" >&2; return "$rc"; }
@@ -516,10 +519,7 @@ cmd_headroom() {
   local project=$1 cloned=no report
   fm_standing_project_valid "$project" || die "invalid project name: $project"
   validate_home
-  if [ -d "$TARGET_HOME/projects/$project" ] && [ ! -L "$TARGET_HOME/projects/$project" ] \
-     && git -C "$TARGET_HOME/projects/$project" rev-parse --git-dir >/dev/null 2>&1; then
-    cloned=yes
-  fi
+  if worker_host_project "$project" >/dev/null; then cloned=yes; fi
   report=$("$SCRIPT_DIR/fm-capacity.sh" 2>/dev/null | head -n 1 || true)
   case "$report" in
     'capacity: '*) ;;
@@ -649,7 +649,7 @@ case "$VERB" in
 esac
 shift
 [ "$#" -ge 1 ] || usage
-validate_id "$1"
+[ "$VERB" = headroom ] || validate_id "$1"
 case "$VERB" in
   spawn) [ "$#" -ge 2 ] || usage; cmd_spawn "$@" ;;
   route) [ "$#" -eq 1 ] || usage; validate_home; require_task "$1"; print_route "$1" ;;

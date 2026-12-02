@@ -376,7 +376,7 @@ delivered_digest() {
 }
 
 cmd_resend() {
-  local project=${1:-} force=0 ids=() meta id section payload digest='' delivered generation failed=0
+  local project=${1:-} force=0 force_empty=0 ids=() meta id section payload digest='' delivered generation failed=0
   shift || die "resend requires a project"
   fm_standing_project_valid "$project" || die "'$project' is not a project registry name"
   while [ "$#" -gt 0 ]; do
@@ -393,6 +393,8 @@ cmd_resend() {
       id=${id%.meta}
       if recipient "$project" "$id" >/dev/null; then ids+=("$id"); fi
     done
+  else
+    force_empty=$force
   fi
   for id in "${ids[@]+"${ids[@]}"}"; do
     if ! recipient "$project" "$id"; then
@@ -406,9 +408,11 @@ cmd_resend() {
       digest=$(fm_standing_section_digest "$project" <<< "$section") || return 1
     fi
     delivered=$(delivered_digest "$id")
-    if { [ "$digest" = empty ] && [ -z "$delivered" ]; } ||
-      { [ "$force" -eq 0 ] && [ "$delivered" = "$digest" ]; }; then
-      [ "$digest" = empty ] && [ -z "$delivered" ] || echo "current $id"
+    if [ "$digest" = empty ] && [ -z "$delivered" ] && [ "$force_empty" -eq 0 ]; then
+      continue
+    fi
+    if [ "$force" -eq 0 ] && [ "$delivered" = "$digest" ]; then
+      echo "current $id"
       continue
     fi
     generation=$(fm_task_route_key "$STATE/$id.meta" spawn_gen)

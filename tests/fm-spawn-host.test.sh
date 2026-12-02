@@ -99,6 +99,7 @@ argv=()
 while IFS= read -r -d '' arg; do argv+=("\$arg"); done < <(decode "\$6")
 rc=0
 env -u FM_SUPERVISION_ACTOR -u FM_TRACE_CONTEXT -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \\
+  -u FM_SEND_STANDING_PROJECT -u FM_SEND_EXPECTED_SPAWN_GEN -u FM_SEND_PLACED_DELIVERY_ID \\
   -u FM_PROJECTS_OVERRIDE -u FM_PROCEVENT_CLAIM_ROOT FM_ROOT_OVERRIDE='' FM_HOME="\$home" \\
   HOME="$HOST_HOME/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 FM_GH_ACCOUNT=none \\
   FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" PATH="$HOST_BIN:\$PATH" \\
@@ -223,8 +224,11 @@ test_capacity_deferral_stays_queued() {
 }
 
 test_unconfirmed_result_reruns_safely() {
-  local out rc=0
+  local out rc=0 earlier latest shared records
   make_case rerun
+  primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Earlier set' --quote 'earlier placement direction' >/dev/null \
+    || fail "could not record the original standing set"
+  earlier=$(primary "$ROOT/bin/fm-standing.sh" render sample --kind ship --placed)
   make_brief r1 --mode no-mistakes --closes 8504
   add_item r1
   out=$(primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off --harness claude 2>&1) || rc=$?
@@ -244,7 +248,17 @@ test_unconfirmed_result_reruns_safely() {
   grep -qxF 'Delivery contract: mode=no-mistakes closes=8504' "$HOST_HOME/data/r1/brief.md" \
     || fail "the worker's generated delivery contract lost the linked issue"
   assert_equals 1 "$(new_windows)" "the host did not launch exactly one worker"
+  records=("$HOST_HOME/data/r1/operational-inbox/"*.msg)
+  assert_present "${records[0]}" "Claude did not publish a task-scoped launch record"
+  assert_grep 'earlier placement direction' "${records[0]}" "Claude lost the standing directions"
+  for shared in "$HOST_HOME/state/operational-inbox/"*.msg; do
+    [ -f "$shared" ] || continue
+    assert_no_grep 'earlier placement direction' "$shared" "Claude exposed the standing set in the shared inbox"
+  done
 
+  rm "$PARENT/data/projects/sample/standing.md"
+  primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Current set' --quote 'current placement direction' >/dev/null \
+    || fail "could not record the new standing set"
   out=$(primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off --closes 8504 --harness claude 2>&1) \
     || fail "re-running the unconfirmed placement failed: $out"
   assert_contains "$out" "already placed" "the re-run did not reuse the host's existing worker"
@@ -252,7 +266,15 @@ test_unconfirmed_result_reruns_safely() {
   assert_equals firstmate:fm-r1 "$(meta_value r1 remote_target)" "the re-run did not record the existing route"
   assert_equals 8504 "$(meta_value r1 closes)" "the recovered parent record lost the linked issue"
   assert_equals in_flight "$(row_state r1)" "the re-run did not move the backlog item In flight"
-  pass "an unconfirmed SSH placement records nothing, and re-running it records the one existing worker"
+  assert_grep 'current placement direction' "$HOST_HOME/state/r1.inbox/001.msg" "recovery did not deliver the current set"
+  latest=$(cat "$PARENT/data/r1/standing.delivered")
+  if out=$(FM_SEND_STANDING_PROJECT=sample primary "$ROOT/bin/fm-send.sh" r1 --stdin <<< "$earlier" 2>&1); then
+    fail "the placed worker accepted a delayed copy of the earlier set"
+  fi
+  assert_contains "$out" 'standing knowledge changed before delivery' "the stale placed send was refused for the wrong reason"
+  assert_absent "$HOST_HOME/state/r1.inbox/002.msg" "the placed worker enqueued the earlier set"
+  assert_equals "$latest" "$(cat "$PARENT/data/r1/standing.delivered")" "the failed placed send changed the receipt"
+  pass "placement recovery reconciles the existing worker and rejects the outdated set"
 }
 
 test_unknown_host_refused() {
