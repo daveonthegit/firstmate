@@ -1548,8 +1548,8 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
     "the gerrit worker lost the ask-user escalation rule"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
-  assert_grep 'After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data' "$brief" \
-    "the gerrit worker lost the review-convergence rule"
+  assert_grep 'After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data' "$brief" \
+    "the gerrit worker must receive the same Review-only cap"
   FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
     || fail "a default-forge no-mistakes brief should scaffold"
   plain="$home/data/forge-dod-n1/brief.md"
@@ -1564,12 +1564,13 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving section to compare"
   # Only the two statements about a green PR differ: the ci step is skipped on
   # this forge, so there is no checks-passed return to wait for.
-  grep -q "reports PR readiness" "$TMP_ROOT/forge-dod/plain-middle" \
-    || fail "the default contract lost the PR-readiness statement the comparison removes"
+  grep -q "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
+    || fail "the default contract lost the green-PR return statement the comparison removes"
   assert_no_grep "checks-passed" "$TMP_ROOT/forge-dod/gerrit-middle" \
     "the gerrit worker was told to wait for a checks-passed return its skipped ci step never gives"
-  grep -v "reports PR readiness" "$TMP_ROOT/forge-dod/plain-middle" \
-    | sed 's/; once the pipeline has established PR readiness it returns the outcome immediately, and if it refuses/; if it refuses/' \
+  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
+  grep -v "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
+    | sed 's/; once checks are green it returns `checks-passed` immediately, and if it refuses/; if it refuses/' \
     > "$TMP_ROOT/forge-dod/plain-middle-no-pr"
   cmp -s "$TMP_ROOT/forge-dod/gerrit-middle" "$TMP_ROOT/forge-dod/plain-middle-no-pr" \
     || fail "the forge changed the forge-independent half of the pipeline contract"

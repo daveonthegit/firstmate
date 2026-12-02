@@ -272,11 +272,9 @@ test_forge_selection_renders_correct_cli() {
     "a no-mistakes --forge forgejo brief must render the tea Rule 3 line"
   grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
     || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
-  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'select the `tea` login matching the URL host' "$brief" \
-    "a no-mistakes --forge forgejo DOD must find the login for the published PR host"
-  assert_grep 'tea api /repos/{owner}/{repo}/pulls/<number>' "$brief" \
-    "a no-mistakes --forge forgejo DOD must read the draft state through tea"
+  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
+  assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
+    "a no-mistakes --forge forgejo DOD must read the draft state back with tea"
   assert_no_grep 'gh-axi pr view' "$brief" \
     "a no-mistakes --forge forgejo DOD must not send the worker to gh-axi for the draft read-back"
   assert_no_grep 'gh-axi pr ready' "$brief" \
@@ -474,9 +472,11 @@ test_pr_based_dod_requires_non_draft() {
       assert_no_grep "isDraft" "$brief" "$mode: a branch-only delivery must not require a non-draft PR"
       continue
     fi
-    assert_grep 'confirm it is not a draft' "$brief" \
+    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+    assert_grep 'confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`' "$brief" \
       "$mode: done must require reading the PR back from the forge as non-draft"
-    assert_grep 'gh-axi pr ready <number>' "$brief" \
+    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+    assert_grep 'mark it ready with `gh-axi pr ready <number>`' "$brief" \
       "$mode: a draft must be marked ready before done"
     assert_grep "If you deliberately keep the PR a draft, append \`paused" "$brief" \
       "$mode: a deliberate draft must declare a wait instead of done"
@@ -496,26 +496,31 @@ test_no_mistakes_dod_caps_review_rounds() {
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes --pr "$pr" >/dev/null 2>&1
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
-    assert_grep "When choosing dispositions for ordinary findings returned on re-review, assess the new diff since the previous round" "$brief" \
+    assert_grep "When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round" "$brief" \
       "no-mistakes pr=$pr: the worker must scope its dispositions to the new diff"
-    assert_grep "exclude defects already decided - fixed, ignored, or kept - from fix selection" "$brief" \
+    assert_grep "exclude settled defects from fix selection" "$brief" \
       "no-mistakes pr=$pr: the worker must not reselect a settled defect"
-    assert_grep 'using the recorded decisions and excluding refused responses' "$brief" \
-      "no-mistakes pr=$pr: a refused response cannot consume a fix round"
-    assert_grep "After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
-      "no-mistakes pr=$pr: the 3-round cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
+    assert_grep 'for the Review step as one fix round, using the recorded Review decisions and excluding refused responses' "$brief" \
+      "no-mistakes pr=$pr: refused responses and responses to other steps cannot consume a Review fix round"
+    assert_grep 'Apply this cap only to the Review step. Follow the active gate help for every other step.' "$brief" \
+      "no-mistakes pr=$pr: a first Lint, Test, or Document gate must retain its own disposition rules even after three Review fixes"
+    assert_grep "After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
+      "no-mistakes pr=$pr: the Review cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'Send `--action approve` under the cap only when the gate requires only ordinary finding dispositions' "$brief" \
+    assert_grep 'Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions' "$brief" \
       "no-mistakes pr=$pr: the cap cannot approve a validation exception"
-    assert_grep 'Follow the active gate help for incomplete coverage, open reviewer questions, and failed Test or CI verdicts' "$brief" \
-      "no-mistakes pr=$pr: the cap must preserve the separate gate rules"
+    assert_grep 'Follow the active Review gate help for incomplete coverage or open reviewer questions' "$brief" \
+      "no-mistakes pr=$pr: the cap must preserve non-disposition Review gates"
     assert_grep 'Any validation override requires separate authorization' "$brief" \
       "no-mistakes pr=$pr: a failing validation verdict cannot be overridden by the cap"
-    assert_grep "omit IDs that step already decided" "$brief" \
-      "no-mistakes pr=$pr: a fix response must preserve decided IDs"
     # shellcheck disable=SC2016
-    assert_grep 'list every remaining undecided ID in `--ignore`, including fresh IDs that duplicate an already reported defect' "$brief" \
-      "no-mistakes pr=$pr: a fresh duplicate ID still needs a disposition"
+    assert_grep 'Match prior decisions by finding content using `no-mistakes axi rounds --step review`' "$brief" \
+      "no-mistakes pr=$pr: the gate history contract matches content across rounds"
+    assert_grep 'A new defect that reuses an old ID still needs a disposition' "$brief" \
+      "no-mistakes pr=$pr: a new defect must not be omitted just because its ID was used before"
+    # shellcheck disable=SC2016
+    assert_grep 'Use current gate IDs to put each selected undecided finding in `--findings` and every remaining undecided finding in `--ignore`' "$brief" \
+      "no-mistakes pr=$pr: a fix response must cover all current undecided findings"
     assert_grep 'A materially new failure remains eligible for a fix even when its bug class was flagged before' "$brief" \
       "no-mistakes pr=$pr: a new regression in a known bug class must remain eligible"
     assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
@@ -529,71 +534,6 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_no_grep "Review convergence" "$brief" "$mode: a path with no pipeline must not carry the review cap"
   done
   pass "fm-brief.sh: no-mistakes briefs cap review rounds without touching ask-user escalation"
-}
-
-# Every PR-based ship states its merge risk in the PR body; a branch-only
-# delivery opens no PR and carries no such requirement.
-test_pr_based_dod_requires_merge_risk() {
-  local home variant mode pr id brief
-  home="$TMP_ROOT/merge-risk-home"
-  mkdir -p "$home/data"
-  for variant in no-mistakes:auto no-mistakes:manual direct-PR:auto local-only:auto; do
-    mode=${variant%%:*} pr=${variant#*:}
-    id="brief-risk-$mode-$pr"
-    if [ "$mode" = no-mistakes ]; then
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" --pr "$pr" >/dev/null 2>&1
-    else
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1
-    fi
-    brief="$home/data/$id/brief.md"
-    assert_present "$brief" "$variant: brief was not scaffolded"
-    if [ "$mode" = local-only ]; then
-      assert_no_grep "Merge risk" "$brief" "$variant: a branch-only delivery must not require a PR merge-risk section"
-      continue
-    fi
-    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'The PR body must carry a short `## Merge risk` section' "$brief" \
-      "$variant: the PR body must carry a merge-risk section"
-    assert_grep "whether the change is reversible (a two-way door a revert fully undoes) or one-way" "$brief" \
-      "$variant: merge risk must state reversibility"
-    assert_grep "naming each schema or migration, auth or access, payments, external partner, or player save surface it touches, or stating that it touches none" "$brief" \
-      "$variant: merge risk must state the blast radius"
-    assert_grep "and the verification evidence" "$brief" \
-      "$variant: merge risk must carry verification evidence"
-    assert_no_grep '## Follow-ups' "$brief" "$variant: review dispositions stay in the gate record"
-    case "$variant" in
-      direct-PR:auto)
-        assert_grep 'Include the Merge risk section in the body you submit when opening the PR' "$brief" \
-          "$variant: the first PR body must include merge risk"
-        ;;
-      no-mistakes:manual)
-        assert_grep 'using the prepared PR body' "$brief" \
-          "$variant: create must submit the prepared body containing merge risk"
-        ;;
-    esac
-  done
-  brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'Before starting each new run, write the public PR description to a private scratch file and pass it with `--pr-body-file <path>`' "$brief" \
-    "no-mistakes: supply the merge-risk description to the writer before publication"
-  assert_grep 'point readers to the pipeline appendix and live forge checks for the published head' "$brief" \
-    "no-mistakes: verification must follow the published head"
-  assert_grep 'Keep private approval reasons out of the description' "$brief" \
-    "no-mistakes: merge risk must keep the local approval reason private"
-  assert_no_grep 'through the forge CLI in one PR body edit' "$brief" \
-    "no-mistakes: the launch input must replace the post-publication body edit"
-  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep '`done [at=<epoch>]: PR {url} checks green` only when the forge reports at least one check for the current PR head and all checks passed, even if the local Test step had an approved exception' "$brief" \
-    "no-mistakes: the green report must follow forge CI even after a local Test exception"
-  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep 'Use `done [at=<epoch>]: PR {url}` only if the pipeline' "$brief" \
-    "no-mistakes: publication alone must not authorize a bare completion report"
-  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'explicitly confirms the trusted `no_ci: true` declaration and the forge reports zero checks' "$brief" \
-    "no-mistakes: a bare completion report requires the trusted no-CI declaration"
-  assert_no_grep '[key=nm-merge-risk-' "$brief" \
-    "no-mistakes: merge risk must require no special readiness report"
-  pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
 }
 
 # Pin the specific line the bug lived on: the no-mistakes DOD's no-mistakes
@@ -662,16 +602,16 @@ test_no_mistakes_dod_green_detection() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
-  assert_grep "Only a drive call's return reports PR readiness while the ci step is still monitoring for merge" "$brief" \
-    "no-mistakes DOD must make the drive call's return the readiness signal"
-  assert_grep "never reports \`checks-passed\` during that wait" "$brief" \
-    "no-mistakes DOD must say axi status cannot show the outcome in merge monitoring"
+  assert_grep "Only a drive call's return reports the green PR" "$brief" \
+    "no-mistakes DOD must make the drive call's return the green signal"
+  assert_grep "never reports \`checks-passed\` while the ci step is still monitoring the PR for merge" "$brief" \
+    "no-mistakes DOD must say axi status cannot show a green PR in merge monitoring"
   assert_grep "never wait on a status poll for the next gate or outcome" "$brief" \
     "no-mistakes DOD must forbid waiting on a status poll"
   assert_grep "reattach at once by re-running \`no-mistakes axi run\` without flags" "$brief" \
     "no-mistakes DOD must reattach the drive call after a bounded return"
-  assert_grep "once the pipeline has established PR readiness it returns the outcome immediately" "$brief" \
-    "no-mistakes DOD must say a reattach returns the outcome for an already-ready PR"
+  assert_grep "once checks are green it returns \`checks-passed\` immediately" "$brief" \
+    "no-mistakes DOD must say a reattach reports an already-green PR"
   assert_no_grep "poll \`no-mistakes axi status\` from a separate call" "$brief" \
     "no-mistakes DOD still makes a status poll the wait for the next gate or outcome"
   pass "fm-brief.sh: no-mistakes DOD detects a green PR from the drive call, not a status poll"
@@ -1914,7 +1854,6 @@ test_no_mistakes_dod_wording
 test_no_mistakes_dod_green_detection
 test_pr_based_dod_requires_non_draft
 test_no_mistakes_dod_caps_review_rounds
-test_pr_based_dod_requires_merge_risk
 test_ask_user_escalation_format
 test_ship_project_memory_wording
 test_herdr_lab_contract_is_explicit_and_complete

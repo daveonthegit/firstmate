@@ -1365,8 +1365,8 @@ The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the exact base rule, and the
 
 ## Gate defaults (.no-mistakes.yaml)
 
-In each `no-mistakes` ship run, Firstmate's ship brief restricts which ordinary findings a worker can select for repair after three accepted fix responses.
-The [ship brief contract](../bin/fm-dod-lib.sh) applies the latest diff and settled decisions when workers choose dispositions on returned findings.
+In each `no-mistakes` ship run, Firstmate's ship brief restricts which ordinary Review findings a worker can select for repair after three accepted Review fix responses.
+The [ship brief contract](../bin/fm-dod-lib.sh) applies the latest diff and settled decisions when workers choose dispositions on returned Review findings.
 The external gate reviewer determines its own intake scope.
 
 The tracked [`.no-mistakes.yaml`](../.no-mistakes.yaml) sets `test.evidence.store_in_repo: true` and runs the canonical [shell/workflow lint](../bin/fm-lint.sh) followed by the [Pi production-consumer typecheck](../tests/fm-pi-primary-types.test.sh) in the compiler-owning lint phase.
@@ -2714,15 +2714,7 @@ A project whose reviews are created by a review tool that uploads its own snapsh
 
 ## PR text selection (data/projects.md pr= token)
 
-For automatic `no-mistakes` PR delivery, the worker supplies the description with `Merge risk` at launch through [`--pr-body-file`](https://kunchenguid.github.io/no-mistakes/reference/cli/#supplied-pr-title-and-description), which requires support in the CLI, daemon, and forge provider.
-The `pr` step publishes the supplied description and keeps it through validated refreshes while updating the generated evidence and attestation for the head.
-The risk section identifies any verification already performed and points to the pipeline appendix and the forge's checks for the published head.
-The worker reports PR completion only at the pipeline's successful PR-ready return and uses `checks green` only when the current head has at least one forge check and all passed.
-A successful return under a trusted `no_ci: true` declaration with zero forge checks uses the bare PR report.
-For `no-mistakes pr=manual`, the worker includes `Merge risk` when opening or updating the PR through the manual publication flow.
-For `direct-PR` delivery that opens a PR, the worker includes it in the opening body.
-The [ship brief contract](../bin/fm-dod-lib.sh) defines the section's requirements for reversibility, blast radius, and verification evidence.
-
+A project with no `pr=` token keeps today's behavior: the no-mistakes pipeline's `pr` step writes the pull request title and body and refreshes them on every validated push.
 A project whose outside maintainer reviews and merges, and whose hand-written PR text the pipeline would overwrite, is registered `[no-mistakes pr=manual]`.
 `pr=manual` is the one accepted value, off by default, read like `forge=`: `bin/fm-project-mode.sh --pr <name>` reads it back, and its header owns the grammar and refusals.
 It applies to a `no-mistakes` ship on a project with no `forge=` binding only, so the registry refuses it on `direct-PR`, which already leaves the PR text to the worker, on `local-only`, which opens no PR, and beside a forge.

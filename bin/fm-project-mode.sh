@@ -84,9 +84,13 @@
 #   advances it with content the server has never seen
 #   (docs/gerrit-forge-integration.md section 3).
 #
-# pr (orthogonal) = PR text mode. Absent means `auto`; the accepted explicit
-#   value is `manual`. See docs/configuration.md, "PR text selection", for
-#   publication behavior and bin/fm-dod-lib.sh for worker instructions. Only a
+# pr (orthogonal) = who writes the pull request's title and body. Absent means
+#   `auto`, today's behavior: the no-mistakes pipeline's pr step writes and
+#   refreshes them. `manual` is for a project whose PR text a person writes
+#   and a maintainer reads: the worker owns the text and the pipeline's pr step
+#   is skipped (bin/fm-dod-lib.sh owns what that changes for a worker). It is
+#   the thin registry form of no-mistakes' own keep-text option
+#   (kunchenguid/no-mistakes#1648) and maps onto it once that exists. Only a
 #   no-mistakes ship takes it, because direct-PR already leaves the text to the
 #   worker and local-only opens no PR, and only a project with no forge binding,
 #   because the manual brief carries no PR commands for another forge. A
