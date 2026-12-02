@@ -19,15 +19,15 @@ import tomllib
 from typing import Iterator
 from uuid import uuid4
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 WINDOW_LINES = 60
 HEADING = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 TASK_ROW = re.compile(r"^- \[[ xX]\] ")
-RESOLUTION = re.compile(
-    r"(?m)^[ \t]*Resolution recorded by fm-(?:captain|decision)-hold\.[ \t]*$"
-)
-DECISION_LABEL = re.compile(r"(?m)^[ \t]*(?:Captain decision|Reconciliation evidence):")
+RESOLUTION = re.compile(r"Resolution recorded by fm-(?:captain|decision)-hold\.")
+DECISION_LABEL = re.compile(r"(?:Captain decision|Reconciliation evidence):[ \t]*(.*)")
+HOLD_STAMP = re.compile(r"Captain hold set: \d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?")
+SCRIPT_DIR = Path(__file__).parent
 TASK_FILES = (("report.md", "report"), ("brief.md", "brief"), ("journal.md", "journal"))
 HOME_FILES = (
     ("learnings.md", "learnings"),
@@ -45,7 +45,7 @@ class RecallError(RuntimeError):
 class Source:
     kind: str
     signature: str
-    decision: tuple[str, str] | None = None
+    decision: tuple[str, str, bool, bool] | None = None
 
 
 @dataclass
@@ -76,7 +76,10 @@ def entries(parent: Path) -> Iterator[os.DirEntry]:
 
 def read_config(path: Path) -> dict:
     try:
-        with path.open("rb") as handle:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise RecallError(f"not a regular tasks-axi configuration: {path}")
             return tomllib.load(handle)
     except FileNotFoundError:
         return {}
@@ -104,20 +107,70 @@ def toon_row(line: str) -> list[str]:
                 return fields
 
 
-def is_resolution(body: str) -> bool:
-    marker = RESOLUTION.search(body)
-    return marker is not None and DECISION_LABEL.search(body, marker.end()) is not None
-
-
-def beads_sources(home: Path, found: dict[str, Source]) -> None:
+def run_backlog_command(args: list[str], home: Path) -> str:
     result = subprocess.run(
-        ["tasks-axi", "list", "--backend", "beads", "--fields", "body"],
+        args, env=dict(os.environ, FM_DATA_OVERRIDE=str(home / "data"), FM_HOME=str(home)),
         cwd=home, capture_output=True, text=True, timeout=20,
     )
     if result.returncode:
         reason = (result.stderr or result.stdout).strip().partition("\n")[0]
-        raise RecallError(f"tasks-axi could not list Beads decisions: {reason}")
-    lines = result.stdout.split("\n")
+        raise RecallError(reason or f"backlog read failed: {args[0]} (exit {result.returncode})")
+    return result.stdout
+
+
+def backlog_backend(home: Path) -> str:
+    backend = run_backlog_command([
+        "bash", "-c",
+        '. "$1/fm-tasks-axi-lib.sh" && . "$1/fm-backlog-transition-lib.sh" && '
+        '{ fm_backlog_config_present "$2" "$2" || { printf "%s\\n" "$FM_BACKLOG_TRANSITION_ERROR" >&2; exit 2; }; } && '
+        'fm_tasks_axi_backend "$2"',
+        "fm-recall", str(SCRIPT_DIR), str(home),
+    ], home).rstrip("\n")
+    if backend not in ("markdown", "beads"):
+        raise RecallError(f"unsupported tasks-axi backend: {backend}")
+    return backend
+
+
+def archive_setting(path: Path) -> str:
+    config = read_config(path)
+    if "backend" in config and config["backend"] not in ("markdown", "beads"):
+        raise RecallError(f"invalid tasks-axi backend in {path}")
+    markdown = config.get("markdown", {})
+    if not isinstance(markdown, dict) or not isinstance(markdown.get("archive", ""), str):
+        raise RecallError(f"invalid Markdown archive configuration in {path}")
+    return markdown.get("archive", "")
+
+
+def archive_source(home: Path, found: dict[str, Source]) -> None:
+    archive = archive_setting(home / ".tasks.toml")
+    if not archive and os.environ.get("HOME"):
+        archive = archive_setting(Path.home() / ".tasks-axi" / "config.toml")
+    path = Path(os.path.abspath(home / archive)) if archive else home / "data" / "done-archive.md"
+    if home not in path.parents:
+        return
+    try:
+        parent = path.parent.resolve(strict=True)
+    except FileNotFoundError:
+        return
+    if parent == home or home in parent.parents:
+        add_source(found, parent / path.name, "backlog-done")
+
+
+def show_beads_task(home: Path, key: str) -> tuple[str, str, bool, bool]:
+    output = run_backlog_command([str(SCRIPT_DIR / "fm-tasks-axi.sh"), "show", key, "--full"], home)
+    fields = dict(re.findall(r"(?m)^  (id|title|state|hold_kind|body): (.*)$", output))
+    for name, value in fields.items():
+        fields[name] = json.loads(value) if value.startswith('"') else value
+    if fields.get("id") != key or not {"title", "state", "hold_kind", "body"} <= fields.keys():
+        raise RecallError(f"incomplete tasks-axi detail for {key}")
+    return fields["title"], fields["body"], fields["state"] == "done", fields["hold_kind"] == "captain"
+
+
+def beads_sources(home: Path, found: dict[str, Source]) -> None:
+    output = run_backlog_command(
+        [str(SCRIPT_DIR / "fm-tasks-axi.sh"), "list", "--fields", "body"], home,
+    )
+    lines = output.split("\n")
     header = re.fullmatch(r"tasks\[(\d+)\]\{id,state,kind,repo,title,body\}:", lines[1]) if len(lines) > 1 else None
     if lines[:2] == ["count: 0", "tasks: 0 tasks in this backlog"]:
         return
@@ -130,10 +183,12 @@ def beads_sources(home: Path, found: dict[str, Source]) -> None:
     for row in rows:
         if not row.startswith("  "):
             raise RecallError("incomplete tasks-axi row for Beads decisions")
-        key, _, _, _, title, body = toon_row(row[2:])
-        if is_resolution(body):
-            signature = sha256(row.encode()).hexdigest()
-            found[f"beads:{key}"] = Source("backlog-done", signature, (title, body))
+        key, _, _, _, _, preview = toon_row(row[2:])
+        if preview and preview != "-":
+            decision = show_beads_task(home, key)
+            if any(RESOLUTION.fullmatch(line) for line in decision[1].split("\n")):
+                signature = sha256(json.dumps(decision).encode()).hexdigest()
+                found[f"beads:{key}"] = Source("backlog-done", signature, decision)
 
 
 def collect_sources(home: Path) -> dict[str, Source]:
@@ -145,27 +200,11 @@ def collect_sources(home: Path) -> dict[str, Source]:
         if entry.is_dir(follow_symlinks=False):
             for name, kind in TASK_FILES:
                 add_source(found, Path(entry.path) / name, kind)
-    local = read_config(home / ".tasks.toml")
-    user = read_config(Path.home() / ".tasks-axi" / "config.toml") if os.environ.get("HOME") else {}
-    backend = os.environ.get("TASKS_AXI_BACKEND", local.get("backend", user.get("backend", "markdown")))
-    if backend == "markdown":
+    if backlog_backend(home) == "markdown":
         add_source(found, data / "backlog.md", "backlog-done")
-        archive = local.get("markdown", {}).get("archive") or user.get("markdown", {}).get("archive")
-        if archive and not isinstance(archive, str):
-            raise RecallError("the Markdown archive path must be a string")
-        path = Path(os.path.abspath(home / archive)) if archive else data / "done-archive.md"
-        if data in path.parents:
-            try:
-                parent = path.parent.resolve(strict=True)
-            except FileNotFoundError:
-                pass
-            else:
-                if parent == data or data in parent.parents:
-                    add_source(found, parent / path.name, "backlog-done")
-    elif backend == "beads":
-        beads_sources(home, found)
     else:
-        raise RecallError(f"unsupported tasks-axi backend: {backend}")
+        beads_sources(home, found)
+    archive_source(home, found)
 
     journal = vault_journal(home)
     if journal is not None:
@@ -189,7 +228,7 @@ def vault_journal(home: Path) -> Path | None:
         return None
     env = dict(os.environ, FM_HOME=str(home), FM_CONFIG_OVERRIDE=str(home / "config"))
     result = subprocess.run(
-        [str(Path(__file__).with_name("fm-vault.sh")), "path"],
+        [str(SCRIPT_DIR / "fm-vault.sh"), "path"],
         env=env, capture_output=True, text=True,
     )
     if result.returncode == 1 and not result.stderr:
@@ -240,13 +279,81 @@ def chunk_markdown(lines: list[str]) -> Iterator[Chunk]:
     yield from windowed(start, start, title, current)
 
 
+def resolution_end(lines: list[str], start: int, digest: str) -> int:
+    if digest:
+        hashed = sha256()
+        size = 0
+        for end in range(start, len(lines)):
+            encoded = lines[end].encode()
+            size += len(encoded) + (end > start)
+            if size > 8192:
+                break
+            if end > start:
+                hashed.update(b"\n")
+            hashed.update(encoded)
+            if hashed.hexdigest() == digest:
+                return end + 1
+        return start
+    end = start
+    while end < len(lines) and lines[end].strip() and not RESOLUTION.fullmatch(lines[end]):
+        end += 1
+    return end
+
+
+def resolution_chunks(
+    lines: list[str], first_line: int, title: str, done: bool, held: bool,
+) -> Iterator[Chunk]:
+    if not lines:
+        return
+    open_call = not done and (held or HOLD_STAMP.fullmatch(lines[0]) is not None)
+    i = int(HOLD_STAMP.fullmatch(lines[0]) is not None)
+    newest = True
+    while i < len(lines):
+        if not lines[i].strip() or lines[i].startswith("Captain hold origin: "):
+            if lines[i].startswith("Captain hold origin: "):
+                newest = False
+            i += 1
+            continue
+        if not RESOLUTION.fullmatch(lines[i]):
+            return
+        i += 1
+        digest = settlement = ""
+        while i < len(lines):
+            if lines[i].startswith("Decision digest: "):
+                digest = lines[i].removeprefix("Decision digest: ")
+            elif lines[i].startswith("Resolution settlement: "):
+                settlement = lines[i].removeprefix("Resolution settlement: ")
+            elif lines[i].strip() and not lines[i].startswith(("Resolution mode: ", "Routed identities: ")):
+                break
+            i += 1
+        label = DECISION_LABEL.fullmatch(lines[i]) if i < len(lines) else None
+        if label is None:
+            return
+        if label[1]:
+            lines[i] = label[1]
+        else:
+            i += 1
+        end = resolution_end(lines, i, digest)
+        if end == i:
+            return
+        if (settlement == "settled" or (done and newest)
+                or (not settlement and (not open_call or not newest))):
+            yield from windowed(first_line + i, first_line - 1, title, lines[i:end])
+        newest = False
+        i = end
+        if i < len(lines) and lines[i].startswith("Selected answer: "):
+            i += 1
+
+
 def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
     start, current = 0, []
 
     def flush() -> Iterator[Chunk]:
-        if current and is_resolution("\n".join(current[1:])):
+        if current:
             title = TASK_ROW.sub("", current[0])
-            yield from windowed(start, start, title, current)
+            body = [line[2:] if line.startswith("  ") else line.removeprefix("\t") for line in current[1:]]
+            done = current[0][3].lower() == "x"
+            yield from resolution_chunks(body, start + 1, title, done, " (hold-kind: captain)" in title)
 
     for number, line in enumerate(lines, 1):
         if TASK_ROW.match(line):
@@ -262,8 +369,8 @@ def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
 
 def chunks_for(path: str, source: Source) -> Iterator[Chunk]:
     if source.decision is not None:
-        title, body = source.decision
-        yield from windowed(1, 1, title, [title, *body.split("\n")])
+        title, body, done, held = source.decision
+        yield from resolution_chunks(body.split("\n"), 2, title, done, held)
         return
     with open_source(path, source) as handle:
         lines = handle.read().split("\n")
@@ -346,16 +453,23 @@ def query(conn: sqlite3.Connection, words: list[str]) -> list[tuple[str, str]]:
         "SELECT path, kind, line, title_line, title, highlight(chunks, 5, ?, ''),"
         " snippet(chunks, 5, '[', ']', '...', 24), snippet(chunks, 4, '[', ']', '...', 24)"
         " FROM chunks WHERE chunks MATCH ?"
-        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0) LIMIT 10",
+        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0)",
         (marker, match),
     )
     hits = []
+    locations = set()
     for path, kind, line, title_line, title, marked, body_snippet, title_snippet in rows:
         before, found, _ = marked.partition(marker)
         number = int(line) + before.count("\n") if found else title_line
+        location = (path, number)
+        if location in locations:
+            continue
+        locations.add(location)
         snippet = body_snippet if found else title_snippet
         heading = f"  {title}" if title else ""
         hits.append((f"{path}:{number}  [{kind}]{heading}", "    " + " ".join(snippet.split())))
+        if len(hits) == 10:
+            break
     return hits
 
 

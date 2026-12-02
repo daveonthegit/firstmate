@@ -17,8 +17,8 @@
 #   <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
 #   learnings.md, captain.md, captain-shared.md         kinds learnings, captain
 #   memory-archive.md (the stow cold tier)              kind memory-archive
-#   Recorded captain resolutions from the Markdown     kind backlog-done
-#     backlog and its in-home data archive, or from the Beads backlog
+#   Settled captain resolutions from the active        kind backlog-done
+#     backlog (Markdown or Beads) and retained in-home Markdown archives
 #   <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
 #     resolves a configured Obsidian vault
 # Files are chunked at Markdown headings and into windows of at most 60 lines.
@@ -49,6 +49,13 @@ case "$1" in
 esac
 shift
 
-command -v python3 >/dev/null 2>&1 || die "python3 is required"
+PYTHON=
+for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
+    PYTHON=$candidate
+    break
+  fi
+done
+[ -n "$PYTHON" ] || die "Python 3.11+ with tomllib is required"
 FM_HOME=$(CDPATH='' cd -- "${FM_HOME:-$FM_ROOT}" && pwd -P) || die "cannot resolve FM_HOME"
-FM_HOME="$FM_HOME" exec python3 "$SCRIPT_DIR/fm-recall.py" "$@"
+FM_HOME="$FM_HOME" exec "$PYTHON" "$SCRIPT_DIR/fm-recall.py" "$@"

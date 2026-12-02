@@ -49,9 +49,9 @@ seed_home() {
   Captain decision: keep the capybara schema.
 - [x] other-task - Wombat implementation shipped (kind: scout)
 EOF
-  printf '\n[markdown]\narchive = "data/relocated # done.md"\n' >> "$HOME_DIR/.tasks.toml"
+  printf '\n[markdown]\narchive = "state/relocated # done.md"\n' >> "$HOME_DIR/.tasks.toml"
   printf '# Done archive\n\n## Archived 2026-07-22\n- [x] ancient - A historical decision\n  Resolution recorded by fm-decision-hold.\n  Captain decision: okapi wins.\n- [x] ordinary - Unrelated ibis work\n' \
-    > "$DATA/relocated # done.md"
+    > "$HOME_DIR/state/relocated # done.md"
 }
 
 test_usage_and_exit_codes() {
@@ -85,6 +85,30 @@ test_usage_and_exit_codes() {
   pass "fm-recall: usage errors exit 2 and an empty result exits 1"
 }
 
+test_interpreter_and_config_errors() {
+  local restricted out rc=0
+  new_case config
+  restricted="$HOME_DIR/restricted-bin"
+  mkdir "$restricted" "$TMP_ROOT/user/.tasks-axi"
+  ln -s "$(command -v bash)" "$restricted/bash"
+  ln -s "$(command -v dirname)" "$restricted/dirname"
+  printf '#!/bin/bash\nexit 1\n' > "$restricted/python3"
+  chmod +x "$restricted/python3"
+  out=$(PATH="$restricted" recall query word 2>&1) || rc=$?
+  expect_code 2 "$rc" "an incompatible default Python is a dependency error"
+  assert_contains "$out" "Python 3.11+" "the dependency error names the requirement"
+
+  seed_home
+  ln -s absent "$TMP_ROOT/user/.tasks-axi/config.toml"
+  assert_contains "$(recall query zanzibar)" "$DATA/scout-a/report.md:7" "local backend and archive settings take precedence"
+  rm "$TMP_ROOT/user/.tasks-axi/config.toml" "$HOME_DIR/.tasks.toml"
+  mkfifo "$HOME_DIR/.tasks.toml"
+  rc=0; out=$(recall query zanzibar 2>&1) || rc=$?
+  expect_code 2 "$rc" "a nonregular local config is refused"
+  assert_contains "$out" "not a regular file" "the home-bound config check diagnoses the FIFO"
+  pass "fm-recall: interpreter and configuration failures have explicit diagnostics"
+}
+
 test_indexes_every_record_kind_with_path_and_line() {
   local out
   new_case kinds
@@ -99,9 +123,9 @@ test_indexes_every_record_kind_with_path_and_line() {
   assert_contains "$(recall query narwhal)" "$DATA/captain.md:2  [captain]" "captain preferences indexed"
   assert_contains "$(recall query pangolin)" "$DATA/memory-archive.md:2  [memory-archive]" "cold archive indexed"
   out=$(recall query capybara schema)
-  assert_contains "$out" "$DATA/backlog.md:13  [backlog-done]  old-task - Finished the capybara rewrite" "closed backlog decision indexed"
+  assert_contains "$out" "$DATA/backlog.md:15  [backlog-done]  old-task - Finished the capybara rewrite" "closed backlog decision points to its resolution text"
   out=$(recall query okapi)
-  assert_contains "$out" "$DATA/relocated # done.md:6  [backlog-done]" "configured archive decision indexed"
+  assert_contains "$out" "$HOME_DIR/state/relocated # done.md:6  [backlog-done]" "configured archive outside data is searchable"
   assert_contains "$(recall query kestrel)" "$DATA/backlog.md:11  [backlog-done]" "queued released decision indexed"
 
   local rc term
@@ -213,6 +237,16 @@ test_ranking_and_tokenization() {
     printf 'woodchuck\n' > "$DATA/extra-$i/report.md"
   done
   assert_equals 10 "$(recall query woodchuck | grep -c '\[report\]')" "the query prints at most ten hits"
+  {
+    printf '# Porcupine porcupine porcupine\n'
+    for ((i=0; i<740; i++)); do
+      printf 'detail\n'
+    done
+  } > "$DATA/a/report.md"
+  printf 'A porcupine crossed the path.\n' > "$DATA/b/report.md"
+  out=$(recall query porcupine)
+  assert_equals 2 "$(printf '%s\n' "$out" | grep -c '\[report\]')" "each source line consumes only one result slot"
+  assert_contains "$out" "$DATA/b/report.md:1" "repeated headings leave room for other files"
   pass "fm-recall: hits are ranked, bounded, and immune to FTS5 query syntax"
 }
 
@@ -258,39 +292,132 @@ PY
   assert_contains "$(recall query platypus)" "$DATA/memory-archive.md:1" "an archive over eight MiB remains searchable"
 
   new_case beads
-  printf 'backend = "beads"\n' > "$HOME_DIR/.tasks.toml"
+  printf 'backend = "beads"\n[markdown]\narchive = "state/captain-done.md"\n' > "$HOME_DIR/.tasks.toml"
+  printf '%s\n' '- [x] legacy - Retained after migration' \
+    '  Resolution recorded by fm-decision-hold.' '  Captain decision: redpoll' \
+    > "$HOME_DIR/state/captain-done.md"
+  printf 'caribou\n' > "$HOME_DIR/tail"
   mkdir "$HOME_DIR/mock-bin"
   cat > "$HOME_DIR/mock-bin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
-[ "$*" = 'list --backend beads --fields body' ] || exit 2
 [ "$PWD" = "$FM_HOME" ] || exit 2
-[ ! -e failed-listing ] || exit 2
-cat <<'TOON'
-count: 3
-tasks[3]{id,state,kind,repo,title,body}:
-  ready-1,queued,ship,-,"Chosen, yes","Resolution recorded by fm-captain-hold.\nResolution mode: released\n\nCaptain decision:\nUse the caribou design, with \"quotes\"."
-  done-2,done,ship,-,Archive,"Resolution recorded by fm-captain-hold.\nReconciliation evidence:\nSnowshoe hare evidence."
+[ -z "${TASKS_AXI_FILE+x}" ] || exit 2
+case "$*" in
+  'list --fields body')
+    [ ! -e failed-listing ] || exit 2
+    cat <<'TOON'
+count: 4
+tasks[4]{id,state,kind,repo,title,body}:
+  ready-1,queued,ship,-,"Short list title","Captain hold set…"
+  done-2,done,ship,-,Archive,"Resolution recorded by fm-captain-hold.…"
   done-3,done,ship,-,Routine,"Routine muskox rollout."
+  pending-4,queued,ship,-,Pending,"Captain hold set…"
 TOON
+    ;;
+  'show ready-1 --full'|'show done-2 --full'|'show done-3 --full'|'show pending-4 --full')
+    python3 - "$2" <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+key = sys.argv[1]
+leader = "Resolution recorded by fm-captain-hold."
+decision = "Detail " * 180 + "\n\nUse the " + Path("tail").read_text().strip() + ' design, with "quotes".'
+digest = sha256(decision.encode()).hexdigest()
+records = {
+    "ready-1": ("Chosen, yes", "queued", "captain",
+                "Captain hold set: 2026-12-02\n\n" + leader +
+                "\nResolution settlement: settled\nResolution mode: released\n"
+                f"Decision digest: {digest}\n\nCaptain decision:\n{decision}\n\nOld vicuna implementation."),
+    "done-2": ("Archive", "done", "captain", leader + "\nReconciliation evidence:\nSnowshoe hare evidence."),
+    "done-3": ("Routine", "done", "-", "Routine muskox rollout."),
+    "pending-4": ("Pending", "queued", "captain",
+                  "Captain hold set: 2026-12-02\n\n" + leader +
+                  "\nReconciliation evidence:\nDo not surface a wildebeest."),
+}
+title, state, kind, body = records[key]
+print("task:")
+for name, value in zip(("id", "title", "state", "hold_kind", "body"), (key, title, state, kind, body)):
+    print(f"  {name}: {json.dumps(value)}")
+PY
+    ;;
+  *) exit 2 ;;
+esac
 SH
   chmod +x "$HOME_DIR/mock-bin/tasks-axi"
-  local PATH="$HOME_DIR/mock-bin:$PATH"
-  assert_contains "$(recall query caribou)" "beads:ready-1:6  [backlog-done]" "Beads release remains searchable while queued"
+  local PATH="$HOME_DIR/mock-bin:$PATH" TASKS_AXI_FILE="$TMP_ROOT/another-home"
+  export TASKS_AXI_FILE
+  assert_contains "$(recall query caribou)" "beads:ready-1:12  [backlog-done]  Chosen, yes" "Beads recall uses the full home-bound detail record"
   assert_contains "$(recall query snowshoe)" "beads:done-2:4  [backlog-done]" "closed Beads evidence is searchable"
-  rc=0; recall query muskox >/dev/null || rc=$?
-  expect_code 1 "$rc" "ordinary completed Beads rows are skipped"
+  assert_contains "$(recall query redpoll)" "$HOME_DIR/state/captain-done.md:3" "migration retains the configured Markdown archive"
+  printf 'reindeer\n' > "$HOME_DIR/tail"
+  assert_contains "$(recall query reindeer)" "beads:ready-1:12" "tail-only changes invalidate the cached decision"
+  local term
+  for term in muskox vicuna wildebeest caribou; do
+    rc=0; recall query "$term" >/dev/null || rc=$?
+    expect_code 1 "$rc" "unrelated, pending, and replaced Beads text is excluded"
+  done
   touch "$HOME_DIR/failed-listing"
-  rc=0; recall query caribou > "$TMP_ROOT/beads.out" 2>/dev/null || rc=$?
+  rc=0; recall query reindeer > "$TMP_ROOT/beads.out" 2>/dev/null || rc=$?
   expect_code 2 "$rc" "a backend failure propagates"
   assert_equals "" "$(cat "$TMP_ROOT/beads.out")" "a failed backend read cannot serve cached results"
   pass "fm-recall: large archives and Beads decisions remain searchable"
 }
 
+test_settlement_lifecycle() {
+  local real rc
+  if ! real=$(command -v tasks-axi); then
+    printf 'ok - settlement lifecycle # SKIP tasks-axi is unavailable\n'
+    return
+  fi
+  new_case settlement
+  mkdir "$HOME_DIR/mock-bin"
+  cat > "$HOME_DIR/mock-bin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = unhold ] && [ -e "$FM_HOME/fail-release" ]; then
+  exit 1
+fi
+exec "$REAL_TASKS_AXI" "$@"
+SH
+  chmod +x "$HOME_DIR/mock-bin/tasks-axi"
+  local PATH="$HOME_DIR/mock-bin:$PATH" REAL_TASKS_AXI="$real"
+  export REAL_TASKS_AXI
+  local captain="$ROOT/bin/fm-captain-hold.sh" answer="$HOME_DIR/answer"
+  printf '# Backlog\n\n## Queued\n- [ ] design - Interface choice\n  Old chinchilla implementation.\n' > "$DATA/backlog.md"
+  printf 'Use the grouse interface.\n\nKeep the shoebill exception.\n' > "$answer"
+  HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" hold design --reason "Which interface?" >/dev/null ||
+    fail "could not open a real captain call"
+  HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null ||
+    fail "could not settle the first call"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "paragraph breaks stay inside the recorded answer"
+  HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" hold design --reason "Which schema?" >/dev/null ||
+    fail "could not re-hold the work"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "a new hold preserves the prior settled answer"
+  printf 'Use the starling schema.\n' > "$answer"
+  touch "$HOME_DIR/fail-release"
+  if HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null 2>&1; then
+    fail "the injected failure did not interrupt the release"
+  fi
+  rc=0; recall query starling >/dev/null || rc=$?
+  expect_code 1 "$rc" "a staged but interrupted resolution is absent"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "the interrupted release preserves prior settled text"
+  rm "$HOME_DIR/fail-release"
+  HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null ||
+    fail "the release retry did not complete"
+  assert_contains "$(recall query starling)" "$DATA/backlog.md:" "a retry makes the newly settled resolution searchable"
+  rc=0; recall query chinchilla >/dev/null || rc=$?
+  expect_code 1 "$rc" "historic implementation notes are outside the decision corpus"
+  pass "fm-recall: real settlement and re-hold expose only completed answers"
+}
+
 fm_test_run \
   test_usage_and_exit_codes \
+  test_interpreter_and_config_errors \
   test_indexes_every_record_kind_with_path_and_line \
   test_vault_journal_and_symlinks \
   test_incremental_refresh \
   test_ranking_and_tokenization \
   test_private_absolute_home_index \
-  test_large_archive_and_beads_resolutions
+  test_large_archive_and_beads_resolutions \
+  test_settlement_lifecycle
