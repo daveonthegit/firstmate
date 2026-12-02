@@ -58,7 +58,7 @@ is_pinned() {
 }
 
 last_use() {
-  local name=$1 best src=file t ledger="$SKILL_STATE/usage.tsv"
+  local name=$1 best t ledger="$SKILL_STATE/usage.tsv"
   best=$(fm_local_skill_mtime "$ROOT_DIR/.agents/skills/$name/SKILL.md") || return 1
   if [ -L "$ledger" ] || { [ -e "$ledger" ] && [ ! -f "$ledger" ]; }; then
     fm_local_skill_err "cannot read private usage ledger"
@@ -69,27 +69,26 @@ last_use() {
       ("skill:" $3) == ("skill:" n) && ($2 == "installed" || $2 == "used" || $2 == "restored") && $1 + 0 > m { m = $1 + 0 }
       END { printf "%.0f\n", m }
     ' "$ledger") || return 1
-    if [ "$t" -gt "$best" ]; then best=$t; src=ledger; fi
+    if [ "$t" -gt "$best" ]; then best=$t; fi
   fi
-  printf '%s %s\n' "$best" "$src"
+  printf '%s\n' "$best"
 }
 
 rows() {
-  local now name epoch src last
+  local now name epoch
   now=$(date +%s) || return 1
   fm_local_skill_list "$ROOT_DIR" | while IFS= read -r name; do
-    last=$(last_use "$name") || return 1
-    read -r epoch src <<< "$last"
-    printf '%s %s %s %s %s\n' "$name" "$epoch" "$src" "$(( (now - epoch) / 86400 ))" \
+    epoch=$(last_use "$name") || return 1
+    printf '%s %s %s %s\n' "$name" "$epoch" "$(( (now - epoch) / 86400 ))" \
       "$(is_pinned "$name" && echo yes || echo no)"
   done
 }
 
 cmd_stale() {
-  local name epoch src idle pinned day total=0 stale=0 held=0 out
+  local name epoch idle pinned day total=0 stale=0 held=0 out
   out=$(rows) || return 1
   if [ -n "$out" ]; then
-    while read -r name epoch src idle pinned; do
+    while read -r name epoch idle pinned; do
       total=$((total + 1))
       [ "$idle" -ge "$STALE_DAYS" ] || continue
       if [ "$pinned" = yes ]; then
@@ -98,18 +97,17 @@ cmd_stale() {
       fi
       stale=$((stale + 1))
       day=$(fm_local_skill_date "$epoch") || return 1
-      printf 'stale skill=%s last_used=%s idle_days=%s via=%s\n' "$name" "$day" "$idle" "$src"
+      printf 'stale skill=%s last_used=%s idle_days=%s\n' "$name" "$day" "$idle"
     done <<< "$out"
   fi
   printf 'local_skills=%s stale=%s pinned_idle=%s threshold_days=%s\n' "$total" "$stale" "$held" "$STALE_DAYS"
 }
 
 archive_one() {
-  local name=$1 dest stamp last epoch now
+  local name=$1 dest stamp epoch now
   need_local "$name" || return 1
   if is_pinned "$name"; then return 0; fi
-  last=$(last_use "$name") || return 1
-  epoch=${last%% *}
+  epoch=$(last_use "$name") || return 1
   now=$(date +%s) || return 1
   [ "$(( (now - epoch) / 86400 ))" -ge "$STALE_DAYS" ] || return 0
   stamp=$(fm_local_skill_stamp) || return 1
@@ -121,10 +119,10 @@ archive_one() {
 }
 
 cmd_archive() {
-  local out name epoch src idle pinned result moved=0 rc=0
+  local out name epoch idle pinned result moved=0 rc=0
   out=$(rows) || return 1
   if [ -n "$out" ]; then
-    while read -r name epoch src idle pinned; do
+    while read -r name epoch idle pinned; do
       [ "$pinned" = no ] && [ "$idle" -ge "$STALE_DAYS" ] || continue
       if result=$(archive_one "$name"); then
         if [ -n "$result" ]; then

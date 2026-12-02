@@ -11,10 +11,12 @@
 #   fm-skill-distill.sh offload <name> <skill-file>
 #   fm-skill-distill.sh --help
 #
-# draft reads source paths under data/<task-id>/ and stages the complete
-#   procedure as SKILL.md with separate provenance in private local state.
+# draft requires report.md or journal.md under the task directory in
+#   FM_DATA_OVERRIDE (default <home>/data) and stages the procedure as
+#   SKILL.md with separate task provenance in private local state.
 #   --description is the one-line load trigger, 1-1024 characters.
 #   Draft frontmatter contains only name and description.
+# draft, show, and approve require Ruby with Psych and Digest.
 # show prints the draft and the SHA-256 digest of the displayed file.
 # approve requires the digest from the captain's review and installs that
 #   SKILL.md alone as an ignored local skill. It clears the staged draft
@@ -60,7 +62,7 @@ need_draft() {
 }
 
 cmd_draft() (
-  local task=${1:-} name=${2:-} desc='' body='' sources='' f tmp rel tracked
+  local task=${1:-} name=${2:-} desc='' body='' tmp rel tracked
   [ -n "$task" ] && [ -n "$name" ] || { usage >&2; exit 2; }
   shift 2
   while [ "$#" -gt 0 ]; do
@@ -78,11 +80,8 @@ cmd_draft() (
     fm_local_skill_err "--body-file must name a readable, non-empty file"
     exit 2
   fi
-  for f in report.md journal.md; do
-    [ -f "$DATA/$task/$f" ] && sources="$sources data/$task/$f"
-  done
-  if [ -z "$sources" ]; then
-    fm_local_skill_err "task '$task' has neither data/$task/report.md nor data/$task/journal.md to distill from"
+  if [ ! -f "$DATA/$task/report.md" ] && [ ! -f "$DATA/$task/journal.md" ]; then
+    fm_local_skill_err "task '$task' has neither $DATA/$task/report.md nor $DATA/$task/journal.md to distill from"
     exit 1
   fi
   if [ -e "$DRAFTS/$name" ] || [ -L "$DRAFTS/$name" ]; then
@@ -117,9 +116,6 @@ cmd_draft() (
   printf 'task=%s\n' "$task" > "$tmp/source"
   fm_local_skill_rename "$tmp" "$DRAFTS/$name"
   printf 'staged draft=%s/%s/SKILL.md\n' "${DRAFTS#"$ROOT_DIR"/}" "$name"
-  for f in $sources; do
-    printf 'source=%s\n' "$f"
-  done
 )
 
 cmd_list() {
@@ -163,6 +159,9 @@ case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
 esac
 
+case "${1:-}" in
+  draft|show|approve) fm_local_skill_require_yaml || exit 1 ;;
+esac
 fm_local_skill_private_state || exit 1
 case "${1:-}" in
   draft|approve|reject|offload) fm_local_skill_lock || exit 1 ;;

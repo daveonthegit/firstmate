@@ -15,7 +15,7 @@
 #   state/local-skills/pinned          one pinned skill name per line
 #   state/local-skills/archive/        archived skills, <name>-<UTCstamp>/
 #
-# These commands use Ruby with its standard Psych library for YAML.
+# Draft generation and review require Ruby with its Psych YAML library.
 
 fm_local_skill_err() {
   printf '%s: %s\n' "${FM_LOCAL_SKILL_PROG:-local-skill}" "$1" >&2
@@ -99,6 +99,13 @@ fm_local_skill_list() {
   return 0
 }
 
+fm_local_skill_require_yaml() {
+  if ! ruby -rpsych -rdigest -e '' >/dev/null 2>&1; then
+    fm_local_skill_err "draft generation, review, and approval require Ruby with Psych and Digest"
+    return 1
+  fi
+}
+
 fm_local_skill_review() {
   ruby -rpsych -rdigest - "$@" <<'RUBY'
 file, name, approved_digest = ARGV
@@ -150,10 +157,18 @@ RUBY
 }
 
 fm_local_skill_rename() {
-  ruby -e '
-    source, destination = ARGV
-    abort "#{destination} already exists" if File.exist?(destination) || File.symlink?(destination)
-    File.rename(source, destination)
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    fm_local_skill_err "$2 already exists"
+    return 1
+  fi
+  node -e '
+    const [source, destination] = process.argv.slice(1);
+    try {
+      require("fs").renameSync(source, destination);
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   ' -- "$1" "$2"
 }
 

@@ -60,13 +60,12 @@ test_draft_stages_valid_private_frontmatter() {
     fail "description with a carriage return was accepted"
   fi
   assert_absent "$skill" "invalid draft left content behind"
-  if out=$(distill "$home" draft missing-task 123 --description "$description" --body-file "$TMP_ROOT/body.md" 2>&1); then
+  if out=$(FM_DATA_OVERRIDE="$home/custom-records" distill "$home" draft missing-task 123 --description "$description" --body-file "$TMP_ROOT/body.md" 2>&1); then
     fail "draft without source records succeeded"
   fi
-  assert_contains "$out" "neither data/missing-task/report.md" "missing source not named"
+  assert_contains "$out" "$home/custom-records/missing-task/report.md" "configured records root not named"
 
-  out=$(draft "$home" 123)
-  assert_contains "$out" "source=data/task-a/report.md" "draft did not name its source"
+  draft "$home" 123 >/dev/null
   ruby -rpsych -e '
     _, yaml, body = File.binread(ARGV[0]).split(/^---\n/, 3)
     fields = Psych.safe_load(yaml)
@@ -318,6 +317,65 @@ BASH
   pass "writers recover interrupted locks and preserve concurrent exclusions through rollback"
 }
 
+test_offload_works_without_ruby() {
+  local home shim file out
+  home=$(new_home ruby-free)
+  shim="$TMP_ROOT/no-ruby"
+  mkdir "$shim"
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$shim/ruby"
+  chmod +x "$shim/ruby"
+  file="$TMP_ROOT/ruby-free-skill.md"
+  printf -- '---\nname: ruby-free\ndescription: Offload fixture.\n---\n\nProcedure bytes.\n' > "$file"
+  PATH="$shim:$PATH" distill "$home" offload ruby-free "$file" >/dev/null
+  cmp "$file" "$home/.agents/skills/ruby-free/SKILL.md" || fail "offload lost skill bytes without Ruby"
+  if out=$(PATH="$shim:$PATH" draft "$home" another-skill 2>&1); then
+    fail "draft unexpectedly worked without a YAML parser"
+  fi
+  assert_contains "$out" "require Ruby with Psych and Digest" "missing YAML prerequisite was not reported"
+  pass "offload needs no Ruby and drafting names its YAML prerequisite"
+}
+
+test_home_updates_refuse_private_skill_collisions() (
+  local primary incoming secondmate target home before out rel file
+  # shellcheck source=bin/fm-ff-lib.sh
+  . "$ROOT/bin/fm-ff-lib.sh"
+  primary=$(new_home update-collision)
+  incoming="$TMP_ROOT/incoming"
+  secondmate="$TMP_ROOT/diverged"
+  rel=".agents/skills/deploy-check/SKILL.md"
+  file="$TMP_ROOT/private-skill.md"
+  printf -- '---\nname: deploy-check\ndescription: Private fixture.\n---\n\nSole approved private copy.\n' > "$file"
+
+  git -C "$primary" add .gitignore
+  git -C "$primary" -c user.name=Test -c user.email=test@example.com commit -qm 'Ignore local state'
+  git -C "$primary" worktree add -q -b incoming "$incoming"
+  git -C "$primary" worktree add -q --detach "$secondmate"
+  git -C "$secondmate" -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m 'Redundant local commit'
+  mkdir -p "$incoming/${rel%/*}"
+  printf 'upstream tracked skill\n' > "$incoming/$rel"
+  git -C "$incoming" add "$rel"
+  git -C "$incoming" -c user.name=Test -c user.email=test@example.com commit -qm 'Add tracked skill'
+  target=$(git -C "$incoming" rev-parse HEAD)
+
+  for home in "$primary" "$secondmate"; do
+    set -- "$home" test-home "$target"
+    if [ "$home" = "$secondmate" ]; then
+      set -- "$@" yes yes secondmate "$primary/state"
+    fi
+    distill "$home" offload deploy-check "$file" >/dev/null
+    before=$(git -C "$home" rev-parse HEAD)
+    out=$(ff_target "$@")
+    assert_contains "$out" "would overwrite private local skill" "update did not explain the private skill collision"
+    assert_equals "$before" "$(git -C "$home" rev-parse HEAD)" "refused update moved HEAD"
+    cmp "$file" "$home/$rel" || fail "refused update changed the private skill"
+    mv "$home/${rel%/*}" "$TMP_ROOT/saved-${home##*/}"
+    ff_target "$@" >/dev/null
+    assert_equals "$target" "$(git -C "$home" rev-parse HEAD)" "update with the obstruction removed did not advance"
+    assert_equals "upstream tracked skill" "$(cat "$home/$rel")" "update did not install upstream skill"
+  done
+  pass "both home update transitions preserve private collisions and advance without them"
+)
+
 set -e
 umask 022
 write_body "$TMP_ROOT/body.md"
@@ -328,4 +386,6 @@ fm_test_run \
   test_approval_refuses_git_collisions_and_rejection_clears_queue \
   test_failed_rollback_filter_preserves_exclude_rules \
   test_body_path_is_literal \
-  test_stow_and_linked_exclusions_share_the_rollback_boundary
+  test_stow_and_linked_exclusions_share_the_rollback_boundary \
+  test_offload_works_without_ruby \
+  test_home_updates_refuse_private_skill_collisions

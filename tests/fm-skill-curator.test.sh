@@ -64,6 +64,7 @@ test_stale_listing_uses_ledger_and_pins() {
   if curator "$home" list >/dev/null 2>&1; then fail "removed inventory command succeeded"; fi
 
   out=$(curator "$home" stale)
+  assert_not_contains "$out" "via=" "stale report retained the source label"
   assert_not_contains "$out" "tracked-skill" "tracked skill appeared in the stale report"
   assert_contains "$out" "stale skill=1 " "numerically similar name refreshed idle skill"
   assert_contains "$out" "idle_days=45" "idle days not computed from the aged record"

@@ -40,9 +40,10 @@
 # any other worktree's checkout. A standalone remote home may instead advance
 # its checked-out default branch under the same guard.
 
+FM_FF_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUB_HOME_MARKER="${SUB_HOME_MARKER:-.fm-secondmate-home}"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-secondmate-registry-lib.sh"
+. "$FM_FF_LIB_DIR/fm-secondmate-registry-lib.sh"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -365,6 +366,61 @@ live_secondmate_meta_records() {
   done
 }
 
+ff_checkout() (
+  set -o pipefail
+  local dir=$1 target=$2 exclude path skill incoming parent
+  local -a private_skills=()
+  shift 2
+
+  # shellcheck source=bin/fm-git-exclude-lib.sh
+  . "$FM_FF_LIB_DIR/fm-git-exclude-lib.sh"
+  # shellcheck source=bin/fm-local-skill-lib.sh
+  . "$FM_FF_LIB_DIR/fm-local-skill-lib.sh"
+  exclude=$(fm_git_exclude_file "$dir") || return 1
+  fm_git_exclude_lock "$exclude" || return 1
+
+  for path in "$dir"/.agents/skills/* "$dir"/.agents/skills/.[!.]* "$dir"/.agents/skills/..?*; do
+    if fm_local_skill_is_local "$dir" "${path##*/}"; then
+      private_skills+=("${path#"$dir"/}")
+    fi
+  done
+  if [ -n "${private_skills[0]:-}" ]; then
+    if [ "$(git -C "$dir" config --bool core.ignorecase)" = true ]; then
+      shopt -s nocasematch
+    fi
+    if ! git -C "$dir" diff --no-renames --diff-filter=AMT --name-only -z HEAD "$target" -- ':(icase).agents' \
+      | while IFS= read -r -d '' incoming; do
+          for skill in "${private_skills[@]}"; do
+            case "$skill" in
+              "$incoming"|"$incoming"/*)
+                printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
+                exit 1
+                ;;
+            esac
+            case "$incoming" in
+              "$skill"/*)
+                if [ -e "$dir/$incoming" ] || [ -L "$dir/$incoming" ]; then
+                  printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
+                  exit 1
+                fi
+                parent=${incoming%/*}
+                while [[ "$parent" == "$skill/"* ]]; do
+                  if [ -L "$dir/$parent" ] || { [ -e "$dir/$parent" ] && [ ! -d "$dir/$parent" ]; }; then
+                    printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
+                    exit 1
+                  fi
+                  parent=${parent%/*}
+                done
+                ;;
+            esac
+          done
+        done; then
+      return 1
+    fi
+  fi
+  git -C "$dir" "$@" "$target"
+)
+
 # Fast-forward one target to a base. Prints its status line. Sets globals for the
 # caller:
 #   FF_STATUS = updated|current|skipped
@@ -470,7 +526,7 @@ ff_target() {
       && divergence_is_redundant "$dir" "$local_rev" "$base_rev"; then
       instr=$(changed_instr "$dir" "$base")
       before=$(git -C "$dir" rev-parse --short HEAD)
-      if git -C "$dir" reset --keep "$base" >/dev/null 2>&1; then
+      if out=$(ff_checkout "$dir" "$base_rev" reset --keep 2>&1); then
         after=$(git -C "$dir" rev-parse --short HEAD)
         FF_STATUS="updated"
         FF_INSTR="$instr"
@@ -482,7 +538,7 @@ ff_target() {
         fi
         return 0
       fi
-      echo "$label: skipped: redundant divergence could not be reconciled with reset --keep"
+      echo "$label: skipped: redundant divergence could not be reconciled with reset --keep: $(first_line "$out")"
       return 0
     fi
     if [ -n "$secondmate_id" ] && [ -n "$reconciliation_state" ]; then
@@ -500,7 +556,7 @@ ff_target() {
 
   instr=$(changed_instr "$dir" "$base")
   before=$(git -C "$dir" rev-parse --short HEAD)
-  if ! out=$(git -C "$dir" merge --ff-only "$base" 2>&1); then
+  if ! out=$(ff_checkout "$dir" "$base_rev" merge --ff-only 2>&1); then
     echo "$label: skipped: fast-forward failed: $(first_line "$out")"
     return 0
   fi
