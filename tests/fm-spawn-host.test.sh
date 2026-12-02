@@ -152,6 +152,7 @@ test_successful_placement() {
   local out rc=0 brief
   make_case place
   make_brief t1 --mode local-only --journal --gate 'echo "gate one" | grep -q one'
+  perl -0pi -e 's/Edit README only\./```git status``` prints the current state./' "$PARENT/data/t1/brief.md"
   mkdir -p "$HOST_HOME/config/brief-gates"
   printf '%s\n' 'host-preset-gate' > "$HOST_HOME/config/brief-gates/sample"
   add_item t1
@@ -185,6 +186,7 @@ test_successful_placement() {
   assert_present "$HOST_HOME/state/t1.remote-worker" "the host holds no placement claim"
   brief=$(cat "$HOST_HOME/data/t1/brief.md")
   assert_contains "$brief" "Ship the placed sample change." "the primary's captain intent did not reach the host"
+  assert_contains "$brief" '```git status``` prints the current state.' "the inline code in the spec did not reach the host"
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
@@ -233,6 +235,20 @@ test_gate_text_cannot_supply_herdr_isolation() {
   assert_contains "$out" 'lacks the Herdr isolation contract' "the host's guard did not identify the missing contract"
   assert_absent "$HOST_HOME/state/h1.meta" "the refused gate left a worker record"
   pass "a lifecycle gate requires genuine isolation on the worker host"
+}
+
+test_unclosed_task_fence_refuses_placement() {
+  local out rc=0
+  make_case unclosed-gate
+  make_brief u1 --scout --gate 'private-gate-command'
+  perl -0pi -e 's/Edit README only\./```sh\ngit status/' "$PARENT/data/u1/brief.md"
+  add_item u1 scout
+  out=$(primary "$SPAWN" u1 sample --scout --host mbp --harness claude 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "placement accepted a Task fence that hid its generated gates"
+  assert_contains "$out" 'ambiguous brief boundary' "placement did not identify the ambiguous Task boundary"
+  assert_absent "$CASE/ssh.log" "placement forwarded the ambiguous brief"
+  assert_absent "$HOST_HOME/state/u1.meta" "the ambiguous brief launched a worker"
+  pass "an unclosed Task fence stops placement before SSH"
 }
 
 test_unconfirmed_result_reruns_safely() {
@@ -370,6 +386,7 @@ test_local_launches_preserve_worker_host_placement() {
 
 fm_test_run test_successful_placement test_capacity_deferral_stays_queued \
   test_gate_text_cannot_supply_herdr_isolation \
+  test_unclosed_task_fence_refuses_placement \
   test_unconfirmed_result_reruns_safely test_unknown_host_refused \
   test_failed_mirror_arm_keeps_record_and_reruns \
   test_local_launches_preserve_worker_host_placement

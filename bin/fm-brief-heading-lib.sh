@@ -17,7 +17,7 @@
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
 fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit> [prefix] [stop-heading]
-  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} stop=${5:-}
+  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} stop=${5:-} rc=0
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
@@ -27,6 +27,8 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
     BEGIN {
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
+      task_body = mode == "body" && heading == "# Task"
+      marked = mode == "omit" || (mode == "body" && prefix != "")
     }
     {
       line = $0
@@ -41,11 +43,11 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       if (marker == "`" || marker == "~") {
         while (substr(scan, marker_len + 1, 1) == marker) marker_len++
       }
-      is_fence = marker_len >= 3
+      rest = substr(scan, marker_len + 1)
       was_fenced = fenced
+      is_fence = marker_len >= 3 && (fenced || marker != "`" || index(rest, "`") == 0)
 
       if (is_fence) {
-        rest = substr(scan, marker_len + 1)
         if (!fenced) {
           fenced = 1
           fence_marker = marker
@@ -59,7 +61,17 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       level = 0
       while (substr(scan, level + 1, 1) == "#") level++
       boundary = !was_fenced && level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/
-      if (mode == "omit" || (mode == "body" && prefix != "")) {
+      if (task_body && grab && was_fenced) {
+        if ((hidden == "# Setup" && line ~ /^You are in a disposable git worktree of /) ||
+            (hidden == "# Continuation" && line ~ /^This task continues task /) ||
+            (hidden == "# Completion gates" && line ~ /^Before your first `done:` line, run every gate below /) ||
+            (hidden == "# Herdr lifecycle declaration - NOT ENABLED" && line ~ /^\*\*HARD SAFETY GATE:\*\* this scaffold/) ||
+            (hidden == "# Herdr isolation - HARD SAFETY CONTRACT" && line ~ /^This brief was explicitly scaffolded with /)) exit 3
+        hidden = line
+      }
+      if (marked) {
+        if (!found && hidden && line == prefix) exit 3
+        hidden = was_fenced && line == heading
         if (pending) {
           pending = 0
           if (line == prefix) {
@@ -110,6 +122,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
+      if (task_body && grab && fenced) exit 3
       if (mode == "omit" && pending) print heading
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker
@@ -118,7 +131,11 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       if (mode == "present" && !found) exit 1
       if (mode == "last-first-line" && first != "") print first
     }
-  ' "$input"
+  ' "$input" || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    printf 'error: ambiguous brief boundary in %s; close the Markdown fence before the scaffold sections\n' "$file" >&2
+  fi
+  return "$rc"
 }
 
 fm_brief_heading_body() {  # <file> <heading>
@@ -131,12 +148,12 @@ fm_brief_heading_present() {  # <file> <heading>
 
 fm_brief_task_heading_body() {  # <file> <heading>
   local task
-  task=$(fm_brief_heading_body "$1" "# Task")
+  task=$(fm_brief_heading_body "$1" "# Task") || return
   fm_brief_heading_parse - "$2" body <<<"$task"
 }
 
 fm_brief_task_heading_present() {  # <file> <heading>
   local task
-  task=$(fm_brief_heading_body "$1" "# Task")
+  task=$(fm_brief_heading_body "$1" "# Task") || return
   fm_brief_heading_parse - "$2" present >/dev/null <<<"$task"
 }

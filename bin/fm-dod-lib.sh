@@ -383,8 +383,8 @@ fm_ship_rule_one() {  # <no-mistakes|direct-PR|local-only> <task-id> [branch] [<
 fm_brief_task_placeholders_present() {  # <file>
   local file=$1 intent spec
   [ -f "$file" ] || return 1
-  intent=$(fm_brief_task_heading_body "$file" "## Captain's intent")
-  spec=$(fm_brief_task_heading_body "$file" "## Firstmate spec")
+  intent=$(fm_brief_task_heading_body "$file" "## Captain's intent") || return 1
+  spec=$(fm_brief_task_heading_body "$file" "## Firstmate spec") || return 1
   [ "$(printf '%s' "$intent" | tr -d '[:space:]')" = '{TASK}' ] && return 0
   [ "$(printf '%s' "$spec" | tr -d '[:space:]')" = '{FIRSTMATE_SPEC}' ] && return 0
   return 1
@@ -409,12 +409,13 @@ fm_brief_marked_captain_words() {  # <task-body>
       if (marker == "`" || marker == "~") {
         while (substr(scan, marker_len + 1, 1) == marker) marker_len++
       }
-      if (marker_len >= 3) {
+      rest = substr(scan, marker_len + 1)
+      if (marker_len >= 3 && (fenced || marker != "`" || index(rest, "`") == 0)) {
         if (!fenced) {
           fenced = 1
           fence_marker = marker
           fence_len = marker_len
-        } else if (marker == fence_marker && marker_len >= fence_len && substr(scan, marker_len + 1) ~ /^[[:space:]]*$/) {
+        } else if (marker == fence_marker && marker_len >= fence_len && rest ~ /^[[:space:]]*$/) {
           fenced = 0
         }
         next
@@ -448,17 +449,17 @@ EOF
 fm_brief_task_content_valid() {  # <file>
   local file=$1 intent spec task has_intent=0 has_spec=0
   [ -f "$file" ] && [ -r "$file" ] || return 1
-  fm_brief_task_heading_present "$file" "## Captain's intent" && has_intent=1
-  fm_brief_task_heading_present "$file" "## Firstmate spec" && has_spec=1
+  task=$(fm_brief_heading_body "$file" "# Task") || return 1
+  fm_brief_heading_present - "## Captain's intent" <<<"$task" && has_intent=1
+  fm_brief_heading_present - "## Firstmate spec" <<<"$task" && has_spec=1
   if [ "$has_intent" -eq 1 ] || [ "$has_spec" -eq 1 ]; then
     [ "$has_intent" -eq 1 ] && [ "$has_spec" -eq 1 ] || return 1
-    intent=$(fm_brief_task_heading_body "$file" "## Captain's intent")
-    spec=$(fm_brief_task_heading_body "$file" "## Firstmate spec")
+    intent=$(fm_brief_heading_body - "## Captain's intent" <<<"$task") || return 1
+    spec=$(fm_brief_heading_body - "## Firstmate spec" <<<"$task") || return 1
     [ -n "$(printf '%s' "$intent" | tr -d '[:space:]')" ] || return 1
     [ -n "$(printf '%s' "$spec" | tr -d '[:space:]')" ] || return 1
     return 0
   fi
-  task=$(fm_brief_heading_body "$file" "# Task")
   [ -n "$(printf '%s' "$task" | tr -d '[:space:]')" ]
 }
 

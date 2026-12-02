@@ -228,7 +228,7 @@ replace_task_section() { # <brief> <body-file>
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
   local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0 closes=''
-  local brief_payload=0 consent_set=0 task_text gates=''
+  local brief_payload=0 task_text gates=''
   local -a brief_args spawn_args
   shift 2
   validate_id "$id"
@@ -249,9 +249,8 @@ cmd_spawn() {
     value=$1
     shift
     case "$flag" in
-      --mode|--branch-prefix|--base-branch)
+      --mode|--branch-prefix|--base-branch|--upstream-consent)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
-      --upstream-consent) consent_set=1; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
@@ -268,7 +267,9 @@ cmd_spawn() {
   if [ ! -d "$proj_dir" ] || [ -L "$proj_dir" ] || ! git -C "$proj_dir" rev-parse --git-dir >/dev/null 2>&1; then
     die "project $project is not cloned on this worker host at $proj_dir"
   fi
-  [ "$consent_set" -eq 0 ] || brief_args+=(--project "$proj_dir")
+  case " ${brief_args[*]} " in
+    *' --upstream-consent '*) brief_args+=(--project "$proj_dir") ;;
+  esac
   if [ -n "$cont_from" ]; then
     [ "$cont_from" != "$id" ] || die "task $id cannot continue itself"
     fm_continuation_fields_valid "$kind" "$cont_remote" "$cont_branch" "$cont_head" \

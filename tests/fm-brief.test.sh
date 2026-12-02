@@ -716,34 +716,30 @@ test_herdr_lab_omission_is_loud_for_ship_and_scout() {
 # Regression (issue #2575): AGENTS.md section 11 and this script's own help tell
 # firstmate to fill `{TASK}` and `{FIRSTMATE_SPEC}`. The unguarded Herdr gate used
 # to quote `{TASK}` in its own prose, so that documented global replace spliced
-# the whole task body into the middle of the gate's sentence - silently
-# destroying the one contract that exists precisely because the scaffold cannot
-# see the task text. Each placeholder must exist only at its genuine fill site,
-# so the documented fill leaves the gate intact and each body appears once.
-test_documented_global_replace_leaves_the_herdr_gate_intact() {
-  local home id brief kind count content filled body spec
+# the whole task body into the middle of the gate's sentence. The documented
+# Task fill leaves that contract and literal completion checks intact.
+test_documented_task_fill_preserves_gate_literals() {
+  local home id brief kind count content filled body spec slots task preset gate actual
   home="$TMP_ROOT/task-fill-site-home"
-  mkdir -p "$home/data"
+  mkdir -p "$home/data" "$home/config/brief-gates"
   body='Restart the herdr session, then profile it'
   spec='Use the isolated lab helper for every lifecycle call'
+  slots=$'# Task\n## Captain\'s intent\n{TASK}\n\n## Firstmate spec\n{FIRSTMATE_SPEC}'
+  task=$(printf '# Task\n## Captain\x27s intent\n%s\n\n## Firstmate spec\n%s' "$body" "$spec")
+  preset="grep -Fq '{TASK}' docs/templates.md"
+  gate="grep -Fq '{FIRSTMATE_SPEC}' docs/templates.md"
+  printf '%s\n' "$preset" > "$home/config/brief-gates/firstmate"
   for kind in ship scout; do
     id="brief-fill-site-$kind"
     if [ "$kind" = scout ]; then
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --scout --gate "$gate" >/dev/null 2>&1
     else
-      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode no-mistakes >/dev/null 2>&1
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" firstmate --mode direct-PR --gate "$gate" >/dev/null 2>&1
     fi
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "$kind brief was not scaffolded"
-    count=$(grep -c -F '{TASK}' "$brief")
-    [ "$count" = 1 ] \
-      || fail "$kind brief must carry exactly one {TASK} fill site, found $count"
-    count=$(grep -c -F '{FIRSTMATE_SPEC}' "$brief")
-    [ "$count" = 1 ] \
-      || fail "$kind brief must carry exactly one {FIRSTMATE_SPEC} fill site, found $count"
     content=$(cat "$brief")
-    filled=${content//'{TASK}'/$body}
-    filled=${filled//'{FIRSTMATE_SPEC}'/$spec}
+    filled=${content/"$slots"/"$task"}
     count=$(printf '%s\n' "$filled" | grep -c -F "$body")
     [ "$count" = 1 ] \
       || fail "$kind brief: the documented {TASK} replace duplicated the intent body $count times"
@@ -752,6 +748,9 @@ test_documented_global_replace_leaves_the_herdr_gate_intact() {
       || fail "$kind brief: the {FIRSTMATE_SPEC} replace duplicated the spec body $count times"
     printf '%s\n' "$filled" | grep -qF 'this scaffold cannot inspect the task text' \
       || fail "$kind brief: the Herdr safety gate did not survive the documented fill"
+    printf '%s\n' "$filled" > "$brief"
+    actual=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$brief")
+    assert_equals "$(printf '%s\n' "$preset" "$gate")" "$actual" "$kind fill changed literal gate commands"
   done
   pass "fm-brief.sh: the documented {TASK} and {FIRSTMATE_SPEC} fills cannot corrupt the Herdr safety gate"
 }
@@ -1882,7 +1881,7 @@ test_ship_project_memory_wording
 test_herdr_lab_contract_is_explicit_and_complete
 test_herdr_lab_contract_quotes_foreign_firstmate_path
 test_herdr_lab_omission_is_loud_for_ship_and_scout
-test_documented_global_replace_leaves_the_herdr_gate_intact
+test_documented_task_fill_preserves_gate_literals
 test_herdr_lab_contract_applies_to_scouts_but_not_secondmates
 test_secondmate_no_projects_charter
 test_secondmate_marked_request_reporting_contract

@@ -8,7 +8,8 @@
 # report, decision, or PR the ask refers to, without added speaker labels or
 # direct address) and `{FIRSTMATE_SPEC}`
 # under `## Firstmate spec` (build instructions, which are never the captain's
-# intent). bin/fm-dod-lib.sh owns the no-mistakes `--intent` contract those
+# intent). Replace only the placeholder line in each named subsection.
+# bin/fm-dod-lib.sh owns the no-mistakes `--intent` contract those
 # subsections feed; bin/fm-spawn.sh refuses leftover placeholders and a
 # `## Captain's intent` line opening with a Captain label or address. Secondmate
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
@@ -945,7 +946,7 @@ append_brief_include
 if [ "$CONTINUE_FROM_SET" -eq 1 ]; then
   echo "scaffolded: $BRIEF (scout; continues $CONTINUE_FROM, Task copied from its brief)"
 else
-  echo "scaffolded: $BRIEF (scout; replace {TASK} and {FIRSTMATE_SPEC})"
+  echo "scaffolded: $BRIEF (scout; fill the two # Task subsections)"
 fi
 exit 0
 fi
@@ -1028,11 +1029,11 @@ append_brief_include
 if [ "$CONTINUE_FROM_SET" -eq 1 ]; then
   echo "scaffolded: $BRIEF (ship, mode=$MODE; continues $CONTINUE_FROM, Task copied from its brief)"
 elif [ "$PR_TEXT" = manual ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE pr=manual; replace {TASK} and {FIRSTMATE_SPEC})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE pr=manual; fill the two # Task subsections)"
 elif [ "$FORGE" = none ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK} and {FIRSTMATE_SPEC})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE; fill the two # Task subsections)"
 elif [ "$FORGE" = gerrit ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK} and {FIRSTMATE_SPEC})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; fill the two # Task subsections)"
 else
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK} and {FIRSTMATE_SPEC})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; fill the two # Task subsections)"
 fi

@@ -95,13 +95,18 @@ fm_gate_section() {  # <command>...
 fm_brief_gates() {  # <brief>
   local section
   section=$(fm_brief_heading_parse "$1" "$FM_GATE_HEADING" body "$FM_GATE_INTRO" '# Home brief additions') || return
-  awk '
+  [ -n "$section" ] || return 0
+  if ! awk '
     NR == 2 && /^```+sh$/ { fence = substr($0, 1, length($0) - 2); next }
-    fence != "" && $0 == fence { printf "%s", commands; exit }
+    fence != "" && $0 == fence && commands != "" { printf "%s", commands; closed = 1; exit }
     fence != "" && index($0, fence) { exit }
     fence != "" && /[^[:space:]]/ { commands = commands $0 "\n"; next }
     NR >= 2 { exit }
-  ' <<<"$section"
+    END { if (!closed) exit 1 }
+  ' <<<"$section"; then
+    printf 'error: invalid completion gate fence in %s\n' "$1" >&2
+    return 1
+  fi
 }
 
 fm_brief_without_gates() {  # <brief>

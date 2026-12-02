@@ -153,8 +153,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-env-lib.sh"
 # shellcheck source=bin/fm-timing-lib.sh
 . "$SCRIPT_DIR/fm-timing-lib.sh"
-# shellcheck source=bin/fm-brief-heading-lib.sh
-. "$SCRIPT_DIR/fm-brief-heading-lib.sh"
+# shellcheck source=bin/fm-brief-gates-lib.sh
+. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 # shellcheck source=bin/fm-credential-source-lib.sh
 . "$SCRIPT_DIR/fm-credential-source-lib.sh"
 
@@ -513,7 +513,7 @@ never_send_check() {
 # Send Jev only the task-specific sections bin/fm-brief.sh scaffolds, plus a
 # scout tag from the scout contract line; the rest of a scaffolded brief is
 # standard boilerplate whose safety language reads as high stakes on every task.
-# A brief with neither section goes whole. Ship delivery mode is deliberately
+# A brief with neither section goes whole only when ungated. Ship delivery mode is deliberately
 # not sent: live runs showed it pushing routine ship briefs to the top tier.
 brief_kind() {
   if grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$BRIEF"; then
@@ -521,20 +521,26 @@ brief_kind() {
   fi
 }
 task_sections() {
-  local heading
+  local heading body
   for heading in "## Captain's intent" "## Firstmate spec"; do
-    fm_brief_task_heading_present "$BRIEF" "$heading" || continue
-    printf '%s\n%s\n\n' "$heading" "$(fm_brief_task_heading_body "$BRIEF" "$heading")"
+    fm_brief_heading_present - "$heading" <<<"$TASK_BODY" || continue
+    body=$(fm_brief_heading_body - "$heading" <<<"$TASK_BODY") || return 1
+    printf '%s\n%s\n\n' "$heading" "$body"
   done
 }
-SECTIONS=$(task_sections)
+LAT_MS=null
+command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
+TASK_BODY=$(fm_brief_heading_body "$BRIEF" '# Task') || never_send_off "could not isolate # Task in $BRIEF"
+BRIEF_GATES=$(fm_brief_gates "$BRIEF") || never_send_off "could not isolate completion gates in $BRIEF"
+SECTIONS=$(task_sections) || never_send_off "could not read Task subsections in $BRIEF"
 if [ -n "$SECTIONS" ]; then
   { brief_kind; printf '%s\n' "$SECTIONS"; } > "$TASK_TEXT" || die "could not read brief: $BRIEF"
+elif [ -n "$BRIEF_GATES" ]; then
+  [ -n "$TASK_BODY" ] || never_send_off "gated brief has no # Task body in $BRIEF"
+  { brief_kind; printf '%s\n' "$TASK_BODY"; } > "$TASK_TEXT" || die "could not read brief: $BRIEF"
 else
   cp "$BRIEF" "$TASK_TEXT" || die "could not read brief: $BRIEF"
 fi
-LAT_MS=null
-command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
   REQUEST=$(jq -n --rawfile brief "$TASK_TEXT" --arg project "$PROJECT" --arg model "$DISPATCH_MODEL" \
     --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
     ($rules[0]) as $cfg |
