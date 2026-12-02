@@ -134,7 +134,7 @@ test_approval_installs_only_reviewed_bytes_and_can_retry() {
   assert_absent "$dest/SKILL.md.bak" "approval installed an unreviewed backup"
   assert_absent "$dest/source" "approval installed provenance alongside the skill"
   assert_absent "$draft_dir" "draft left behind after install"
-  assert_grep $'\tinstalled\trojo-publish\ttask-a' "$ledger" "install not recorded"
+  grep -Exq $'[0-9]+\tinstalled\trojo-publish' "$ledger" || fail "install not recorded with exactly three fields"
   assert_equals '' "$(git -C "$home" status --porcelain -- .agents state)" "private content shows in git status"
   pass "approval binds reviewed bytes, excludes sidecars, and can retry a usage failure"
 }

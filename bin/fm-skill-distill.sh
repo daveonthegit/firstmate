@@ -133,15 +133,14 @@ cmd_list() {
 }
 
 cmd_approve() {
-  local name=$1 digest=$2 task
+  local name=$1 digest=$2
   need_name "$name"
   need_draft "$name"
   if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
     fm_local_skill_err "approve needs the SHA-256 digest from show"
     exit 2
   fi
-  task=$(sed -n 's/^task=//p' "$DRAFTS/$name/source")
-  fm_local_skill_install "$DRAFTS/$name/SKILL.md" "$name" installed "$task" "$digest"
+  fm_local_skill_install "$DRAFTS/$name/SKILL.md" "$name" installed "$digest"
   rm -rf "${DRAFTS:?}/$name"
   printf 'installed skill=.agents/skills/%s/SKILL.md exclude=%s\n' "$name" "$(fm_local_skill_exclude_line "$name")"
 }
@@ -156,7 +155,7 @@ cmd_offload() {
     fm_local_skill_err "offload requires a readable, non-empty SKILL.md"
     return 2
   fi
-  fm_local_skill_install "$file" "$name" '' '' || return 1
+  fm_local_skill_install "$file" "$name" '' || return 1
   printf 'installed skill=.agents/skills/%s/SKILL.md\n' "$name"
 }
 

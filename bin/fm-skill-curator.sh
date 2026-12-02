@@ -152,7 +152,7 @@ cmd_restore() {
     fm_local_skill_err "no recoverable archived copy of '$name'"
     exit 1
   fi
-  fm_local_skill_install "$src" "$name" restored "${src#"$ROOT_DIR"/}" || return 1
+  fm_local_skill_install "$src" "$name" restored || return 1
   printf 'restored skill=.agents/skills/%s/SKILL.md from=%s\n' "$name" "${src#"$ROOT_DIR"/}"
 }
 

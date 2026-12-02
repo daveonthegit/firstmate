@@ -10,7 +10,7 @@
 #
 # Private records (relative to the home, outside synced data/):
 #   state/local-skills/drafts/<name>/  SKILL.md and its task provenance (source)
-#   state/local-skills/usage.tsv       <epoch>\t<event>\t<name>[\t<detail>]
+#   state/local-skills/usage.tsv       <epoch>\t<event>\t<name>
 #                                     events: installed used restored
 #   state/local-skills/pinned          one pinned skill name per line
 #   state/local-skills/archive/        archived skills, <name>-<UTCstamp>/
@@ -169,7 +169,7 @@ fm_local_skill_exclude_remove() {
 }
 
 fm_local_skill_install() (
-  local src=$1 name=$2 event=$3 detail=$4 digest=${5:-}
+  local src=$1 name=$2 event=$3 digest=${4:-}
   local rel=".agents/skills/$2" exclude line added='' tmp='' placement dest
   dest="$ROOT_DIR/$rel"
   if [ -e "$dest" ] || [ -L "$dest" ]; then
@@ -205,7 +205,7 @@ fm_local_skill_install() (
   fm_local_skill_ignored_dir "$ROOT_DIR" "$rel" || return 1
   fm_local_skill_rename "$placement" "$dest" || return 1
   [ -n "$event" ] || return 0
-  if ! fm_local_skill_record "$event" "$name" "$detail"; then
+  if ! fm_local_skill_record "$event" "$name"; then
     if ! fm_local_skill_rename "$dest" "$placement"; then
       fm_local_skill_err "'$name' remains installed but $event could not be recorded"
       return 1
@@ -223,11 +223,7 @@ fm_local_skill_record() {
   fi
   mkdir -p "$SKILL_STATE" || return 1
   now=$(date +%s) || return 1
-  if [ -n "${3:-}" ]; then
-    printf '%s\t%s\t%s\t%s\n' "$now" "$1" "$2" "$3" >> "$ledger"
-  else
-    printf '%s\t%s\t%s\n' "$now" "$1" "$2" >> "$ledger"
-  fi
+  printf '%s\t%s\t%s\n' "$now" "$1" "$2" >> "$ledger"
 }
 
 fm_local_skill_mtime() {
