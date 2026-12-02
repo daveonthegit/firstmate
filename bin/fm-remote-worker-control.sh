@@ -40,7 +40,8 @@
 # path a worker is told (status file, steering inbox, report, journal) is this
 # home's, then replaces the scaffold's `# Task` section with the primary's
 # `# Task` body read from stdin. With --brief-payload, a NUL separates that
-# body from the source brief's completion gates, one command per line.
+# body from the source brief's nonempty completion gate list, one command per
+# line. A second NUL ends the list and must be the final byte.
 # The primary forwards the other scaffold-shaping facts as flags:
 #   --scout                      scout instead of ship
 #   --mode <m> --yolo <on|off>   ship delivery contract (both required on a ship)
@@ -299,9 +300,14 @@ cmd_spawn() {
   # shellcheck disable=SC2064 # both paths are fixed for this invocation.
   trap "rm -f -- '$body'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
   if [ "$brief_payload" -eq 1 ]; then
-    IFS= read -r -d '' task_text || die "the primary sent an incomplete brief payload for $id"
+    if ! IFS= read -r -d '' task_text || ! IFS= read -r -d '' gates; then
+      die "the primary sent an incomplete brief payload for $id"
+    fi
+    [ -n "$gates" ] || die "the primary sent an empty completion gate list for $id"
+    if LC_ALL=C IFS= read -r -d '' -n 1 _; then
+      die "the primary sent trailing bytes after the brief payload for $id"
+    fi
     printf '%s' "$task_text" > "$body"
-    gates=$(cat) || die "cannot read completion gates for $id"
   else
     cat > "$body"
   fi

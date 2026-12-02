@@ -216,6 +216,30 @@ test_scout_spawn_and_journal_flag() {
   pass "a scout spawn renders the host's report path and the forwarded journal section"
 }
 
+test_spawn_requires_complete_gate_frame() {
+  local out frame gates=$'  git diff --check  \nprintf "%s\\n" ok'
+  make_host gate-frame g1
+  for frame in '\0' '\0git diff --check' '\0git diff --check\nprintf' \
+    '\0\0' '\0git diff --check\0\n' '\0git diff --check\0\0'; do
+    if out=$({ printf '%s\n' "$TASK_BODY"; printf '%b' "$frame"; } |
+      on_host "$CONTROL" spawn g1 sample --scout --brief-payload --harness claude 2>&1); then
+      fail "spawn accepted a malformed gate frame: $frame"
+    fi
+    assert_contains "$out" "the primary sent" "spawn did not refuse the malformed input"
+    assert_absent "$HOST_HOME/state/g1.remote-worker" "malformed input left a placement claim"
+    assert_absent "$HOST_HOME/data/g1/brief.md" "malformed input left a brief"
+    assert_absent "$HOST_HOME/state/g1.meta" "malformed input left a worker record"
+  done
+  out=$(printf '%s\n\0%s\0' "$TASK_BODY" "$gates" |
+    on_host "$CONTROL" spawn g1 sample --scout --brief-payload --harness claude 2>&1) \
+    || fail "retry with a complete gate frame failed: $out"
+  assert_contains "$out" "task=g1" "a complete frame did not place the worker"
+  assert_equals "$gates" \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$HOST_HOME/data/g1/brief.md")" \
+    "a complete gate frame did not preserve both commands in order"
+  pass "spawn requires a complete gate frame before placing a worker"
+}
+
 test_refusals() {
   local out
   make_host refuse r1
@@ -269,6 +293,7 @@ test_capacity_deferral_passes_through_and_leaves_nothing() {
 
 test_spawn_renders_host_brief_and_reports_route
 test_scout_spawn_and_journal_flag
+test_spawn_requires_complete_gate_frame
 test_refusals
 test_capacity_deferral_passes_through_and_leaves_nothing
 

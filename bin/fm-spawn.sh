@@ -2219,7 +2219,7 @@ spawn_worker_host() {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! { fm_brief_heading_body "$brief" "# Task" && { [ -z "$gates" ] || printf '\0%s' "$gates"; }; } > "$body_file"; then
+  if ! { fm_brief_heading_body "$brief" "# Task" && { [ -z "$gates" ] || printf '\0%s\0' "$gates"; }; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
