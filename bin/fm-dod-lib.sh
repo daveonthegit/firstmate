@@ -583,24 +583,6 @@ EOF
   } | sed "s/^/$indent/"
 }
 
-fm_nm_auto_pr_forge_block() {  # <forge>
-  if [ "$1" = forgejo ]; then
-    cat <<'EOF'
-For a Forgejo `/pulls/<number>` URL, use `tea login list --output json` to find the sole login whose bare hostname matches the URL host.
-If zero or multiple logins match, stop and report the login problem to firstmate.
-Pass `--login <login> --repo <owner>/<repo>` on every PR call.
-Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`.
-Use `tea pulls edit` for that PR to update its description, checking the installed help for the description flag.
-If it is a draft, remove the work-in-progress title prefix using the same PR and login.
-EOF
-    return
-  fi
-  cat <<'EOF'
-- For a GitHub `/pull/<number>` URL, pass `--hostname <host> --repo <owner>/<repo>` to every `gh-axi` call. Read with `gh-axi pr view <number> --full`, edit with `gh-axi pr edit <number> --body-file <path>`, and mark it ready with `gh-axi pr ready <number>` if the view reports a draft.
-- For a GitLab `/-/merge_requests/<number>` URL, pass `-R https://<host>/<project-path>` to every `glab` call, keeping all subgroup segments. Read the description and draft state with `glab mr view <number> -F json`. Set `body_file` to the prepared body's path and edit with `glab mr update <number> --description "$(cat "$body_file")"`. Mark it ready with `glab mr update <number> --ready` if it is a draft.
-EOF
-}
-
 # How a worker on a forge=gerrit project publishes, shared by both publishing
 # modes so the one push, the Change-Id rule, and the ready report are written
 # once. gerrit-axi owns the squash mechanics; this names the one call and what
@@ -650,7 +632,7 @@ EOF
 When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
 1. Write the PR body to a file of your own under the scratch location rule 2 names, and verify it with \`head\` before using it. Match the title and body style of the project's recent merged PRs and its contribution guide, in plain English for a reviewer who lacks your context, with no direct address, and keep any issue reference the captain's intent names.
 $(fm_pr_merge_risk_paragraph follow-ups '   ')
-2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create --title '<title>' --body-file <path>\` from the branch the run pushed, ready for review, not a draft$pr_base.
+2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create\` from the branch the run pushed, ready for review, not a draft$pr_base, using the prepared PR body.
 3. Never post a comment or review on the PR or on any other thread, and never rely on the pipeline for the PR text: it is yours on every push.
 4. Wait for the PR's checks with \`$forge_cli pr checks <number> --watch\`, under the ten-minute command limit as the driving block bounds its waits, and run the same command again whenever it returns with checks still pending. \`$forge_cli pr checks\` exits 1 when the project reports no checks at all: that is not a failed check and needs no fix. If a check fails, commit the fix, drive a new run with the same \`--skip pr,ci\`, and update the PR text if the change affects it.
 Then read the PR back from the forge and confirm it is not a draft $draft_check
@@ -815,6 +797,8 @@ EOF
 Delivery contract: mode=no-mistakes$contract_forge$contract_consent$contract_closes
 Ship branch: $branch
 The task is complete only when committed on your branch.
+Use the project's configured no-mistakes PR template to include these sections when the pipeline creates or refreshes the PR body.
+$(fm_pr_merge_risk_paragraph follow-ups)
 When you believe it is complete, append \`done [at=<epoch>]: {summary}\` to the status file and stop.
 Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
 That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
@@ -823,11 +807,9 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-When the drive call returns at the CI-ready point, use the pipeline's PR or MR URL to identify the provider, host, repository path, and number.
-$(fm_nm_auto_pr_forge_block "$forge")
-$(fm_pr_merge_risk_paragraph follow-ups)
-Read the full body fresh at that return and add or update those sections for the current head in one body edit before reporting done. Preserve the rest of that body, including its current attestation and issue links, in the replacement body file under the scratch location rule 2 names.
-Before reporting done, confirm it is not a draft, then append \`done [at=<epoch>]: PR {url} checks green\` and stop. Do not wait for the pipeline to finish monitoring for merge.
+After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
+A draft cannot be merged, so a done report on one leaves the merge unasked.
+Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
