@@ -551,11 +551,14 @@ EOF
 # the ask-user rule above still governs every round.
 fm_nm_review_convergence_rule() {
   cat <<'EOF'
-- Review convergence: each `no-mistakes axi respond --action fix` you send on a run is one fix round.
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` across the run as one fix round, using the recorded decisions and excluding refused responses.
   Judge every re-review round by the new diff since the previous round: a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised.
   For any fix response, start from the current gate IDs and the same step's recorded dispositions (`no-mistakes axi rounds --step <step>`): omit IDs that step already decided, list each selected undecided ID in `--findings`, and list every remaining undecided ID in `--ignore`, including any fresh ID that repeats a previously flagged bug class.
-  After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted, or send `--action approve` when no such undecided findings remain.
-  Record each finding you let through this way as a follow-up for the PR body, where the task opens one, and append `note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups: {finding id - one short clause each}` to the status file once, when you first apply the cap.
+  After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Send `--action approve` under the cap only when the gate requires only ordinary finding dispositions and no qualifying undecided findings remain.
+  Follow the active gate help for incomplete coverage, open reviewer questions, and failed Test or CI verdicts, even if a failure is marked `auto-fix` or has no finding IDs.
+  Any validation override requires separate authorization.
+  Record each finding you defer under the cap as a follow-up for the PR body where the task opens one.
   The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
 EOF
 }
@@ -583,7 +586,9 @@ EOF
 fm_nm_auto_pr_forge_block() {  # <forge>
   if [ "$1" = forgejo ]; then
     cat <<'EOF'
-For a Forgejo `/pulls/<number>` URL, use the `tea` login that matches the URL host and pass `--login <login> --repo <owner>/<repo>` on every call.
+For a Forgejo `/pulls/<number>` URL, use `tea login list --output json` to find the sole login whose bare hostname matches the URL host.
+If zero or multiple logins match, stop and report the login problem to firstmate.
+Pass `--login <login> --repo <owner>/<repo>` on every PR call.
 Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`.
 Use `tea pulls edit` for that PR to update its description, checking the installed help for the description flag.
 If it is a draft, remove the work-in-progress title prefix using the same PR and login.
@@ -592,7 +597,7 @@ EOF
   fi
   cat <<'EOF'
 - For a GitHub `/pull/<number>` URL, pass `--hostname <host> --repo <owner>/<repo>` to every `gh-axi` call. Read with `gh-axi pr view <number> --full`, edit with `gh-axi pr edit <number> --body-file <path>`, and mark it ready with `gh-axi pr ready <number>` if the view reports a draft.
-- For a GitLab `/-/merge_requests/<number>` URL, pass `-R https://<host>/<project-path>` to every `glab` call, keeping all subgroup segments. Read the description and draft state with `glab mr view <number> -F json`, edit with `glab mr update <number> --description-file <path>`, and mark it ready with `glab mr update <number> --ready` if it is a draft.
+- For a GitLab `/-/merge_requests/<number>` URL, pass `-R https://<host>/<project-path>` to every `glab` call, keeping all subgroup segments. Read the description and draft state with `glab mr view <number> -F json`. Set `body_file` to the prepared body's path and edit with `glab mr update <number> --description "$(cat "$body_file")"`. Mark it ready with `glab mr update <number> --ready` if it is a draft.
 EOF
 }
 
@@ -818,11 +823,11 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-As soon as the pipeline exposes the PR or MR URL after creating or refreshing it, use that URL to identify the provider, host, repository path, and number.
+When the drive call returns at the CI-ready point, use the pipeline's PR or MR URL to identify the provider, host, repository path, and number.
 $(fm_nm_auto_pr_forge_block "$forge")
 $(fm_pr_merge_risk_paragraph follow-ups)
-Read the full body and add or update those sections for the current head in one body edit before reporting done. Preserve the rest of the pipeline-written body, including its attestation and issue links, in the replacement body file under the scratch location rule 2 names.
-After /no-mistakes reports CI green, confirm it is not a draft, then append \`done [at=<epoch>]: PR {url} checks green\` and stop. Do not wait for the pipeline to finish monitoring for merge.
+Read the full body fresh at that return and add or update those sections for the current head in one body edit before reporting done. Preserve the rest of that body, including its current attestation and issue links, in the replacement body file under the scratch location rule 2 names.
+Before reporting done, confirm it is not a draft, then append \`done [at=<epoch>]: PR {url} checks green\` and stop. Do not wait for the pipeline to finish monitoring for merge.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
