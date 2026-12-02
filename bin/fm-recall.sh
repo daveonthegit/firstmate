@@ -11,7 +11,7 @@
 #         <snippet with matched terms in [brackets]>
 #   Beads hits use beads:<id>:<line>, counting from line 1 of the decoded
 #   body returned by `fm-tasks-axi.sh show <id> --full`.
-#   Every word must match (porter-stemmed, case-insensitive).
+#   Every word must match in the same indexed chunk (Porter-stemmed, case-insensitive).
 #   Punctuation separates words. FTS5 operators are treated as plain text.
 #
 # Indexed sources, all under this home's data directory unless noted:
@@ -22,9 +22,13 @@
 #     backlog (Markdown or Beads) and retained in-home Markdown archives
 #   <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
 #     resolves a configured Obsidian vault
-# Files are chunked at Markdown headings and into windows of at most 60 lines.
-# Symlinked records and dot-directories are skipped. Removing the disposable
-# index triggers one full rebuild on the next query.
+# Only the newest resolution in each task record is eligible. Release resolutions
+# become searchable once the task leaves its captain hold. Other resolutions
+# require a done task. Decision hits display the task title and match only
+# the decision text or reconciliation evidence.
+# Ordinary Markdown is split at headings. All chunks span at most 60 lines.
+# Source records are read-only. Symlinked records and dot-directories are
+# skipped. Removing the disposable index triggers a rebuild on the next query.
 #
 # Exit codes: 0 hits printed or help, 1 no hits, 2 usage or index error.
 # Requires Python 3.11+ with SQLite FTS5, plus tasks-axi for a Beads backlog.

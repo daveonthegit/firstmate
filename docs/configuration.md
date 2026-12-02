@@ -116,7 +116,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Private secondmate config-reread generations with their retry and quarantine state.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
-- The disposable full-text recall index `state/recall-index.sqlite3` (`bin/fm-recall.sh`).
+- The disposable index for [fleet recall](../bin/fm-recall.sh).
 
 `config/` holds local gitignored operating choices, including explicit extension bindings under `config/extensions.d/`.
 
@@ -1395,6 +1395,7 @@ There is no shared learnings file by captain decision.
 The optional local, gitignored `config/obsidian-vault` exports finished ship and scout work into the captain's existing vault: task notes, dated captain decisions, and linked project, month, skill, and investigation indexes.
 Its first non-comment line names an existing absolute vault directory (`~` expands); absent, empty, or `off` keeps exports silent and disabled.
 Firstmate writes only under `Journal/`, leaving the rest of the vault untouched.
+The same setting makes the vault's `Journal/` Markdown searchable through [fleet recall](../bin/fm-recall.sh), which keeps searchable text in the home's private index.
 After successful cleanup, teardown exports the journal; generated ship and scout briefs request `data/<task-id>/journal.md` using the template from [`bin/fm-vault.sh`](../bin/fm-vault.sh).
 A vault error never changes cleanup's outcome.
 
