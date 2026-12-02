@@ -7,7 +7,7 @@ fm_git_exclude_file() {
   path=$(git -C "$root" rev-parse --git-path info/exclude) || return 1
   [ -n "$path" ] || return 1
   case "$path" in
-    /*) printf '%s\n' "$path" ;;
+    /*|[A-Za-z]:/*) printf '%s\n' "$path" ;;
     *) printf '%s/%s\n' "$root" "$path" ;;
   esac
 }
