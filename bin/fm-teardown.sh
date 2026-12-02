@@ -1421,6 +1421,17 @@ teardown_records_sync() {
   return 0
 }
 
+manual_backlog_retire() {
+  if [ "$KIND" != secondmate ]; then
+    if [ "$FORCE" = --force ]; then
+      fm_backlog_lesson_outcome "$STATE" "$ID" --note discarded || return 1
+    else
+      fm_backlog_lesson_outcome "$STATE" "$ID" || return 1
+    fi
+  fi
+  fm_backlog_atomic_transition remove "$META" "task record" "$STATE"
+}
+
 backlog_refresh_reminder() {
   local backlog_display root backend=markdown
   [ "$KIND" = secondmate ] && return 0
@@ -1440,9 +1451,9 @@ backlog_refresh_reminder() {
   elif [ "$BACKLOG_CLOSED" = 1 ]; then
     printf '%s\n' "Backlog: $ID is closed in $backlog_display. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due."
   elif [ "$FORCE" = --force ]; then
-    printf '%s\n' "Backlog: $ID was discarded ($BACKLOG_SKIP_REASON). Update $backlog_display - record an exact line 'discarded' in the task body, move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
+    printf '%s\n' "Backlog: $ID was discarded ($BACKLOG_SKIP_REASON). Update $backlog_display - move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   else
-    printf '%s\n' "Backlog: $ID just finished ($BACKLOG_SKIP_REASON). Update $backlog_display - remove any earlier exact discard outcome lines ('discarded' or 'Deliverable of the finished work: discarded'), move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
+    printf '%s\n' "Backlog: $ID just finished ($BACKLOG_SKIP_REASON). Update $backlog_display - move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   fi
 }
 
@@ -1608,7 +1619,7 @@ worker_host_retire_records() {
       echo "error: worker host $host cleaned up $ID, but its backlog item could not be moved atomically ($FM_BACKLOG_TRANSITION_ERROR); the pending $BACKLOG_TRANSITION is recorded and the next session start retries it" >&2
       failed=1
     fi
-  elif ! fm_backlog_atomic_transition remove "$META" "task record" "$STATE"; then
+  elif ! manual_backlog_retire; then
     echo "error: worker host $host cleaned up $ID, but its task record could not be removed ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     failed=1
   fi
@@ -4578,7 +4589,7 @@ elif [ "$KIND" = secondmate ] && [ ! -e "$STATE" ] && [ ! -L "$STATE" ]; then
   # deletion; do not turn its confirmed absence into a false cleanup failure.
   :
 else
-  if ! fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE"; then
+  if ! manual_backlog_retire; then
     fm_lock_release "$META_LOCK"
     META_LOCK_HELD=0
     echo "error: $ID's endpoint and local copy are cleaned up, but its task record could not be removed ($FM_BACKLOG_TRANSITION_ERROR)" >&2

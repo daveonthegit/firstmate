@@ -620,14 +620,7 @@ fm_backlog_write_body() {
 }
 
 fm_backlog_start() {  # <data-dir> <id>
-  local data=$1 id=$2 body current_body
-  fm_backlog_read_body "$data" "$id" || return $?
-  body=$FM_BACKLOG_BODY
-  current_body=$(printf '%s\n' "$body" | sed -E '/^(Deliverable of the finished work: )?discarded$/d') || return 1
-  if [ "$body" != "$current_body" ]; then
-    fm_backlog_write_body "$data" "$id" "$current_body" || return 1
-  fi
-  fm_backlog_mutate "$data" start "$id"
+  fm_backlog_mutate "$1" start "$2"
 }
 
 # tasks-axi takes a --pr link only as a canonical GitHub or Forgejo pull request
@@ -921,9 +914,30 @@ fm_backlog_dispatch_rollback() {
   return 0
 }
 
+fm_backlog_lesson_outcome() {
+  local state=$1 id=$2 marker tmp
+  fm_task_id_path_safe "$id" || return 1
+  marker="$state/$id.lessons-discarded"
+  if [ "${3:-}" != --note ] || [ "${4:-}" != discarded ]; then
+    [ -e "$marker" ] || [ -L "$marker" ] || return 0
+    fm_backlog_record_remove "$marker" "discarded lesson outcome" "$state"
+    return $?
+  fi
+  tmp=$(mktemp "$state/.lessons-discarded.XXXXXX") || {
+    FM_BACKLOG_TRANSITION_ERROR="could not stage discarded lesson outcome for $id"
+    return 1
+  }
+  fm_backlog_record_publish "$tmp" "$marker" "discarded lesson outcome" "$state" || {
+    rm -f -- "$tmp"
+    return 1
+  }
+}
+
 fm_backlog_close_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
+  fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
+  if [ "${1:-}" = --note ] && [ "${2:-}" = discarded ]; then shift 2; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_done "$data" "$id" "$@" || return 1
   fm_backlog_record_remove "$marker" "pending-close record" "$state"
@@ -934,6 +948,8 @@ fm_backlog_close_transition() {
 fm_backlog_retain_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
+  fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
+  if [ "${1:-}" = --note ] && [ "${2:-}" = discarded ]; then shift 2; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_retain "$data" "$id" "$@" || return 1
   fm_backlog_record_remove "$marker" "pending-close record" "$state"

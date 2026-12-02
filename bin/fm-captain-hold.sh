@@ -1257,10 +1257,9 @@ apply_pending_retained_artifact() {  # <task-id>
     || { report_retained_artifact_failure "$id" "$marker"; return 1; }
   [ "$FM_BACKLOG_CLOSE_VALIDATED_MODE" = retain ] || return 0
   args=("${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]+"${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}"}")
+  fm_backlog_lesson_outcome "$STATE" "$id" "${args[@]+"${args[@]}"}" \
+    || { report_retained_artifact_failure "$id" "$marker"; return 1; }
   case "${args[0]-}" in
-    --note)
-      if [ "${args[1]-}" = discarded ]; then RETAINED_CLOSE_ARGS=(--note discarded); fi
-      ;;
     --pr|--report)
       if [ "${args[0]}" = --pr ] && label=$(fm_backlog_pr_note_label "${args[1]-}"); then
         RETAINED_CLOSE_ARGS=(--note "$label ${args[1]}")

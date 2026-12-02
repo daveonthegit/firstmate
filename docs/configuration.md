@@ -1396,7 +1396,7 @@ With the vault off, that file holds only the block; with it on, the block is par
 [`bin/fm-lessons.sh`](../bin/fm-lessons.sh) owns the block format, its check, the deterministic clustering of recurring themes, and the gitignored review ledger `data/lessons-reviewed.tsv`, created on the first review.
 On its heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.
 The internal [`lessons-loop` skill](../.agents/skills/lessons-loop/SKILL.md) owns captain approval and the handoff of approved lessons to later briefs.
-A theme recurs when at least two tasks with completed backlog outcomes report the same tag.
+A theme recurs when at least two tasks with completed, undiscarded backlog outcomes report the same tag.
 After an acknowledgement, the next automatic review is eligible seven days later if recurring evidence remains unreviewed.
 
 ## Obsidian vault journal (config/obsidian-vault / config/obsidian-vault-git)

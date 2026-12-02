@@ -133,6 +133,7 @@ function flush(   status, tags) {
   else if (tags == "") status = "bad-tags"
   else status = "ok"
   n++
+  if (status == "ok") usable++
   printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", journal_task, n, status, values["Went wrong"], values["Prevention"], tags, values["Root cause"]
   split("", values)
   have = 0; last = ""
@@ -206,7 +207,7 @@ function parse(line,   t, key, value, marker) {
   extra++
 }
 function journal(file, task, attempt,   line, rc, state) {
-  sections = insec = incomment = none = extra = n = have = 0
+  sections = insec = incomment = none = extra = n = have = usable = 0
   fence = ""
   journal_task = task
   while ((rc = (getline line < file)) > 0) parse(line)
@@ -218,7 +219,7 @@ function journal(file, task, attempt,   line, rc, state) {
   else if (none) state = "none"
   else if (n) state = "structured"
   else state = "empty"
-  printf "S\t%s\t%s\t%s\n", task, state, attempt
+  printf "S\t%s\t%s\t%s\t%d\n", task, state, attempt, (state == "structured" ? usable : 0)
 }
 BEGIN {
   if (CHECK) journal(ENVIRON["LESSONS_JOURNAL"], "-", "-")
@@ -247,7 +248,7 @@ make_work() {
 
 markdown_rows() {
   sed -E "s/^(- \[.\] )($TASK_PATTERN)( - )/\1L\2\3/" "$1" > "$WORK/scan.md" || return 1
-  (cd "$WORK" && TASKS_AXI_BACKEND=markdown fm_tasks_axi list --fields closed,body --file "$WORK/scan.md")
+  (cd "$WORK" && TASKS_AXI_BACKEND=markdown fm_tasks_axi list --fields closed --file "$WORK/scan.md")
 }
 
 completed_tasks() {
@@ -262,7 +263,7 @@ completed_tasks() {
   : > "$WORK/archived-counts" || return 1
   : > "$rows" || return 1
   if [ -z "$backlog_file" ]; then
-    fm_backlog_row_list "$DATA" --fields closed,body > "$rows" || { cat "$rows" >&2; return 1; }
+    fm_backlog_row_list "$DATA" --fields closed > "$rows" || { cat "$rows" >&2; return 1; }
   else
     printf 'backend = "markdown"\n[markdown]\narchive = "archive.md"\n' > "$WORK/.tasks.toml" || return 1
     if [ -f "$backlog_file" ]; then
@@ -275,22 +276,22 @@ completed_tasks() {
     fi
   fi
   [ -e "$WORK/archived-rows" ] || : > "$WORK/archived-rows" || return 1
-  LESSONS_DATA="$DATA" LESSONS_STATE="$STATE" LESSONS_TASK_PATTERN="$TASK_PATTERN" LESSONS_MARKDOWN="$backlog_file" perl -MJSON::PP -ne '
+  LESSONS_DATA="$DATA" LESSONS_STATE="$STATE" LESSONS_TASK_PATTERN="$TASK_PATTERN" LESSONS_MARKDOWN="$backlog_file" perl -ne '
     BEGIN { ($ARGV_counts, $ARGV_live) = @ARGV }
     if ($ARGV eq $ARGV_counts) {
       my ($id, $count) = split;
       $archived{$id} = $count;
       next;
     }
+    chomp;
     my $field = qr/(?:"(?:[^"\\]|\\.)*"|[^,]*)/;
     my $prefix = length($ENV{LESSONS_MARKDOWN}) ? "L" : "";
-    my ($id, $state, $closed, $body) = /^  $prefix($ENV{LESSONS_TASK_PATTERN}),([^,]+),(?:$field,){3}($field),(.*)$/;
+    my ($id, $state, $closed) = /^  $prefix($ENV{LESSONS_TASK_PATTERN}),([^,]+),(?:$field,){3}($field)$/;
     next unless defined($id);
     next if $seen{$id}++ || $state ne "done";
     next if -e "$ENV{LESSONS_STATE}/$id.meta" || -l "$ENV{LESSONS_STATE}/$id.meta";
     next unless -f "$ENV{LESSONS_DATA}/$id/journal.md";
-    $body = JSON::PP->new->allow_nonref->decode($body) if $body =~ /^"/;
-    next if $body =~ /^(?:Deliverable of the finished work: )?discarded$/m;
+    next if -e "$ENV{LESSONS_STATE}/$id.lessons-discarded";
     my $attempt = ($archived{$id} // 0) + ($ARGV eq $ARGV_live);
     print "$id\t$attempt:$closed\n";
   ' "$WORK/archived-counts" "$rows" "$WORK/archived-rows" | sort
@@ -329,8 +330,8 @@ themes() {
       my ($symptom, $prevention, $tags, $cause) = @fields[4..7];
       push @{$entries{$_}}, [$symptom, $prevention, $cause] for split / /, $tags;
     } elsif ($fields[0] eq "S") {
-      my (undef, $task, $state, $attempt) = @fields;
-      if ($state eq "structured") {
+      my (undef, $task, undef, $attempt, $usable) = @fields;
+      if ($usable > 0) {
         for my $tag (sort keys %entries) {
           my @evidence = map { join "\t", @$_ } @{$entries{$tag}};
           my $digest = sha256_hex(join "\n", $attempt, @evidence);
@@ -403,12 +404,15 @@ cmd_digest() {
   selected "$new_only" > "$WORK/selected" || fail 3 "cannot select lesson themes"
   count=$(wc -l < "$WORK/selected")
   awk -F '\t' -v NEW="$new_only" -v N="$count" '
-    $1 == "S" { journals[$3]++ }
-    $1 == "E" { entries++; if ($4 != "ok") incomplete++ }
+    $1 == "S" {
+      journals[$3]++
+      if ($5 > 0) { entries += $5; contributing++ }
+    }
+    $1 == "E" && $4 != "ok" { incomplete++ }
     END {
       printf "fm-lessons digest: %d %srecurring theme%s (seen in 2+ tasks) from %d lesson entr%s in %d journal%s\n",
         N, (NEW ? "new " : ""), (N == 1 ? "" : "s"), entries + 0, (entries == 1 ? "y" : "ies"),
-        journals["structured"] + 0, (journals["structured"] == 1 ? "" : "s")
+        contributing + 0, (contributing == 1 ? "" : "s")
       printf "journals: %d structured, %d none, %d without Lessons entries, %d malformed; %d incomplete entr%s skipped\n",
         journals["structured"], journals["none"], journals["missing"] + journals["empty"],
         journals["invalid"], incomplete, (incomplete == 1 ? "y" : "ies")

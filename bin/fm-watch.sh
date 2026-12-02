@@ -3539,21 +3539,22 @@ procevent_surface_queued() {
 
 lessons_surface_after_output() {
   [ "$1" -eq 0 ] || return 0
-  printf '%s\n' "$LESSONS_WAKE_SEQ" > "$STATE/.seen-lessons-wake"
+  printf '%s\n' "$LESSONS_WAKE_KEY" > "$STATE/.seen-lessons-wake"
 }
 
 lessons_surface_queued() {
-  local last seq reason
+  local last key reason
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   last=$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)
-  IFS=$'\t' read -r seq reason < <(awk -F '\t' -v last="$last" '
-    $3 == "check" && $4 == "lessons" && $2 ~ /^[0-9]+$/ &&
-      (length($2) > length(last) || (length($2) == length(last) && ("x" $2) > ("x" last))) {
-      row = $2 "\t" $5
+  IFS=$'\t' read -r key reason < <(awk -F '\t' -v last="$last" '
+    $3 == "check" && $4 ~ /^lessons:[a-f0-9]+$/ { row = $0 }
+    END {
+      if (row == "") exit
+      split(row, fields, "\t")
+      if (fields[4] != last) print fields[4] "\t" fields[5]
     }
-    END { if (row != "") print row }
   ' "$FM_WAKE_QUEUE") || return 0
-  LESSONS_WAKE_SEQ=$seq
+  LESSONS_WAKE_KEY=$key
   FM_WAKE_POST_OUTPUT_ACTION=lessons_surface_after_output
   wake "$reason"
 }
@@ -5277,7 +5278,9 @@ EOF
       lessons_reason="check: lessons scan failed: could not capture result"
     fi
     if [ -n "$lessons_reason" ]; then
-      fm_wake_append check lessons "$lessons_reason" || exit 1
+      lessons_delivery=$(LC_ALL=C od -An -v -tx1 -N 16 /dev/urandom | tr -d ' \n')
+      [ "${#lessons_delivery}" -eq 32 ] || exit 1
+      fm_wake_append check "lessons:$lessons_delivery" "$lessons_reason" || exit 1
     fi
 
     heartbeat_reason=

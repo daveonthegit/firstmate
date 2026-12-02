@@ -30,6 +30,30 @@ backlog() {
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" "$@" >/dev/null || fail "fixture backlog command failed: $*"
 }
 
+backlog_transition() (
+  local action=$1 id=$2
+  shift 2
+  export FM_HOME="$HOME_DIR"
+  . "$ROOT/bin/fm-tasks-axi-lib.sh"
+  . "$ROOT/bin/fm-backlog-transition-lib.sh"
+  if [ "$action" = dispatch ]; then
+    printf '%s\n' 'spawn_gen=s1' > "$HOME_DIR/state/$id.meta"
+    fm_backlog_atomic_transition dispatch "$HOME_DIR/state/$id.meta" "$HOME_DIR/data" "$id" "$HOME_DIR/state"
+  else
+    local -a flags=()
+    [ "$action" != retain ] || flags=(--retain)
+    [ -f "$HOME_DIR/state/$id.meta" ] || printf '%s\n' 'spawn_gen=s1' > "$HOME_DIR/state/$id.meta"
+    fm_backlog_close_marker_write "$HOME_DIR/state" "$id" "$HOME_DIR/data" s1 \
+      "${flags[@]+"${flags[@]}"}" "$@" &&
+      fm_backlog_atomic_transition "$action" "$HOME_DIR/state/$id.meta" "$HOME_DIR/state/$id.backlog-close" \
+        "$HOME_DIR/data" "$id" "$HOME_DIR/state" "$@"
+  fi
+)
+
+backlog_body() {
+  FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show "$1" --full | sed -n 's/^  body: //p'
+}
+
 entry() {
   printf -- '- Went wrong: %s\n  Root cause: %s\n  Prevention: %s\n  Tags: %s\n' "$1" "$2" "$3" "$4"
 }
@@ -135,6 +159,8 @@ test_digest_ranks_separate_canonical_tags() {
   for id in a b c d e f g h i; do finish "$id" --note 'local main'; done
 
   out=$(lessons digest --new)
+  assert_contains "$out" "from 6 lesson entries in 4 journals" "the new digest counts only usable entries and contributing journals"
+  assert_contains "$(lessons digest)" "from 6 lesson entries in 4 journals" "the full digest uses the same eligible population"
   assert_contains "$out" "4 new recurring themes (seen in 2+ tasks)" "each recurring explicit tag gets its own digest row"
   assert_contains "$out" "1. lint - 3 tasks, 3 entries" "the most widespread theme ranks first"
   assert_contains "$out" "2. stale-test - 2 tasks, 3 entries" "entry counts break task-count ties"
@@ -154,13 +180,15 @@ test_digest_ranks_separate_canonical_tags() {
 }
 
 test_only_completed_backlog_outcomes_count() {
-  local out id valid invalid
+  local out id valid invalid body
   new_home completion 1
   for id in archived finished discarded retained inflight queued missing; do
     journal "$id" "$(entry "$id signal" 'missed setup' 'check setup' 'setup')"
   done
   finish archived --note 'local main'
-  finish discarded --note discarded
+  backlog add discarded 'Discarded attempt' --kind ship
+  backlog_transition dispatch discarded || fail "could not dispatch the discarded attempt"
+  backlog_transition close discarded --note discarded || fail "could not close the discarded attempt"
   backlog add inflight 'In flight task' --kind ship
   backlog start inflight
   backlog add queued 'Queued task' --kind scout
@@ -171,20 +199,27 @@ test_only_completed_backlog_outcomes_count() {
   lessons due >/dev/null 2>&1
   expect_code 1 "$?" "draft and discarded journals do not make review due"
 
-  backlog add retained 'Held work, later closed' --kind ship \
-    --body $'Original work\n\nDeliverable of the finished work: discarded\n\nLater, unrelated note'
+  backlog add retained 'Held work, later closed' --kind ship
+  backlog_transition dispatch retained || fail "could not dispatch the retained attempt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" hold retained --reason "Keep the discarded work?" \
     >/dev/null || fail "could not hold the retained task"
+  backlog_transition retain retained --note discarded || fail "could not retire the retained discard"
   printf '%s\n' "Reject the discarded work." > "$HOME_DIR/decision.txt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" answer retained --decision-file "$HOME_DIR/decision.txt" \
     >/dev/null || fail "could not close the retained hold"
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show retained)
   assert_contains "$out" "state: done" "an attended rejection closes the held task"
 
-  backlog add approved 'Approved lesson check' --kind ship \
-    --body $'Original work\n\nDeliverable of the finished work: discarded\n\nLater, unrelated note'
+  backlog add approved 'Approved lesson check' --kind ship --body $'Example output:\n\n```text\ndiscarded\n```'
+  body=$(backlog_body approved)
+  assert_contains "$body" discarded "the task body fixture includes a literal discarded line"
+  backlog_transition dispatch approved || fail "could not dispatch the queued task"
+  assert_equals "$body" "$(backlog_body approved)" "dispatch from Queued preserves the literal body"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" hold approved --reason "Build the proposed check?" \
     >/dev/null || fail "could not hold the implementation task"
+  body=$(backlog_body approved)
+  backlog_transition retain approved --note discarded || fail "could not retire the first attempt"
+  assert_equals "$body" "$(backlog_body approved)" "retaining a discarded attempt preserves the task body"
   printf '%s\n' "Approve the proposed check." > "$HOME_DIR/decision.txt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" answer approved --decision-file "$HOME_DIR/decision.txt" --release \
     >/dev/null || fail "could not release the approved hold"
@@ -198,14 +233,13 @@ test_only_completed_backlog_outcomes_count() {
   for id in discarded retained inflight queued missing; do
     assert_not_contains "$out" "$id signal" "ineligible $id evidence remains excluded"
   done
-  (
-    export FM_HOME="$HOME_DIR"
-    . "$ROOT/bin/fm-tasks-axi-lib.sh"
-    . "$ROOT/bin/fm-backlog-transition-lib.sh"
-    fm_backlog_start "$HOME_DIR/data" approved
-  ) || fail "could not redispatch retained work"
+  body=$(backlog_body approved)
+  backlog start approved
+  backlog_transition dispatch approved || fail "could not redispatch the already started task"
+  assert_equals "$body" "$(backlog_body approved)" "dispatch from In flight preserves the literal body"
   journal approved "$(entry 'replacement signal' 'missed setup' 'check setup' 'setup')"
-  backlog done approved --note 'local main'
+  backlog_transition close approved || fail "could not close the successful replacement"
+  assert_equals "$body" "$(backlog_body approved)" "successful completion preserves the literal body"
   out=$(lessons digest --new)
   assert_contains "$out" "approved (new): replacement signal" "a successful redispatch supersedes the old discard"
   assert_not_contains "$out" "retained signal" "a retained discard still excludes its closed attempt"
@@ -385,7 +419,7 @@ test_vault_classifies_work_narrative() {
 }
 
 test_lessons_wake_preserves_fleet_heartbeat() {
-  local state out pid posture now expected sig
+  local state out pid posture now expected sig sequence generation
   for posture in quiet attended away failure; do
     new_home "wake-$posture"
     make_case "wake-$posture" >/dev/null
@@ -409,6 +443,7 @@ test_lessons_wake_preserves_fleet_heartbeat() {
       now=invalid
       expected='check: lessons scan failed (exit 3)'
     fi
+    if [ "$posture" = quiet ]; then printf '40\n' > "$state/.wake-queue.seq"; fi
     printf '3\n' > "$state/.heartbeat-streak"
     touch "$state/.last-heartbeat"
     set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
@@ -426,13 +461,31 @@ test_lessons_wake_preserves_fleet_heartbeat() {
         ;;
     esac
     assert_equals "$expected" "$(cat "$out")" "$posture watcher preserves the actionable lessons reason"
-    awk -F '\t' '$3 == "check" && $4 == "lessons" { found=1 } END { exit !found }' \
+    awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' \
       "$state/.wake-queue" || fail "$posture watcher did not enqueue the lessons check"
     if [ "$posture" != quiet ]; then
       awk -F '\t' '$3 == "heartbeat" && $4 == "heartbeat" { found=1 } END { exit !found }' \
         "$state/.wake-queue" || fail "$posture watcher lost the eligible heartbeat"
     fi
     assert_equals 0 "$(cat "$state/.heartbeat-streak")" "$posture watcher resets idle backoff for actionable evidence"
+    if [ "$posture" = quiet ]; then
+      FM_HOME="$HOME_DIR" "$ROOT/bin/fm-wake-drain.sh" > /dev/null 2> "$HOME_DIR/drain.err" \
+        || fail "could not drain the first lesson wake"
+      sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation .*$/\1/p' "$HOME_DIR/drain.err")
+      generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$HOME_DIR/drain.err")
+      assert_equals 41 "$sequence" "draining presents the first lesson wake for acknowledgement"
+      FM_HOME="$HOME_DIR" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$sequence" --recovery-generation "$generation" \
+        >/dev/null || fail "could not acknowledge the first lesson wake"
+      [ ! -s "$state/.wake-queue" ] || fail "the acknowledged queue is not empty"
+      : > "$state/.wake-queue.seq"
+      set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
+      PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
+        FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
+      pid=$!
+      wait_for_exit "$pid" 100 || fail "the watcher did not surface lessons after queue recovery"
+      assert_equals 1 "$(cat "$state/.wake-queue.seq")" "the queue reused its sequence range"
+      assert_equals "$expected" "$(cat "$out")" "a new lesson wake surfaces after sequence reset"
+    fi
   done
   pass "due lessons and scan errors surface alongside eligible heartbeat wakes"
 }
