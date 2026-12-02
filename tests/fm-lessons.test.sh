@@ -567,6 +567,15 @@ test_lessons_wake_preserves_fleet_heartbeat() {
       ! awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' "$state/.wake-queue" 2>/dev/null \
         || fail "a persisting due review queued another lesson wake"
 
+      printf 'lessons:review-due\t%s\n' "$(( $(date +%s) - DAY - 60 ))" > "$state/.seen-lessons-wake"
+      wait_for_exit "$pid" 300 || fail "a review still due after 24 hours was not raised again"
+      assert_equals "$expected" "$(cat "$out")" "a review still due after 24 hours is raised again"
+      ack_stopped_cycle "$state" >/dev/null || fail "could not acknowledge the repeated lesson wake"
+      set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
+      PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
+        FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
+      pid=$!
+
       out_pairs=$(FM_LESSONS_NOW=$T0 lessons digest --new | sed -n 's/^   Review pairs: //p')
       read -r a_pair b_pair <<< "$out_pairs"
       FM_LESSONS_NOW=$((T0 - 7 * DAY)) lessons mark-reviewed "$a_pair" "$b_pair" >/dev/null \

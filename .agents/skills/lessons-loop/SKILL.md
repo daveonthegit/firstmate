@@ -22,6 +22,8 @@ The captain's approval then starts the ordinary path for its kind, with every ga
 
 ## Review pass
 
+The watcher repeats a `check: lessons due:` or lessons scan-failure wake at most once every 24 hours while the condition persists, so a deferred review waits up to a day for its reminder.
+
 1. Run `bin/fm-lessons.sh digest --new` and read every theme it prints, including each source's prevention text.
    The date records acknowledgement of evidence.
    Before calling a remedy ineffective, verify it was approved and enforced for the new source tasks when they ran.

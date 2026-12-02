@@ -3539,21 +3539,29 @@ procevent_surface_queued() {
 
 lessons_surface_after_output() {
   [ "$1" -eq 0 ] || return 0
-  printf '%s\n' "$LESSONS_WAKE_KEY" > "$STATE/.seen-lessons-wake"
+  printf '%s\t%s\n' "$LESSONS_WAKE_KEY" "$(date +%s)" > "$STATE/.seen-lessons-wake"
+}
+
+lessons_wake_recent() {  # <key>
+  local key at
+  [ -f "$STATE/.seen-lessons-wake" ] && IFS=$'\t' read -r key at < "$STATE/.seen-lessons-wake" || return 1
+  [ "$key" = "$1" ] || return 1
+  case "$at" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(( $(date +%s) - at ))" -lt 86400 ]
 }
 
 lessons_surface_queued() {
-  local last key reason
+  local key reason
   [ -s "$FM_WAKE_QUEUE" ] || return 0
-  last=$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)
-  IFS=$'\t' read -r key reason < <(awk -F '\t' -v last="$last" '
+  IFS=$'\t' read -r key reason < <(awk -F '\t' '
     $3 == "check" && $4 ~ /^lessons:(review-due|scan-failed)$/ { row = $0 }
     END {
       if (row == "") exit
       split(row, fields, "\t")
-      if (fields[4] != last) print fields[4] "\t" fields[5]
+      print fields[4] "\t" fields[5]
     }
   ' "$FM_WAKE_QUEUE") || return 0
+  ! lessons_wake_recent "$key" || return 0
   LESSONS_WAKE_KEY=$key
   FM_WAKE_POST_OUTPUT_ACTION=lessons_surface_after_output
   wake "$reason"
@@ -5278,7 +5286,7 @@ EOF
     else
       lessons_reason="check: lessons scan failed: could not capture result"
     fi
-    if [ -n "$lessons_reason" ] && [ "$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)" != "$lessons_key" ] \
+    if [ -n "$lessons_reason" ] && ! lessons_wake_recent "$lessons_key" \
       && ! printf '%s\n' "$(fm_wake_queued_keys check)" | grep -Fqx "$lessons_key"; then
       fm_wake_append check "$lessons_key" "$lessons_reason" || exit 1
     fi

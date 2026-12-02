@@ -1392,7 +1392,8 @@ There is no shared learnings file by captain decision.
 ## Lessons loop
 
 Every generated ship and scout brief requires a structured `## Lessons` block in the task journal, including in homes that keep vault export off.
-On the heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.
+On the heartbeat schedule, the watcher queues a lessons check when review becomes due or the scan starts failing, alongside any eligible fleet heartbeat.
+While the same condition persists, it reminds Firstmate at most once every 24 hours.
 You can also ask Firstmate to review lessons or tell you what keeps going wrong at any time.
 Firstmate proposes checks, skills, or operational learnings for your approval and carries applicable approvals into later briefs.
 Proposals that release work on approval and close it on rejection require an attended decision.
