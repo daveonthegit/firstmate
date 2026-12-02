@@ -23,6 +23,7 @@
 #   after installation and usage recording succeed.
 # reject clears a draft without installing it.
 # offload installs a complete SKILL.md from an approved stow proposal.
+#   It requires neither Ruby nor Node.js.
 #
 # bin/fm-local-skill-lib.sh owns the private record layout and dependencies.
 # bin/fm-skill-curator.sh owns usage, staleness, and archival.

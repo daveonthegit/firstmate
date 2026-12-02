@@ -120,6 +120,9 @@ Each effective `FM_HOME` contains private operational directories.
 
 `config/` holds local gitignored operating choices, including explicit extension bindings under `config/extensions.d/`.
 
+Installed local skills live under `.agents/skills/` in the active home clone and use that clone's repository-local Git exclusions.
+Installed skills and the records under `state/local-skills/` stay outside `data/` records sync.
+
 `projects/` holds local project clones.
 Firstmate reads these clones, but changes them only through the narrow guarded and concrete captain-approved exceptions in `AGENTS.md`.
 Untracked files and directories whose names begin with `scratchpad` are also gitignored, so temporary scratch does not make porcelain-based secondmate sync guards treat a home as dirty.

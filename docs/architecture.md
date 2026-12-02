@@ -539,8 +539,7 @@ The same pass also persists open-work record state the session is holding - fili
 It is deliberately not a reconciliation of durable records against repository or PR reality: its input is the volatile context, so it can only preserve what the session still knows, and no reconciliation that outlives a session exists today.
 Task-scoped notes use `bin/fm-tasks-axi.sh show <id> --full` followed by `bin/fm-tasks-axi.sh update <id> --body-file <path>`, adding `--archive-body` when the prior body should remain recoverable.
 The stow pass never writes a skill, but a separately executed, captain-approved migration may move conditional knowledge into a user-owned local skill excluded from the Firstmate clone; changes to Firstmate's tracked skills remain deliberate repository work through the normal PR pipeline.
-Separately, [`bin/fm-skill-distill.sh`](../bin/fm-skill-distill.sh) binds the captain's approval to the reviewed skill content before installing it into that same excluded destination.
-[`bin/fm-skill-curator.sh`](../bin/fm-skill-curator.sh) owns deterministic staleness and recoverable archival, and both commands keep their [skill records](configuration.md#operational-home-layout-and-state) outside records sync.
+The [`skill-distillation` workflow](../.agents/skills/skill-distillation/SKILL.md) owns approval of drafts from finished work, with command details in [`fm-skill-distill.sh`](../bin/fm-skill-distill.sh) and [`fm-skill-curator.sh`](../bin/fm-skill-curator.sh).
 Invoked in a primary home, `/stow` then cascades the same sweep to every registered secondmate, enumerated through `bin/fm-stow-cascade.sh`: each home is accounted and curated against its own startup-memory allowance, a live secondmate sweeps its own session, and a slow or unreachable home is reported as an exception rather than blocking the primary.
 
 ## Local clones stay fresh
@@ -561,6 +560,8 @@ For a remote route, the configured code root updates from its own origin on that
 The primary update is fast-forward only, while a clean secondmate divergence may reconcile with `reset --keep` only when a three-way temporary-index proof shows its complete local tree result is already present at the target, including after a squash merge.
 Dirty, uniquely diverged, offline, and off-default targets are reported and left untouched, and genuine secondmate divergence remains visible through a durable reconciliation record until a later successful convergence clears it.
 Local homes share the guarded fast-forward helper, while remote updates delegate the same safety decision to the configured host through the generic transport.
+The shared helper skips both fast-forwards and secondmate reconciliation when the target would introduce a tracked path at or within an excluded local skill directory or replace one of its parent directories.
+The helper holds the repository exclusion lock across the collision check and checkout change to coordinate with local skill mutations and linked-worktree exclusion writes.
 The procedure and outcome vocabulary are owned by the [`/updatefirstmate` skill](../.agents/skills/updatefirstmate/SKILL.md); the relevant script headers own the mechanics.
 
 ## Restart-proof
