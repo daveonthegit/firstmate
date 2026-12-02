@@ -630,8 +630,8 @@ test_pr_based_dod_draft_check_uses_gh_axi() {
     if [ "$mode" = no-mistakes ]; then
       assert_grep 'After /no-mistakes reports CI green' "$out" \
         "$mode: automatic delivery must wait for the pipeline's CI verdict"
-      assert_no_grep 'gh-axi pr view <number> --full' "$out" \
-        "$mode: the draft check does not need to read the full PR body"
+      assert_grep 'preserving the rest of the fresh body, including its attestation and issue links' "$out" \
+        "$mode: the merge-risk body edit must preserve current pipeline content"
     fi
   done
   pass "PR-based DoD draft check uses gh-axi"
