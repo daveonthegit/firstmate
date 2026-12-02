@@ -21,7 +21,7 @@
 #   <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
 #   learnings.md, captain.md, captain-shared.md         kinds learnings, captain
 #   memory-archive.md (the stow cold tier)              kind memory-archive
-#   Settled captain resolutions from the active         kind backlog-done
+#   Eligible captain resolutions from the active        kind backlog-done
 #     backlog (Markdown or Beads) and the retained Markdown Done archive
 #   <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
 #     resolves a configured Obsidian vault
@@ -29,10 +29,10 @@
 # done-archive.md in the selected data directory, including after a Beads
 # migration. Relative archive paths start at the data directory's parent.
 # The archive must resolve inside the selected home or that backlog root.
-# Each settled resolution in a task record is eligible. Release resolutions
-# become searchable once the task leaves its captain hold. Other resolutions
-# require a done task. Decision hits display the task title and match only
-# the decision text or reconciliation evidence.
+# Recall checks both newer and older recorded resolutions against the task's
+# current status. Release and forge-release resolutions require a task with
+# no captain hold. Other resolutions require a done task. Decision hits
+# display the task title and match only decision text or reconciliation evidence.
 # Ordinary Markdown is split at headings. All chunks span at most 60 lines.
 # Source records are read-only. Symlinked records and dot-directories are
 # skipped. Removing the disposable index triggers a rebuild on the next query.
@@ -41,7 +41,9 @@
 # Requires Python 3.11+ with SQLite FTS5, plus tasks-axi for a Beads backlog.
 # No network or model calls from recall.
 #
-# Environment: FM_HOME selects the home for the index and vault configuration.
+# Environment: FM_HOME selects the home. Recall uses that home's state/ for
+# its index and config/ for its vault setting, regardless of FM_STATE_OVERRIDE
+# or FM_CONFIG_OVERRIDE.
 # FM_DATA_OVERRIDE can select a relocated data directory, including a directly
 # named external directory. Relative overrides start at the caller's working
 # directory. An override beneath either spelling of the home (logical or
