@@ -1365,6 +1365,9 @@ The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the exact base rule, and the
 
 ## Gate defaults (.no-mistakes.yaml)
 
+In each `no-mistakes` ship run, Firstmate's ship brief restricts which ordinary findings a worker can select for repair after three accepted fix responses.
+The [ship brief contract](../bin/fm-dod-lib.sh) owns the limits, how workers assess findings against the latest diff, and how they preserve gate decisions and escalations.
+
 The tracked [`.no-mistakes.yaml`](../.no-mistakes.yaml) sets `test.evidence.store_in_repo: true` and runs the canonical [shell/workflow lint](../bin/fm-lint.sh) followed by the [Pi production-consumer typecheck](../tests/fm-pi-primary-types.test.sh) in the compiler-owning lint phase.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
@@ -2712,7 +2715,8 @@ A project whose reviews are created by a review tool that uploads its own snapsh
 
 For automatic `no-mistakes` PR delivery, the pipeline's `pr` step writes the title and body and refreshes them on every validated push.
 Once the pipeline returns a green CI verdict, the ship brief directs the worker to add or refresh `Merge risk` for the validated head before reporting done, preserving the attestation, issue links, and the rest of the current body.
-When the worker authors the PR body in `pr=manual` or `direct-PR` delivery, it includes `Merge risk` in the body it publishes.
+For `no-mistakes pr=manual`, the worker includes `Merge risk` when opening or updating the PR through the manual publication flow.
+For `direct-PR` delivery that opens a PR, the worker includes it in the opening body.
 The [ship brief contract](../bin/fm-dod-lib.sh) defines the section's requirements for reversibility, blast radius, and verification evidence.
 
 A project whose outside maintainer reviews and merges, and whose hand-written PR text the pipeline would overwrite, is registered `[no-mistakes pr=manual]`.
