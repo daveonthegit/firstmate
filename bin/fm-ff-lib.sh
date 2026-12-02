@@ -368,7 +368,7 @@ live_secondmate_meta_records() {
 
 ff_checkout() (
   set -o pipefail
-  local dir=$1 target=$2 exclude path skill incoming parent
+  local dir=$1 target=$2 exclude path skill incoming
   local -a private_skills=()
   shift 2
 
@@ -391,26 +391,10 @@ ff_checkout() (
     if ! git -C "$dir" diff --no-renames --diff-filter=AMT --name-only -z HEAD "$target" -- ':(icase).agents' \
       | while IFS= read -r -d '' incoming; do
           for skill in "${private_skills[@]}"; do
-            case "$skill" in
-              "$incoming"|"$incoming"/*)
-                printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
-                exit 1
-                ;;
-            esac
             case "$incoming" in
-              "$skill"/*)
-                if [ -e "$dir/$incoming" ] || [ -L "$dir/$incoming" ]; then
-                  printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
-                  exit 1
-                fi
-                parent=${incoming%/*}
-                while [[ "$parent" == "$skill/"* ]]; do
-                  if [ -L "$dir/$parent" ] || { [ -e "$dir/$parent" ] && [ ! -d "$dir/$parent" ]; }; then
-                    printf 'incoming tracked path %s would overwrite private local skill %s\n' "$incoming" "$skill"
-                    exit 1
-                  fi
-                  parent=${parent%/*}
-                done
+              .agents|.agents/skills|"$skill"|"$skill"/*)
+                printf 'incoming tracked path %s conflicts with private local skill %s\n' "$incoming" "$skill"
+                exit 1
                 ;;
             esac
           done

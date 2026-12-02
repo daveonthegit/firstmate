@@ -336,13 +336,14 @@ test_offload_works_without_ruby() {
 }
 
 test_home_updates_refuse_private_skill_collisions() (
-  local primary incoming secondmate target home before out rel file
+  local primary incoming secondmate sidecar_target target revision home before out rel sidecar file
   # shellcheck source=bin/fm-ff-lib.sh
   . "$ROOT/bin/fm-ff-lib.sh"
   primary=$(new_home update-collision)
   incoming="$TMP_ROOT/incoming"
   secondmate="$TMP_ROOT/diverged"
   rel=".agents/skills/deploy-check/SKILL.md"
+  sidecar="${rel%/*}/references/reference.md"
   file="$TMP_ROOT/private-skill.md"
   printf -- '---\nname: deploy-check\ndescription: Private fixture.\n---\n\nSole approved private copy.\n' > "$file"
 
@@ -351,27 +352,35 @@ test_home_updates_refuse_private_skill_collisions() (
   git -C "$primary" worktree add -q -b incoming "$incoming"
   git -C "$primary" worktree add -q --detach "$secondmate"
   git -C "$secondmate" -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m 'Redundant local commit'
-  mkdir -p "$incoming/${rel%/*}"
+  mkdir -p "$incoming/${sidecar%/*}"
+  printf 'upstream reference\n' > "$incoming/$sidecar"
+  git -C "$incoming" add "$sidecar"
+  git -C "$incoming" -c user.name=Test -c user.email=test@example.com commit -qm 'Add tracked reference'
+  sidecar_target=$(git -C "$incoming" rev-parse HEAD)
   printf 'upstream tracked skill\n' > "$incoming/$rel"
   git -C "$incoming" add "$rel"
   git -C "$incoming" -c user.name=Test -c user.email=test@example.com commit -qm 'Add tracked skill'
   target=$(git -C "$incoming" rev-parse HEAD)
 
   for home in "$primary" "$secondmate"; do
-    set -- "$home" test-home "$target"
+    set --
     if [ "$home" = "$secondmate" ]; then
-      set -- "$@" yes yes secondmate "$primary/state"
+      set -- yes yes secondmate "$primary/state"
     fi
     distill "$home" offload deploy-check "$file" >/dev/null
     before=$(git -C "$home" rev-parse HEAD)
-    out=$(ff_target "$@")
-    assert_contains "$out" "would overwrite private local skill" "update did not explain the private skill collision"
-    assert_equals "$before" "$(git -C "$home" rev-parse HEAD)" "refused update moved HEAD"
-    cmp "$file" "$home/$rel" || fail "refused update changed the private skill"
+    for revision in "$sidecar_target" "$target"; do
+      out=$(ff_target "$home" test-home "$revision" "$@")
+      assert_equals "$before" "$(git -C "$home" rev-parse HEAD)" "refused update moved HEAD"
+      cmp "$file" "$home/$rel" || fail "refused update changed the private skill"
+      assert_absent "$home/$sidecar" "refused update installed a tracked reference"
+      assert_contains "$out" "conflicts with private local skill" "update did not explain the private skill collision"
+    done
     mv "$home/${rel%/*}" "$TMP_ROOT/saved-${home##*/}"
-    ff_target "$@" >/dev/null
+    ff_target "$home" test-home "$target" "$@" >/dev/null
     assert_equals "$target" "$(git -C "$home" rev-parse HEAD)" "update with the obstruction removed did not advance"
     assert_equals "upstream tracked skill" "$(cat "$home/$rel")" "update did not install upstream skill"
+    assert_equals "upstream reference" "$(cat "$home/$sidecar")" "update did not install upstream reference"
   done
   pass "both home update transitions preserve private collisions and advance without them"
 )
