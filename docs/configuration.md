@@ -3340,7 +3340,7 @@ The optional schedule adapter, [`bin/fm-procevent-cron.sh`](../bin/fm-procevent-
 The [cron evaluator](../bin/fm-procevent-cron.py) documents the supported expression syntax.
 Python 3 evaluates the schedule in the local time zone, and a waiting poll recalculates its next fire when the local zone changes.
 It never runs a command; each fire is only a wake carrying the prompt.
-When polling resumes after downtime, the latest due slot fires and `missed` counts the older due slots it absorbed.
+When multiple slots are due, such as after downtime, the latest slot fires and `missed` counts the older due slots.
 The adapter records that slot before printing the result, which prevents a replay of the recorded slot and can lose its wake if the adapter stops before the runner captures it.
 After a fire, the next supervision cycle can start a new poll for the following slot.
 
@@ -3352,6 +3352,9 @@ Rejected or filtered input produces no event wake.
 A listener that cannot bind or use its secret reports a terminal error to the runner.
 The Python 3 listener exits after its first accepted request and restarts on a subsequent supervision cycle.
 Senders must retry a refused connection during that gap.
+HTTP `202` confirms that the listener wrote the event to the runner's input before durable capture.
+Webhook capture requires a same-user mode-`0700` `state/procevent-inbox/`, and webhook launch requires a same-user mode-`0700` `state/procevent/` for staging.
+On macOS, launch refuses ACLs on the state root or staging directory, and capture refuses ACLs on the inbox.
 A valid signature establishes possession of the secret, and the captured body remains untrusted evidence subject to the usual approval and merge rules.
 The adapter headers own command flags and result formats, and the webhook header owns HTTP replies and request limits.
 [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns wake handling.

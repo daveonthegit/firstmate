@@ -22,13 +22,9 @@
 #            already-armed name (retire it first), and prints the next fire
 #            time. The runner starts on the watcher's next reconcile.
 # poll       The blocking child the generic runner executes; never run it in a
-#            conversational turn. It sleeps until the next fire time after the
-#            last recorded slot, records that slot, prints one `fired`
-#            document, and exits. Every fire time missed while nothing was
-#            polling (a sleeping host, a stopped watcher) is coalesced into ONE
-#            fire reported with `late_seconds` and `missed`. The slot is
-#            recorded before the document is printed, so a crash between the
-#            two drops that fire instead of repeating it.
+#            conversational turn. The cutoff for the next fire is stored in
+#            cron/<source-id>.last under the effective state root.
+#            See docs/configuration.md for missed slots and delivery limits.
 # classify   Print the captured outcome class: fired, error, or unknown.
 # terminal   Exit 0 only for an error result: a fired result keeps the source
 #            armed so the runner polls for the next slot, while an error ends

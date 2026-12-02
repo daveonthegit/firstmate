@@ -17,16 +17,16 @@
 #              --port <port>               TCP port, 1024-65535
 #              --secret-file <path>        absolute path to the shared HMAC
 #                                          secret: a regular, non-symlink,
-#                                          non-empty file of at most 65536
-#                                          bytes owned by this user
-#                                          with mode 600 or stricter and no
+#                                          file of at most 65536 bytes owned
+#                                          by this user, with no group or other
+#                                          permissions (chmod 600) and no
 #                                          macOS ACL (chmod -N). Only the
 #                                          path is stored; the secret is read
 #                                          at startup and before each
 #                                          authentication. It is never
 #                                          logged, printed, or captured.
-#                                          Trailing CR and LF bytes are
-#                                          removed before verifying signatures.
+#                                          The key must be nonempty after
+#                                          removing trailing CR and LF bytes.
 #            Options:
 #              --bind <address>            IP literal (default 127.0.0.1).
 #                                          Accepts loopback or an address
@@ -45,9 +45,10 @@
 #            conversational turn. It runs bin/fm-procevent-webhook.py, which
 #            accepts POST with the exact request target / and a UTF-8 body
 #            up to 65536 bytes, subject to the runner's serialized capture
-#            limit. Request headers and body
-#            must arrive within ten seconds of acceptance. It exits after printing
-#            its first accepted event, or if it cannot bind or use the secret.
+#            limit. The listener handles one connection at a time and starts
+#            the ten-second deadline for headers and body when it takes that
+#            connection. It exits after printing its first accepted event or
+#            if it cannot bind or use the secret.
 # classify   Print the captured outcome class: event, error, or unknown.
 # terminal   Exit 0 only for an error result: an event keeps the source armed
 #            so the runner listens again, while an error (port in use, secret
