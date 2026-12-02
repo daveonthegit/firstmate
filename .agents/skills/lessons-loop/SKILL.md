@@ -32,11 +32,12 @@ The captain's approval then starts the ordinary path for its kind, with every ga
    - **Learning** - when it is a fleet-local operational fact firstmate itself must remember; propose the `data/learnings.md` entry text, written under the `stow` skill's curation contract once approved.
    Prefer a check over a skill and a skill over a learning, because a check enforces itself while a learning depends on someone reading it.
 4. For each proposed theme, use `captain-hold-lifecycle` to file a captain-held backlog task.
-   Before presenting it, persist the exact remedy, remedy kind, project scope, and source task references in its task body.
-   If a proposal is still held, add the new references to its note and preserve the proposal awaiting approval.
-   If an approved fix is queued or in flight, attach the evidence to that work item's note and skip making a new proposal.
+   Before presenting it, persist the canonical theme tag, project scope, exact remedy, remedy kind, and source task references in its task body.
+   Match existing proposals by their persisted canonical theme tag and project scope.
+   If a matching proposal is still held, add the new references to its note and preserve the proposal awaiting approval.
+   If a matching approved fix is queued or in flight, attach the evidence to that work item's note and skip making a new proposal.
    After a rejected or closed proposal, create a new task ID for a recurrence that needs a fresh decision.
-5. Run `bin/fm-lessons.sh mark-reviewed <theme:task>...` with the exact review pairs printed for evidence you considered and either proposed, attached, or deliberately discarded.
+5. Run `bin/fm-lessons.sh mark-reviewed <theme:task:digest>...` with the exact review pairs printed for evidence you considered and either proposed, attached, or deliberately discarded.
    In the captain message, say why you discarded each discarded theme.
 6. Send the captain one batched message with the mistake in plain language, task count, exact proposed remedy, and recommendation for each decision.
    Follow AGENTS.md section 9 for wording and keep theme tags and task IDs out of captain chat unless needed.
@@ -44,10 +45,10 @@ The captain's approval then starts the ordinary path for its kind, with every ga
 ## When the captain answers
 
 Read the persisted proposal before recording the answer and route only the remedy and scope the captain approved.
-Use the `captain-hold-lifecycle` work-release path for approval of a held check or skill task with implementation still owing, then follow ordinary intake and dispatch.
-Carry the release mode explicitly when using keyed answers for that work.
-For a decision-only proposal, record the answer through the normal close path and route approved learnings or skill distillation through their existing owners.
-A rejection closes the proposal.
+Present lesson proposals for an attended decision in chat and keep them out of interactive Bearings cards and keyed settlement.
+Record the captain's actual words with `bin/fm-captain-hold.sh answer`.
+Add `--release` only for approval of a held check or skill task with implementation still owing, then follow ordinary intake and dispatch.
+Use the normal close path for rejection and for a decision-only proposal, routing approved learnings or skill distillation through their existing owners.
 
 ## Before briefing a ship or scout
 

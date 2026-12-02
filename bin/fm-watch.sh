@@ -3610,6 +3610,7 @@ run_check_capture() {
   local pgid rc=0
   fm_check_output_cleanup
   FM_CHECK_RESULT=
+  FM_CHECK_STATUS=
   FM_CHECK_CUT=
   FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
   chmod 0600 "$FM_CHECK_OUTPUT" || { fm_check_output_cleanup; return 1; }
@@ -3632,6 +3633,7 @@ run_check_capture() {
     return 1
   fi
   wait "$FM_ACTIVE_CHECK_PID" 2>/dev/null || rc=$?
+  FM_CHECK_STATUS=$rc
   FM_ACTIVE_CHECK_PID=
   fm_active_check_stop || return 1
   FM_CHECK_RESULT=$(cat "$FM_CHECK_OUTPUT" 2>/dev/null || true)
@@ -5241,35 +5243,41 @@ EOF
     # no-change case (advance the schedule and back off exactly as wake() would,
     # without exiting); the away-mode daemon, when present, owns triage and wants
     # every heartbeat.
-    FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due || exit 1
-    if [ -z "$FM_CHECK_CUT" ] && [[ "$FM_CHECK_RESULT" == "due: "* ]]; then
-      reason="check: lessons ${FM_CHECK_RESULT}"
-      fm_wake_append check lessons "$reason" || exit 1
-      touch "$STATE/.last-heartbeat"
-      wake "$reason"
-    elif afk_present; then
-      fm_wake_append heartbeat heartbeat heartbeat || exit 1
-      touch "$STATE/.last-heartbeat"
-      wake "heartbeat"
-    elif heartbeat_scan_finds_actionable; then
-      # Backstop: a captain-relevant event the per-wake path absorbed by mistake.
-      # Enqueue first, then record every status log surfaced through its end so the
-      # next heartbeat does not re-fire it (enqueue-before-suppress preserved);
-      # this wake sends firstmate to the whole fleet, so every log is read.
-      fm_wake_append heartbeat heartbeat heartbeat || exit 1
-      touch "$STATE/.last-heartbeat"
-      mark_all_captain_relevant_surfaced || true
-      wake "heartbeat" actionable
+    lessons_reason=
+    if FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due; then
+      case "$FM_CHECK_STATUS" in
+        0) lessons_reason="check: lessons $FM_CHECK_RESULT" ;;
+        1) ;;
+        124) lessons_reason="check: lessons scan failed: $FM_CHECK_CUT" ;;
+        *) lessons_reason="check: lessons scan failed (exit $FM_CHECK_STATUS)" ;;
+      esac
     else
-      if ! mark_all_captain_relevant_surfaced; then
-        fm_wake_append heartbeat heartbeat heartbeat || exit 1
-        touch "$STATE/.last-heartbeat"
-        wake "heartbeat"
-      fi
-      touch "$STATE/.last-heartbeat"
-      echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak"
-      triage_log "absorbed heartbeat (no captain-relevant change)"
+      lessons_reason="check: lessons scan failed: could not capture result"
     fi
+    if [ -n "$lessons_reason" ]; then
+      fm_wake_append check lessons "$lessons_reason" || exit 1
+    fi
+
+    heartbeat_reason=
+    heartbeat_cadence=heartbeat
+    if afk_present; then
+      fm_wake_append heartbeat heartbeat heartbeat || exit 1
+      heartbeat_reason=heartbeat
+    elif heartbeat_scan_finds_actionable; then
+      fm_wake_append heartbeat heartbeat heartbeat || exit 1
+      heartbeat_reason=heartbeat
+      heartbeat_cadence=actionable
+      mark_all_captain_relevant_surfaced || true
+    elif ! mark_all_captain_relevant_surfaced; then
+      fm_wake_append heartbeat heartbeat heartbeat || exit 1
+      heartbeat_reason=heartbeat
+    fi
+
+    touch "$STATE/.last-heartbeat"
+    [ -z "$lessons_reason" ] || wake "$lessons_reason"
+    [ -z "$heartbeat_reason" ] || wake "$heartbeat_reason" "$heartbeat_cadence"
+    echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak"
+    triage_log "absorbed heartbeat (no captain-relevant change)"
   fi
 
   # Terminal wait: a bounded native-event wait for push-capable homes (herdr, rex),

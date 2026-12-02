@@ -8,7 +8,7 @@
 #   fm-lessons.sh digest [--new]
 #   fm-lessons.sh tags
 #   fm-lessons.sh due
-#   fm-lessons.sh mark-reviewed <theme:task>...
+#   fm-lessons.sh mark-reviewed <theme:task:digest>...
 #   fm-lessons.sh --help
 #
 # template prints the Lessons block for a worker's own journal.
@@ -16,27 +16,26 @@
 # "- none" or one or more entries in the template format. Each entry starts
 # with "- Went wrong:" and has indented Root cause, Prevention, and Tags
 # fields. Indented text can continue a prose field. HTML comments are ignored.
-# Tags are one to three theme names separated by commas, semicolons, or spaces.
-# Each name is lowercased, runs of non-alphanumeric characters become hyphens,
-# and leading and trailing hyphens are removed. A usable tag has 1-48 characters
-# after normalization.
+# Tags are one to three comma-separated lowercase kebab names, each 1-48
+# characters. Spaces around commas are allowed.
 #
 # Firstmate uses the remaining commands. The journal scan includes tasks with
 # a completed backlog outcome (including archived Done rows, excluding discard).
 # digest ranks explicit tags reported by at least two distinct tasks, by task
 # count, then entry count, then tag. --new keeps themes with unseen evidence,
-# marks each unseen source, and prints its theme:task acknowledgement token.
+# marks each unseen source, and prints its theme:task:digest acknowledgement token.
 # tags prints explicit tags by distinct task count, then tag.
 # due prints a line and returns 0 when there is unseen recurring evidence and
 # the last review was at least seven days ago or never happened. Otherwise a
 # successful scan returns 1 silently.
-# mark-reviewed acknowledges only the exact theme:task tokens supplied. An
+# mark-reviewed acknowledges only the exact theme:task:digest tokens supplied. An
 # unknown pair fails the whole request. Repeating a reviewed pair leaves the
 # review date unchanged.
 #
 # Files: data/<task>/journal.md and data/lessons-reviewed.tsv. The ledger records
-# tab-separated epoch, theme, task rows. The latest recorded epoch is the last
-# review. Acknowledgement does not approve or apply a proposal.
+# tab-separated epoch, theme, task, and parsed lesson SHA-256 rows. The latest
+# recorded epoch is the last review. Acknowledgement does not approve or apply
+# a proposal.
 #
 # Exit codes: 0 success, 1 check failed or not due, 2 usage error,
 # 3 scan or ledger error.
@@ -51,6 +50,7 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 LEDGER="$DATA/lessons-reviewed.tsv"
+TAG_PATTERN="[a-z0-9]+(-[a-z0-9]+)*"
 export LC_ALL=C
 
 usage() {
@@ -94,7 +94,7 @@ Add one entry for each thing that went wrong or cost an extra round.
 When nothing did, replace all entries with the single line "- none".
 Prevention names the cheapest deterministic check or rule that would have
 caught the problem, such as a test, lint rule, script check, or brief requirement.
-Use 1-3 lowercase-kebab theme tags. Validate with bin/fm-lessons.sh check.
+Use 1-3 comma-separated lowercase-kebab theme tags. Validate with bin/fm-lessons.sh check.
 Generalise client and partner names by industry. Exclude customer data, private
 mail, email addresses, phone numbers, personal data, secrets, tokens, keys,
 credentials, env values, account IDs, and client or partner commercial terms.
@@ -112,16 +112,12 @@ PARSE_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function clean(s) { gsub(/\t/, " ", s); return trim(s) }
 function is_placeholder(s) { return (s == "" || s ~ /^<[^>]*>$/) }
-function normalized_tags(s,   count, parts, i, tag, result, seen) {
-  if (is_placeholder(s)) return ""
-  count = (s ~ /[,;]/) ? split(s, parts, /[,;]/) : split(s, parts, /[ \t]+/)
-  if (count > 3) return ""
+function checked_tags(s,   count, parts, i, tag, result, seen) {
+  count = split(s, parts, ",")
+  if (count == 0 || count > 3) return ""
   for (i = 1; i <= count; i++) {
-    if (is_placeholder(trim(parts[i]))) return ""
-    tag = tolower(parts[i])
-    gsub(/[^a-z0-9]+/, "-", tag)
-    gsub(/^-+|-+$/, "", tag)
-    if (length(tag) == 0 || length(tag) > 48) return ""
+    tag = trim(parts[i])
+    if (tag !~ TAG || length(tag) > 48) return ""
     if (!(tag in seen)) result = result (result == "" ? "" : " ") tag
     seen[tag] = 1
   }
@@ -129,13 +125,13 @@ function normalized_tags(s,   count, parts, i, tag, result, seen) {
 }
 function flush(   status, tags) {
   if (!have) return
-  tags = normalized_tags(values["Tags"])
+  tags = checked_tags(values["Tags"])
   if (is_placeholder(values["Went wrong"]) || is_placeholder(values["Root cause"]) ||
       is_placeholder(values["Prevention"])) status = "incomplete"
   else if (tags == "") status = "bad-tags"
   else status = "ok"
   n++
-  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\n", task, n, status, values["Went wrong"], values["Prevention"], tags
+  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", task, n, status, values["Went wrong"], values["Prevention"], tags, values["Root cause"]
   split("", values)
   have = 0; last = ""
 }
@@ -206,10 +202,9 @@ BEGIN {
     close(file)
     flush()
     if (!sections) state = "missing"
-    else if (sections > 1 || (none && (none != 1 || n || extra)) || (n && extra)) state = "invalid"
+    else if (sections > 1 || extra || (none && (none != 1 || n))) state = "invalid"
     else if (none) state = "none"
     else if (n) state = "structured"
-    else if (extra) state = "legacy"
     else state = "empty"
     printf "S\t%s\t%s\n", task, state
   }
@@ -250,14 +245,13 @@ completed_tasks() {
         >> "$rows" || return 1
     fi
   fi
-  awk -F, '
-    /^  [A-Za-z0-9][A-Za-z0-9._-]*,/ {
-      id = substr($1, 3)
-      if (seen[id]++ || $2 != "done") next
-      if ($0 ~ /,(discarded|"?(Deliverable of the finished work: discarded)"?)$/) next
-      if ($0 ~ /[^\\](\\\\)*\\n(Deliverable of the finished work: )?discarded"$/) next
-      print id
-    }
+  perl -MJSON::PP -ne '
+    my ($id, $state, $body) = /^  ([A-Za-z0-9][A-Za-z0-9._-]*),([^,]+),(?:(?:"(?:[^"\\]|\\.)*"|[^,]*),){3}(.*)$/;
+    next unless defined($id);
+    next if $seen{$id}++ || $state ne "done";
+    $body = JSON::PP->new->allow_nonref->decode($body) if $body =~ /^"/;
+    next if $body =~ /^(?:Deliverable of the finished work: )?discarded$/m;
+    print "$id\n";
   ' "$rows" | sort
 }
 
@@ -274,7 +268,17 @@ collect() {
     if [ -f "$file" ]; then files+=("$file"); fi
   done < "$WORK/completed"
   [ "${#files[@]}" -gt 0 ] || return 0
-  awk "$PARSE_AWK" "${files[@]}" > "$WORK/records.tsv" || fail 3 "cannot read lesson journals"
+  awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" "${files[@]}" |
+    perl -MDigest::SHA=sha256_hex -ne '
+      if (/^E\t/) {
+        $entries .= $_;
+        print;
+      } else {
+        chomp;
+        print "$_\t", sha256_hex($entries // ""), "\n";
+        $entries = "";
+      }
+    ' > "$WORK/records.tsv" || fail 3 "cannot read or hash lesson journals"
 }
 
 themes() {
@@ -285,21 +289,21 @@ themes() {
   fi
   awk -F '\t' '
     FILENAME == ARGV[1] {
-      if ($1 ~ /^[1-9][0-9]*$/ && $2 != "-" && $1 + 0 > rev[$2 SUBSEP $3] + 0)
-        rev[$2 SUBSEP $3] = $1
+      if (NF == 4 && $1 ~ /^[1-9][0-9]*$/ && $1 + 0 > rev[$2 SUBSEP $3 SUBSEP $4] + 0)
+        rev[$2 SUBSEP $3 SUBSEP $4] = $1
       next
     }
     $1 == "E" && $4 == "ok" { entries[++n] = $0 }
-    $1 == "S" { usable[$2] = ($3 == "structured") }
+    $1 == "S" && $3 == "structured" { digest[$2] = $4 }
     END {
       for (j = 1; j <= n; j++) {
         split(entries[j], e, "\t")
-        if (!usable[e[2]]) continue
+        if (!(e[2] in digest)) continue
         m = split(e[7], tags, " ")
         for (i = 1; i <= m; i++) {
           th = tags[i]
-          key = th SUBSEP e[2]
-          printf "%s\t%s\t%s\t%s\t%s\n", th, e[2], (key in rev ? rev[key] : 0), e[5], e[6]
+          key = th SUBSEP e[2] SUBSEP digest[e[2]]
+          printf "%s\t%s\t%s\t%s\t%s\t%s\n", th, e[2], (key in rev ? rev[key] : 0), e[5], e[6], digest[e[2]]
         }
       }
     }
@@ -332,19 +336,19 @@ epoch_date() {
 
 last_review() {
   [ -e "$LEDGER" ] || { printf '0\n'; return; }
-  awk -F '\t' '$1 ~ /^[1-9][0-9]*$/ && $1 + 0 > m + 0 { m = $1 } END { print (m == "" ? 0 : m) }' "$LEDGER"
+  awk -F '\t' 'NF == 4 && $1 ~ /^[1-9][0-9]*$/ && $1 + 0 > m + 0 { m = $1 } END { print (m == "" ? 0 : m) }' "$LEDGER"
 }
 
 cmd_check() {
   local file=$1 out
   [ -f "$file" ] || fail 1 "$file: no such journal file"
-  out=$(awk "$PARSE_AWK" "$file") || fail 1 "$file: cannot read journal"
+  out=$(awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" "$file") || fail 1 "$file: cannot read journal"
   printf '%s\n' "$out" | awk -F '\t' -v FILE="$file" '
     function issue(s) { print "fm-lessons: " FILE ": " s; bad++ }
     $1 == "E" {
       entries++
       if ($4 == "incomplete") issue("entry " $3 " needs a real Went wrong, Root cause, and Prevention")
-      if ($4 == "bad-tags") issue("entry " $3 " needs 1-3 usable Tags")
+      if ($4 == "bad-tags") issue("entry " $3 " needs 1-3 comma-separated lowercase-kebab Tags")
     }
     $1 == "S" { state = $3 }
     END {
@@ -373,8 +377,8 @@ cmd_digest() {
       printf "fm-lessons digest: %d %srecurring theme%s (seen in 2+ tasks) from %d lesson entr%s in %d journal%s\n",
         N, (NEW ? "new " : ""), (N == 1 ? "" : "s"), entries + 0, (entries == 1 ? "y" : "ies"),
         journals["structured"] + 0, (journals["structured"] == 1 ? "" : "s")
-      printf "journals: %d structured, %d none, %d legacy unstructured (not clustered), %d without Lessons entries, %d malformed; %d incomplete entr%s skipped\n",
-        journals["structured"], journals["none"], journals["legacy"], journals["missing"] + journals["empty"],
+      printf "journals: %d structured, %d none, %d without Lessons entries, %d malformed; %d incomplete entr%s skipped\n",
+        journals["structured"], journals["none"], journals["missing"] + journals["empty"],
         journals["invalid"], incomplete, (incomplete == 1 ? "y" : "ies")
     }
   ' "$WORK/records.tsv" || fail 3 "cannot summarize lesson journals"
@@ -393,7 +397,7 @@ cmd_digest() {
       new_task = (NEW && $3 + 0 == 0)
       evidence[th] = evidence[th] sprintf("   - %s%s: %s\n     prevention: %s\n",
         $2, (new_task ? " (new)" : ""), short($4), short($5))
-      if (new_task && !shown[key]++) tokens[th] = tokens[th] " " th ":" $2
+      if (new_task && !shown[key]++) tokens[th] = tokens[th] " " th ":" $2 ":" $6
     }
     END {
       for (i = 1; i <= n; i++) {
@@ -428,7 +432,7 @@ cmd_tags() {
 cmd_due() {
   local count last now
   last=$(last_review) || fail 3 "cannot read review date"
-  now=$(now_epoch) || exit $?
+  now=$(now_epoch) || fail 3 "cannot read current time"
   if [ "$last" != 0 ] && [ "$((now - last))" -lt "$((7 * 86400))" ]; then
     return 1
   fi
@@ -449,13 +453,11 @@ cmd_due() {
 
 cmd_mark_reviewed() {
   local pair now counts marked theme_count
+  local token_pattern="^$TAG_PATTERN:[A-Za-z0-9][A-Za-z0-9._-]*:[a-f0-9]{64}$"
   for pair in "$@"; do
-    case "$pair" in
-      *:*:*) usage_error "expected theme:task, got $pair" ;;
-      [a-z0-9]*:[A-Za-z0-9._-]*) ;;
-      *) usage_error "expected theme:task, got $pair" ;;
-    esac
-    case "$pair" in *[!A-Za-z0-9._:-]*) usage_error "expected theme:task, got $pair" ;; esac
+    if ! [[ "$pair" =~ $token_pattern ]]; then
+      usage_error "expected theme:task:digest, got $pair"
+    fi
   done
   make_work
   collect
@@ -467,15 +469,15 @@ cmd_mark_reviewed() {
   themes
   selected 0 > "$WORK/selected" || fail 3 "cannot select lesson themes"
   printf '%s\n' "$@" > "$WORK/requested" || fail 3 "cannot stage requested pairs"
-  now=$(now_epoch) || exit $?
+  now=$(now_epoch) || fail 3 "cannot read current time"
   counts=$(awk -F '\t' -v NOW="$now" -v APPEND="$WORK/append" '
     FILENAME == ARGV[1] { wanted[$1] = 1; next }
     FILENAME == ARGV[2] { recurring[$1] = 1; next }
     $1 in recurring {
-      k = $1 ":" $2
+      k = $1 ":" $2 ":" $6
       if (!(k in wanted) || found[k]++) next
       if ($3 + 0 == 0) {
-        printf "%s\t%s\t%s\n", NOW, $1, $2 > APPEND
+        printf "%s\t%s\t%s\t%s\n", NOW, $1, $2, $6 > APPEND
         marked++
         if (!themes[$1]++) count++
       }
@@ -520,7 +522,7 @@ case "$cmd" in
       *) usage_error "digest accepts only --new" ;;
     esac ;;
   mark-reviewed)
-    [ "$#" -gt 0 ] || usage_error "mark-reviewed needs at least one theme:task pair"
+    [ "$#" -gt 0 ] || usage_error "mark-reviewed needs at least one theme:task:digest token"
     cmd_mark_reviewed "$@" ;;
   *) usage_error "unknown subcommand '$cmd'" ;;
 esac

@@ -1439,6 +1439,8 @@ backlog_refresh_reminder() {
     printf '%s\n' "Backlog: $ID stays open in $backlog_display, still held for the captain with its deliverable recorded. Relay the question; bin/fm-captain-hold.sh owns resolution via answer or the declared PR settlement path (see docs/captain-hold-lifecycle.md)."
   elif [ "$BACKLOG_CLOSED" = 1 ]; then
     printf '%s\n' "Backlog: $ID is closed in $backlog_display. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due."
+  elif [ "$FORCE" = --force ]; then
+    printf '%s\n' "Backlog: $ID was discarded ($BACKLOG_SKIP_REASON). Update $backlog_display - record an exact line 'discarded' in the task body, move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   else
     printf '%s\n' "Backlog: $ID just finished ($BACKLOG_SKIP_REASON). Update $backlog_display - move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   fi

@@ -1394,7 +1394,7 @@ There is no shared learnings file by captain decision.
 Every generated ship and scout brief requires a structured `## Lessons` block in `data/<task-id>/journal.md`, whether or not the vault journal below is on: what went wrong or cost an extra round, its root cause, the cheapest deterministic check that would have prevented it, and theme tags.
 With the vault off, that file holds only the block; with it on, the block is part of the journal template.
 [`bin/fm-lessons.sh`](../bin/fm-lessons.sh) owns the block format, its check, the deterministic clustering of recurring themes, and the gitignored review ledger `data/lessons-reviewed.tsv`, created on the first review.
-The watcher checks for a due review on its heartbeat schedule and sends an actionable lessons wake when evidence is ready.
+On its heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.
 The internal [`lessons-loop` skill](../.agents/skills/lessons-loop/SKILL.md) owns captain approval and the handoff of approved lessons to later briefs.
 A theme recurs when at least two tasks with completed backlog outcomes report the same tag.
 After an acknowledgement, the next automatic review is eligible seven days later if recurring evidence remains unreviewed.
