@@ -113,6 +113,23 @@ valid_prompt() {
   return 0
 }
 
+require_capture_budget() {
+  local LC_ALL=C
+  local minimum=$((256 + ${#SCHEDULE} + ${#PROMPT}))
+  fm_procevent_require_adapter_capture_budget "$minimum"
+}
+
+zone_fingerprint() {
+  local zone=${TZ-/etc/localtime}
+  zone=${zone#:}
+  case "$zone" in
+    /*) ;;
+    '') printf 'UTC\n'; return ;;
+    *) zone="${TZDIR:-/usr/share/zoneinfo}/$zone" ;;
+  esac
+  [ -f "$zone" ] && cksum < "$zone"
+}
+
 valid_epoch() { case "${1-}" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac }
 
 read_baseline() {  # <source-id>
@@ -152,6 +169,7 @@ cmd_arm() {
   shift
   id=$(source_id_for "$name") || exit 1
   parse_spec "$@"
+  require_capture_budget || return 1
   need_python
   now=$(now_epoch)
   valid_epoch "$now" || die "FM_PROCEVENT_CRON_NOW must be whole epoch seconds"
@@ -165,11 +183,12 @@ cmd_arm() {
 }
 
 cmd_poll() {
-  local id=${1-} now last answer kind slot missed wait_for next_slot=0
+  local id=${1-} now last answer kind slot missed wait_for next_slot=0 zone cached_zone=''
   [ -n "$id" ] || usage
   shift
   fm_procevent_source_id_valid "$id" || die "source id is not path-safe: $id"
   parse_spec "$@"
+  require_capture_budget || return 1
   if ! command -v python3 >/dev/null 2>&1; then
     emit_error "$id" "python3 is required for schedule evaluation"
     exit 0
@@ -184,7 +203,8 @@ cmd_poll() {
       emit_error "$id" "FM_PROCEVENT_CRON_NOW must be whole epoch seconds"
       exit 0
     fi
-    if [ "$now" -ge "$next_slot" ]; then
+    zone=$(zone_fingerprint 2>/dev/null) || zone=
+    if [ "$now" -ge "$next_slot" ] || [ -z "$zone" ] || [ "$zone" != "$cached_zone" ]; then
       answer=$(python3 "$HELPER" due "$SCHEDULE" "$last" "$now") || {
         emit_error "$id" "schedule evaluation failed"
         exit 0
@@ -214,10 +234,11 @@ EOF
         ;;
       wait)
         next_slot=$slot
+        cached_zone=$zone
         wait_for=$((slot - now))
         [ "$wait_for" -ge 1 ] || wait_for=1
         [ "$wait_for" -le "$SLEEP_CHUNK" ] || wait_for=$SLEEP_CHUNK
-        sleep "$wait_for"
+        sleep "$wait_for" || return 1
         ;;
       *)
         emit_error "$id" "schedule evaluation failed"

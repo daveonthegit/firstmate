@@ -53,7 +53,7 @@ T0=$(( ($(date +%s) / 86400 - 30) * 86400 ))
 test_arm_validation_and_calendar() {
   local H="$TMP_ROOT/h-calendar" out bad
   new_home "$H"
-  for bad in '@daily' '61 * * * *' '* * *' '0 0 30 2 *' 'every day at noon' '*/0 * * * *' '5-1 * * * *'; do
+  for bad in '@daily' '10/15 * * * *' '61 * * * *' '* * *' '0 0 30 2 *' 'every day at noon' '*/0 * * * *' '5-1 * * * *'; do
     if cron "$H" arm validation --schedule "$bad" --prompt x >/dev/null 2>"$TMP_ROOT/calendar.err"; then
       fail "arm must refuse an invalid schedule: $bad"
     fi
@@ -199,14 +199,92 @@ test_poll_coalesces_and_never_refires() {
 test_poll_error_is_terminal() {
   local H="$TMP_ROOT/h-error" out
   new_home "$H"
-  out=$(cron "$H" poll cron-broken --schedule '99 * * * *' --prompt x)
-  assert_contains "$out" "status: error" "an invalid registered schedule produces an error result"
+  FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm broken --schedule '* * * * *' --prompt x >/dev/null \
+    || fail "could not seed a schedule baseline"
+  out=$(FM_PROCEVENT_CRON_NOW=$((T0 + 60)) cron "$H" poll cron-broken --schedule '99 * * * *' --prompt x)
+  assert_contains "$out" "detail: schedule evaluation failed" "poll refuses an invalid minute even with a valid baseline"
   printf '%s\n' "$out" > "$TMP_ROOT/error.result"
   assert_equals error "$(cron "$H" classify "$TMP_ROOT/error.result")" "classify reports error"
   cron "$H" terminal "$TMP_ROOT/error.result" || fail "an error result must end the source"
   printf 'cron: x\nstatus: whatever\n' > "$TMP_ROOT/unknown.result"
   assert_equals unknown "$(cron "$H" classify "$TMP_ROOT/unknown.result")" "an unrecognized status is unknown"
   pass "an error result is classified and terminal"
+}
+
+test_timezone_change_while_waiting() {
+  local H="$TMP_ROOT/h-zone-change" tools="$TMP_ROOT/zone-tools" active="$TMP_ROOT/active-zone" out
+  new_home "$H"
+  mkdir "$tools"
+  python3 - "$active" <<'PY'
+import struct
+import sys
+
+header = struct.pack(">4sc15x6I", b"TZif", b"\0", 0, 0, 0, 0, 1, 4)
+for suffix, offset in [("", -5 * 3600), (".new", 0)]:
+    with open(sys.argv[1] + suffix, "wb") as zone:
+        zone.write(header + struct.pack(">iBB4s", offset, 0, 0, b"FIX\0"))
+PY
+  cat > "$tools/sleep" <<'SH'
+#!/bin/sh
+mv "$TEST_ACTIVE_ZONE.new" "$TEST_ACTIVE_ZONE"
+SH
+  chmod +x "$tools/sleep"
+  out=$(TZ=":$active" FM_PROCEVENT_CRON_NOW=1704096000 cron "$H" arm zone --schedule '0 9 * * mon' --prompt x) \
+    || fail "arm failed"
+  assert_contains "$out" "2024-01-01T09:00:00-0500" "the initial Monday 09:00 is still in the future"
+  out=$(PATH="$tools:$PATH" TEST_ACTIVE_ZONE="$active" TZ=":$active" FM_PROCEVENT_CRON_NOW=1704103200 \
+    cron "$H" poll cron-zone --schedule '0 9 * * mon' --prompt x) || fail "poll did not pick up the new zone"
+  assert_contains "$out" "2024-01-01T09:00:00+0000 (1704099600)" "the wait honors 09:00 in the new timezone"
+  pass "poll reevaluates a cached fire time when timezone rules change"
+}
+
+test_sweep_preserves_restorable_schedule() {
+  local H="$TMP_ROOT/h-swept" source result
+  new_home "$H"
+  TZ=UTC FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm restored --schedule '* * * * *' --prompt 'Resume after return' >/dev/null \
+    || fail "arm failed"
+  TZ=UTC FM_PROCEVENT_CRON_NOW=$((T0 + 2 * 60)) cron "$H" poll cron-restored \
+    --schedule '* * * * *' --prompt 'Resume after return' >/dev/null || fail "initial poll failed"
+  source="$H/state/procevent/cron-restored.source"
+  cp "$source" "$TMP_ROOT/restored.source" || fail "could not snapshot the registration"
+  chmod 770 "$H/state/cron"
+  pe "$H" sweep-home --preflight >/dev/null || fail "sweep preflight failed"
+  pe "$H" sweep-home >/dev/null || fail "sweep failed"
+  chmod 700 "$H/state/cron"
+  assert_absent "$source" "sweep removes the registration"
+  cp "$TMP_ROOT/restored.source" "$source" || fail "could not restore the registration"
+  TZ=UTC FM_PROCEVENT_CRON_NOW=$((T0 + 5 * 60)) pe "$H" start cron-restored >/dev/null \
+    || fail "the restored schedule failed to run"
+  result=$(first_result "$H" cron-restored) || fail "the restored schedule never produced a result"
+  assert_equals fired "$(pe "$H" classify "$result")" "the restored schedule resumes from its baseline"
+  assert_grep 'missed: 2' "$result" "all three due minutes survived the sweep and restore"
+  cron "$H" retire restored >/dev/null || fail "explicit retirement failed"
+  assert_absent "$H/state/cron/cron-restored.last" "explicit retirement removes the baseline"
+  pass "a reversible home sweep leaves the cron baseline available for rollback"
+}
+
+test_capture_budget_before_baseline_write() {
+  local H="$TMP_ROOT/h-capture-budget" prompt out
+  new_home "$H"
+  prompt=$(printf '%0900d' 0)
+  if FM_PROCEVENT_MAX_OUTPUT_BYTES=1024 cron "$H" arm capped --schedule '* * * * *' --prompt "$prompt" >/dev/null 2>&1; then
+    fail "arm accepted a budget too small for this prompt"
+  fi
+  assert_absent "$H/state/cron/cron-capped.last" "an insufficient budget leaves no new baseline"
+  FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm capped --schedule '* * * * *' --prompt "$prompt" >/dev/null || fail "arm failed"
+  if out=$(FM_PROCEVENT_MAX_OUTPUT_BYTES=100 FM_PROCEVENT_CRON_NOW=$((T0 + 60)) pe "$H" start cron-capped 2>&1); then
+    fail "the runner accepted a 100-byte capture budget"
+  fi
+  assert_contains "$out" "FM_PROCEVENT_MAX_OUTPUT_BYTES" "the runner explains why it did not launch the source"
+  if out=$(FM_PROCEVENT_MAX_OUTPUT_BYTES=1024 FM_PROCEVENT_CRON_NOW=$((T0 + 60)) \
+    cron "$H" poll cron-capped --schedule '* * * * *' --prompt "$prompt" 2>&1); then
+    fail "poll accepted a budget too small for the full prompt"
+  fi
+  assert_contains "$out" "FM_PROCEVENT_MAX_OUTPUT_BYTES" "poll diagnoses the source-specific budget"
+  assert_equals "$T0" "$(cat "$H/state/cron/cron-capped.last")" "an insufficient budget never advances the baseline"
+  out=$(FM_PROCEVENT_CRON_NOW=$((T0 + 60)) cron "$H" poll cron-capped --schedule '* * * * *' --prompt "$prompt")
+  assert_contains "$out" "prompt: $prompt" "a corrected budget captures the entire overdue prompt"
+  pass "the cron budget covers the complete result before committing a slot"
 }
 
 test_runner_end_to_end() {
@@ -234,5 +312,8 @@ fm_test_run \
   test_arm_retire \
   test_poll_coalesces_and_never_refires \
   test_poll_error_is_terminal \
+  test_timezone_change_while_waiting \
+  test_sweep_preserves_restorable_schedule \
+  test_capture_budget_before_baseline_write \
   test_runner_end_to_end
 printf 'all fm-procevent-cron tests passed\n'

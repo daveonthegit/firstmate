@@ -35,6 +35,19 @@ fm_procevent_claim_root() {
   printf '%s\n' "${FM_PROCEVENT_CLAIM_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/firstmate/procevent-claims}"
 }
 
+FM_PROCEVENT_DEFAULT_MAX_OUTPUT_BYTES=1048576
+
+fm_procevent_require_adapter_capture_budget() {
+  local minimum=${1:-0}
+  local limit=${FM_PROCEVENT_MAX_OUTPUT_BYTES:-$FM_PROCEVENT_DEFAULT_MAX_OUTPUT_BYTES}
+  [ "$minimum" -ge 1024 ] || minimum=1024
+  if ! LC_ALL=C awk -v limit="$limit" -v minimum="$minimum" \
+    'BEGIN { exit !(limit ~ /^[0-9]+$/ && limit + 0 >= minimum + 0) }'; then
+    printf 'error: FM_PROCEVENT_MAX_OUTPUT_BYTES must be at least %s bytes for this source\n' "$minimum" >&2
+    return 1
+  fi
+}
+
 fm_procevent_registry_dir() { printf '%s\n' "$1/procevent"; }
 fm_procevent_inbox_dir()    { printf '%s\n' "$1/procevent-inbox"; }
 fm_procevent_capture_reservation_dir() { printf '%s\n' "$1/procevent-capture-reservations"; }

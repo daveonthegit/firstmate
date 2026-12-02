@@ -3611,6 +3611,7 @@ Making any of them a precondition is what leaves a provably dead runner owning i
 
 - Supported secondmate retirement preflights each target home's bounded `sweep-home` command before destructive teardown, snapshots its registrations outside the target, then runs the sweep at that home's final deletion or return boundary.
 - If deletion or return fails, teardown restores those registrations and reconciles them before returning the refusal.
+- A home sweep preserves cron baselines so restored schedules can resume from their last recorded slot.
 - If restoration or rearming also fails, teardown returns a distinct status and reports the retained registration backup path for manual recovery instead of hiding the retired waits.
 - The sweep retires local registrations and machine-wide claims whose recorded state-root identity matches that home's own `state/` directory, never an inherited `FM_STATE_OVERRIDE`, through the same identity-checked, generation-bound retirement path, and leaves foreign-home claims untouched.
 - Teardown refuses with the home, lease, routing evidence, registrations, claims, and runners retained when identity is uncertain, ownership is unreadable or unreleased, or relevant state exists without a sweep-capable child script.
@@ -3720,6 +3721,8 @@ A value this command cannot use is refused by name before anything is launched, 
 **Limit captured output**
 
 `FM_PROCEVENT_MAX_OUTPUT_BYTES` (default 1048576) bounds a single captured result while the source runs; oversized output is drained but truncated with a stderr notice rather than staged or published whole or dropped.
+Cron and webhook sources require at least 1024 bytes before they can run.
+Cron also reserves room for the schedule and prompt, and webhook requests receive 413 if the complete event would exceed the configured limit.
 
 **Durability guarantees and limits**
 

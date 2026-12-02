@@ -14,7 +14,7 @@ local time zone, exactly like a classic crontab):
       print `wait <next-slot>`.
 
 Supported syntax: five fields (minute hour day-of-month month day-of-week),
-each `*`, a number, a range `a-b`, a step `*/n` or `a-b/n` or `a/n`, or a
+each `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a
 comma list of those. Months accept jan-dec and weekdays accept sun-sat; 0 and
 7 are both Sunday. As in Vixie cron, a leading wildcard in either day field
 requires both day fields to match. Otherwise either day field may match.
@@ -80,8 +80,9 @@ def parse_field(text, index):
             if start > end:
                 raise CronError(f"descending range: {base!r}")
         else:
-            start = parse_value(base, low, high, names, offset)
-            end = high if "/" in part else start
+            if "/" in part:
+                raise CronError(f"a step needs a wildcard or range: {part!r}")
+            start = end = parse_value(base, low, high, names, offset)
         values.update(range(start, end + 1, step))
     if index == 4 and 7 in values:
         values.discard(7)

@@ -266,7 +266,7 @@ usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//';
 case "${1-}" in ''|-h|--help|help) usage ;; esac
 
 REG=$(fm_procevent_registry_dir "$STATE")
-MAX_OUTPUT_BYTES=${FM_PROCEVENT_MAX_OUTPUT_BYTES:-1048576}
+MAX_OUTPUT_BYTES=${FM_PROCEVENT_MAX_OUTPUT_BYTES:-$FM_PROCEVENT_DEFAULT_MAX_OUTPUT_BYTES}
 EXTENSION_HOST="$SCRIPT_DIR/fm-extension.mjs"
 EXTENSION_LIFECYCLE_LOCK="$REG/.extension-binding-lifecycle.lock"
 
@@ -540,6 +540,7 @@ cmd_register() {
     case "$arg" in *$'\n'*) die "argv elements cannot contain newlines" ;; esac
   done
   [ -f "$(adapter_script "$adapter")" ] || die "no installed adapter for: $adapter"
+  case "$adapter" in cron|webhook) fm_procevent_require_adapter_capture_budget || return 1 ;; esac
   state_root_bind create || die "cannot safely prepare the process-event state root"
   fm_procevent_source_lock_acquire "$id" || die "cannot lock the source"
   if [[ "$adapter" = cron || "$adapter" = webhook ]] \
@@ -1021,6 +1022,7 @@ cmd_start() {
   local id=${1-} adapter out rc claimed bound_rc published_capture=0 handled_capture=0 self_announcing=0 task_owner='' task_pending
   local extension_owner=0 extension_load_state extension_sequence='' extension_request_id=''
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
+  case "$MAX_OUTPUT_BYTES" in ''|*[!0-9]*) die "FM_PROCEVENT_MAX_OUTPUT_BYTES must be a nonnegative integer" ;; esac
   require_runner_group
   fm_procevent_source_lock_acquire "$id" || die "cannot lock source: $id"
   if [ ! -f "$(source_file "$id")" ] || [ -L "$(source_file "$id")" ]; then
@@ -1082,6 +1084,11 @@ cmd_start() {
       die "extension registration owner is unreadable: $id"
       ;;
   esac
+  if [ "$extension_owner" -eq 0 ] && [[ "$adapter" = cron || "$adapter" = webhook ]] \
+    && ! fm_procevent_require_adapter_capture_budget; then
+    fm_procevent_source_lock_release "$id"
+    return 1
+  fi
   exec 7<"$(source_file "$id")" || {
     fm_procevent_source_lock_release "$id"
     die "cannot retain registration identity: $id"
@@ -1211,7 +1218,6 @@ cmd_start() {
     runner=$(runner_file "$id")
   fi
 
-  case "$MAX_OUTPUT_BYTES" in ''|*[!0-9]*) die "FM_PROCEVENT_MAX_OUTPUT_BYTES must be a nonnegative integer" ;; esac
   if [ "$extension_owner" -eq 1 ]; then
     out=".$id.$CLAIM_TOKEN.output"
   else
@@ -2185,7 +2191,9 @@ cmd_handled() {
   fi
 }
 
-cmd_retire() {
+retire_source() {
+  local mode=$1
+  shift
   local id=${1-} condition=${2-} adapter='' sep='' expected_owner='' owner='' pid='' token='' identity='' stop_state owner_state
   local extension_binding_digest='' round_owner='' baseline=''
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
@@ -2256,7 +2264,7 @@ cmd_retire() {
     fm_procevent_source_lock_release "$id"
     die "source owner cannot be proved after its registration disappeared: $id"
   fi
-  if [[ "$id" = cron-* && -z "$extension_binding_digest" ]] \
+  if [[ "$mode" = explicit && "$id" = cron-* && -z "$extension_binding_digest" ]] \
     && { [ -e "$STATE" ] || [ -L "$STATE" ]; } \
     && ! baseline=$(fm_procevent_cron_baseline_path "$STATE" "$id"); then
     fm_procevent_source_lock_release "$id"
@@ -2294,11 +2302,14 @@ cmd_retire() {
     fm_procevent_source_lock_release "$id"
     die "cannot prove external adapter cleanup; source remains registered: $id"
   fi
+  if ! rm -f -- "$(source_file "$id")"; then
+    fm_procevent_source_lock_release "$id"
+    die "cannot remove the source registration: $id"
+  fi
   if [ -n "$baseline" ] && ! rm -f -- "$baseline"; then
     fm_procevent_source_lock_release "$id"
     die "cannot remove the schedule baseline: $id"
   fi
-  rm -f -- "$(source_file "$id")"
   rm -f -- "$(runner_file "$id")"
   rm -f -- "$(stranded_file "$id")"
   rm -f -- "$(launch_failed_file "$id")"
@@ -2368,7 +2379,7 @@ sweep_source_preflight() {
   fm_procevent_source_lock_release "$id"
 }
 
-sweep_retire_source() {  # <source-id>
+sweep_retire_source() (  # <source-id>
   local id=$1 owner_state expected_owner=''
   if [ -e "$(source_file "$id")" ] || [ -L "$(source_file "$id")" ]; then
     fm_procevent_source_lock_acquire "$id" || return 1
@@ -2382,13 +2393,11 @@ sweep_retire_source() {  # <source-id>
     fm_procevent_source_lock_release "$id"
   fi
   if [ -n "$expected_owner" ]; then
-    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-      "$SCRIPT_DIR/fm-procevent.sh" retire "$id" --if-owner "$expected_owner"
+    retire_source sweep "$id" --if-owner "$expected_owner"
   else
-    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-      "$SCRIPT_DIR/fm-procevent.sh" retire "$id"
+    retire_source sweep "$id"
   fi
-}
+)
 
 cmd_sweep_home() {
   local preflight_only=${1-} path id owner attempted=0 failed=0
@@ -2623,7 +2632,7 @@ case "${1-}" in
   reconcile)          shift; cmd_reconcile "$@" ;;
   classify)           shift; cmd_classify "$@" ;;
   handled)            shift; cmd_handled "$@" ;;
-  retire)             shift; cmd_retire "$@" ;;
+  retire)             shift; retire_source explicit "$@" ;;
   sweep-home)         shift; cmd_sweep_home "$@" ;;
   binding-retirement-preflight) shift; cmd_binding_retirement_preflight "$@" ;;
   extension-retirement) shift; cmd_extension_retirement "$@" ;;

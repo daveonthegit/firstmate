@@ -161,13 +161,14 @@ test_listener_checks() {
   new_home "$H"
   port=$(free_port)
   hook "$H" poll webhook-checks --port "$port" --secret-file "$SECRET" \
-    --filter action=opened --filter lead.tag=hot --filter lead.0=zero > "$TMP_ROOT/listen.out" &
+    --filter action=opened --filter lead.0=zero > "$TMP_ROOT/listen.out" &
   pid=$!
   wait_listening "$port" || fail "the listener never started"
   printf '{"action":"opened","lead":{"tag":"hot","id":7,"0":"zero"}}' > "$TMP_ROOT/body.json"
   printf '{"action":"closed","lead":{"tag":"hot","0":"zero"}}' > "$TMP_ROOT/other.json"
   head -c 65537 /dev/zero | tr '\0' a > "$TMP_ROOT/big.json"
   assert_equals 404 "$(req "$port" POST /other "$TMP_ROOT/body.json" good X-Event-Type=lead)" "a wrong path is refused"
+  assert_equals 404 "$(req "$port" POST // "$TMP_ROOT/body.json" good)" "the original POST target must be exactly /"
   assert_equals 405 "$(req "$port" GET / "$TMP_ROOT/body.json" none)" "a non-POST request is refused"
   assert_equals 413 "$(req "$port" POST / "$TMP_ROOT/big.json" good X-Event-Type=lead)" "an oversized body is refused"
   assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/body.json" none X-Event-Type=lead)" "an unsigned request is refused"
@@ -178,6 +179,11 @@ test_listener_checks() {
     "a non-ASCII signature is rejected"
   printf '{"action":"opened","lead":["zero"]}' > "$TMP_ROOT/array.json"
   assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/array.json" good)" "object filters ignore arrays"
+  local token
+  for token in NaN Infinity -Infinity; do
+    printf '{"action":"opened","lead":{"0":"zero"},"other":%s}' "$token" > "$TMP_ROOT/invalid.json"
+    assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/invalid.json" good)" "a matching body containing $token is invalid JSON"
+  done
   python3 -c 'import sys; n=sys.getrecursionlimit() + 10; print("[" * n + "0" + "]" * n)' > "$TMP_ROOT/deep.json"
   assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/deep.json" good)" "over-deep JSON cannot match a body filter"
   kill -0 "$pid" 2>/dev/null || fail "refused and ignored requests must not end the listener"
@@ -274,6 +280,40 @@ test_live_secret_and_capture_budget() {
   pass "a running listener revalidates the secret and checks the complete capture size"
 }
 
+test_secret_size_and_capture_floor() {
+  local H="$TMP_ROOT/h-secret-size" key="$TMP_ROOT/sized-secret" port pid out
+  new_home "$H"
+  head -c 65537 /dev/zero | tr '\0' k > "$key"
+  chmod 600 "$key"
+  port=$(free_port)
+  if out=$(hook "$H" arm sized --port "$port" --secret-file "$key" 2>&1); then
+    fail "arm must reject a key larger than 65536 bytes"
+  fi
+  assert_contains "$out" "secret file exceeds 65536 bytes" "arm reports the size limit"
+  out=$(hook "$H" poll webhook-sized --port "$port" --secret-file "$key")
+  assert_contains "$out" "status: error" "startup reports an oversized key"
+  assert_contains "$out" "secret file exceeds 65536 bytes" "startup applies the same size limit"
+  if out=$(FM_PROCEVENT_MAX_OUTPUT_BYTES=30 hook "$H" poll webhook-sized --port "$port" --secret-file "$key" 2>&1); then
+    fail "poll must refuse a budget too small for a startup error"
+  fi
+  assert_contains "$out" "FM_PROCEVENT_MAX_OUTPUT_BYTES" "the capture floor is checked before startup"
+  hook "$H" arm sized --port "$port" --secret-file "$SECRET" >/dev/null || fail "arm failed"
+  if out=$(FM_PROCEVENT_MAX_OUTPUT_BYTES=30 pe "$H" start webhook-sized 2>&1); then
+    fail "the runner must refuse a budget too small for a live error"
+  fi
+  assert_contains "$out" "FM_PROCEVENT_MAX_OUTPUT_BYTES" "the runner refuses the low limit before launch"
+  cp "$SECRET" "$TMP_ROOT/sized-live"
+  hook "$H" poll webhook-sized --port "$port" --secret-file "$TMP_ROOT/sized-live" > "$TMP_ROOT/sized.out" &
+  pid=$!
+  wait_listening "$port" || fail "the live listener never started"
+  mv "$key" "$TMP_ROOT/sized-live"
+  printf '{}' > "$TMP_ROOT/sized.json"
+  assert_equals 503 "$(req "$port" POST / "$TMP_ROOT/sized.json" good)" "an oversized replacement key reports a terminal error"
+  wait "$pid" || fail "the listener exits after the secret fails validation"
+  assert_grep "secret file exceeds 65536 bytes" "$TMP_ROOT/sized.out" "live authentication applies the same size limit"
+  pass "webhook checks complete keys and requires room for terminal results"
+}
+
 test_request_deadline() {
   local H="$TMP_ROOT/h-deadline" header_port body_port header_pid body_pid
   new_home "$H"
@@ -294,11 +334,15 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1])), 7) as header:
     with socket.create_connection(("127.0.0.1", int(sys.argv[2])), 7) as body:
         header.sendall(b"POST / HTTP/1.1\r\nHost: ")
         body.sendall(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nx")
+        deadline = time.monotonic() + 13
         time.sleep(6)
         header.sendall(b"local")
         body.sendall(b"x")
-        assert header.recv(1) == b"", "header read exceeded the total request deadline"
-        assert body.recv(1) == b"", "body read exceeded the total request deadline"
+        for connection, part in [(header, "headers"), (body, "body")]:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, f"{part} exceeded the total request deadline"
+            connection.settimeout(remaining)
+            assert connection.recv(1) == b"", f"{part} did not close at the total request deadline"
 PYTHON
   printf '{}' > "$TMP_ROOT/deadline.json"
   assert_equals 202 "$(req "$header_port" POST / "$TMP_ROOT/deadline.json" good)" "the header listener still accepts requests"
@@ -315,10 +359,11 @@ test_runner_end_to_end() {
   hook "$H" arm leads --port "$port" --secret-file "$SECRET" >/dev/null || fail "arm failed"
   pe "$H" reconcile >/dev/null || true
   wait_listening "$port" || fail "the runner never started the listener"
-  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/e2e.json" good)" "the armed listener accepts a signed request"
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/e2e.json" good X-Delivery-Id=ignored)" "the armed listener accepts a signed request"
   wait_for_result "$H" webhook-leads || fail "the runner never captured the webhook event"
   result=$(first_result "$H" webhook-leads)
   assert_grep "status: event" "$result" "the captured result is the event document"
+  assert_equals - "$(sed -n 's/^delivery: //p' "$result")" "an X-Delivery-Id alone does not set generic delivery metadata"
   assert_equals event "$(pe "$H" classify "$result")" "the generic classify routes to the webhook adapter"
   wait_for_wake "$H" "procevent webhook webhook-leads 1" || fail "the event is published as a durable wake"
   assert_present "$H/state/procevent/webhook-leads.source" "an event keeps the webhook registered"
@@ -341,6 +386,7 @@ fm_test_run \
   test_github_scheme_and_utf8_body \
   test_port_in_use_is_terminal_error \
   test_live_secret_and_capture_budget \
+  test_secret_size_and_capture_floor \
   test_request_deadline \
   test_runner_end_to_end
 printf 'all fm-procevent-webhook tests passed\n'

@@ -17,7 +17,8 @@
 #              --port <port>               TCP port, 1024-65535
 #              --secret-file <path>        absolute path to the shared HMAC
 #                                          secret: a regular, non-symlink,
-#                                          non-empty file owned by this user
+#                                          non-empty file of at most 65536
+#                                          bytes owned by this user
 #                                          with mode 600 or stricter. Only the
 #                                          path is stored; the secret is read
 #                                          at startup and before each
@@ -166,6 +167,7 @@ cmd_poll() {
   shift
   fm_procevent_source_id_valid "$id" || die "source id is not path-safe: $id"
   parse_listener "$@"
+  fm_procevent_require_adapter_capture_budget || return 1
   if ! command -v python3 >/dev/null 2>&1; then
     printf 'webhook: %s\nstatus: error\ndetail: python3 is required for the webhook listener\n' "$id"
     exit 0
