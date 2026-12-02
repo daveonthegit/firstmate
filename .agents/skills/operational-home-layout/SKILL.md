@@ -101,7 +101,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
   <id>/journal.md    ship/scout journal written by the worker: always its Lessons block (bin/fm-lessons.sh owns the format), plus the opt-in narrative for bin/fm-vault.sh when the vault is on
   <id>/status.log <id>/status.<N>.log <id>/children/<child>/...  optional teardown archives; see docs/architecture.md "Task status archives"
-  lessons-reviewed.tsv  review ledger of lesson themes firstmate has already proposed or dismissed, created on the first review; bin/fm-lessons.sh owns the format
+  lessons-reviewed.tsv  review ledger of acknowledged lesson theme-task pairs, created on the first review; bin/fm-lessons.sh owns the format
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception

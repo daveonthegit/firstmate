@@ -5241,7 +5241,13 @@ EOF
     # no-change case (advance the schedule and back off exactly as wake() would,
     # without exiting); the away-mode daemon, when present, owns triage and wants
     # every heartbeat.
-    if afk_present; then
+    FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due || exit 1
+    if [ -z "$FM_CHECK_CUT" ] && [[ "$FM_CHECK_RESULT" == "due: "* ]]; then
+      reason="check: lessons ${FM_CHECK_RESULT}"
+      fm_wake_append check lessons "$reason" || exit 1
+      touch "$STATE/.last-heartbeat"
+      wake "$reason"
+    elif afk_present; then
       fm_wake_append heartbeat heartbeat heartbeat || exit 1
       touch "$STATE/.last-heartbeat"
       wake "heartbeat"

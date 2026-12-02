@@ -199,7 +199,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-install-gh-shim.sh`  | Install, inspect, or remove only the Firstmate-owned gh wrapper |
 | `fm-endpoint-rebind.sh`  | Prove or release a legacy Herdr task endpoint from its recorded live identity |
 | `fm-vault.sh`            | Export opt-in work journals and recorded captain decisions under the vault's Journal/ folder |
-| `fm-lessons.sh`          | Own the task journal Lessons block and its check, cluster recurring mistakes across finished tasks into a ranked digest, and track which themes were reviewed |
+| `fm-lessons.sh`          | Own the task journal Lessons block and its check, cluster recurring mistakes across finished tasks into a ranked digest, and record the exact theme-task pairs reviewed |
 | `fm-teardown.sh`         | Fail-closed teardown: return landed ship worktrees, require completed scout deliverables, retire secondmate homes |
 | `fm-harness.sh`          | Detect the running harness, resolve crew or secondmate harness, model, and effort, and validate the native-only `ultra` effort |
 | `fm-lock.sh`             | Per-home firstmate session lock                                                      |

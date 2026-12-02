@@ -2,7 +2,7 @@
 name: lessons-loop
 description: >-
   Turn mistakes that recur across finished tasks into captain-approved checks, skills, or learnings.
-  Load when `bin/fm-lessons.sh due` prints a due line on a heartbeat, when the captain asks what the fleet keeps getting wrong or to review lessons, and when the captain answers a lesson-theme proposal.
+  Load on a `check: lessons due:` wake, when the captain asks what the fleet keeps getting wrong or to review lessons, when the captain answers a lesson proposal, and when filling a ship or scout brief.
 user-invocable: false
 metadata:
   internal: true
@@ -23,27 +23,38 @@ The captain's approval then starts the ordinary path for its kind, with every ga
 ## Review pass
 
 1. Run `bin/fm-lessons.sh digest --new` and read every theme it prints, including each source's prevention text.
-   A theme marked with a last-review date recurred after an earlier decision, so treat it as evidence the earlier remedy did not hold.
-2. Discard noise before proposing anything: a keyword-only group that is not one real mistake, or a theme already enforced by a check that the evidence shows is now passing.
-   Read a source journal when the one-line digest is not enough to judge.
+   The date records acknowledgement of evidence.
+   Before calling a remedy ineffective, verify it was approved and enforced for the new source tasks when they ran.
+2. Read source journals when the digest is insufficient and discard themes whose evidence does not establish a recurring mistake.
 3. For each remaining theme, choose the cheapest remedy that would have prevented every listed source:
    - **Check task** - when a deterministic check (a test, lint rule, script guard, CI step, or a runnable brief gate where the home supports one) can catch it; propose a ship task in the project the sources share, or in this repository when the mistake is firstmate's own process.
    - **Skill** - when the fix is a repeatable multi-step procedure rather than a single check; propose it through the approval-gated skill-distillation flow when this home has one, otherwise as a ship task that adds the skill.
    - **Learning** - when it is a fleet-local operational fact firstmate itself must remember; propose the `data/learnings.md` entry text, written under the `stow` skill's curation contract once approved.
    Prefer a check over a skill and a skill over a learning, because a check enforces itself while a learning depends on someone reading it.
-4. File each proposal as its own backlog task with id `lesson-<theme>` and hold it for the captain through `bin/fm-captain-hold.sh hold`, with the reason naming the remedy kind and the evidence count.
-   If that task already exists and is still held, update its note with the new evidence instead; if it was finished, reopen it with the new evidence and hold it again.
-5. Run `bin/fm-lessons.sh mark-reviewed <theme>...` for the themes you proposed or deliberately discarded, so they resurface only when a new task reports them again.
-   Discarded themes are still marked, and your captain message says why each was discarded.
-6. Send the captain one batched message: each proposed theme in plain language, how many tasks hit it, the proposed remedy and its kind, and a recommendation; ask for a decision per theme.
-   Follow AGENTS.md section 9 for wording; theme tags and task ids stay out of captain chat unless the captain needs them.
+4. For each proposed theme, use `captain-hold-lifecycle` to file a captain-held backlog task.
+   Before presenting it, persist the exact remedy, remedy kind, project scope, and source task references in its task body.
+   If a proposal is still held, add the new references to its note and preserve the proposal awaiting approval.
+   If an approved fix is queued or in flight, attach the evidence to that work item's note and skip making a new proposal.
+   After a rejected or closed proposal, create a new task ID for a recurrence that needs a fresh decision.
+5. Run `bin/fm-lessons.sh mark-reviewed <theme:task>...` with the exact review pairs printed for evidence you considered and either proposed, attached, or deliberately discarded.
+   In the captain message, say why you discarded each discarded theme.
+6. Send the captain one batched message with the mistake in plain language, task count, exact proposed remedy, and recommendation for each decision.
+   Follow AGENTS.md section 9 for wording and keep theme tags and task IDs out of captain chat unless needed.
 
 ## When the captain answers
 
-Record the answer through `captain-hold-lifecycle` first.
-Then route an approved proposal through its normal path: a check or skill task goes through ordinary intake and dispatch, and a learning is written with inspect-then-update.
-Until an approved check is enforced, carry its rule into the `## Firstmate spec` of every brief it applies to, so new work reads the lesson before it starts.
-A rejected proposal is finished; its theme stays marked reviewed and returns only with new evidence.
+Read the persisted proposal before recording the answer and route only the remedy and scope the captain approved.
+Use the `captain-hold-lifecycle` work-release path for approval of a held check or skill task with implementation still owing, then follow ordinary intake and dispatch.
+Carry the release mode explicitly when using keyed answers for that work.
+For a decision-only proposal, record the answer through the normal close path and route approved learnings or skill distillation through their existing owners.
+A rejection closes the proposal.
+
+## Before briefing a ship or scout
+
+Put a short list of applicable, already-approved lessons or checks for the same project in the brief's `## Firstmate spec` so the worker can apply them from the start.
+The worker uses only its own journal and the `template` and `check` commands.
+Firstmate can use fleet recall to find evidence when available and carry approved checks into the project's completion gates.
+Use review-convergence findings as lesson evidence when workers record them in completed journals.
 
 ## Off-cadence requests
 

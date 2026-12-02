@@ -728,7 +728,9 @@ Before your first \`done:\` line, record what this task taught firstmate as a \`
 When this brief has a Work journal section, the block is that file's \`## Lessons\` section; otherwise the file holds only this block.
 Run \`$(shell_quote "$FM_ROOT/bin/fm-lessons.sh") check $(shell_quote "$LESSONS_JOURNAL")\` and correct the block until it passes.
 If a later stage, such as a validation fix round, costs another round, add an entry for it before your next \`done:\` line.
-Firstmate clusters these blocks across tasks and proposes a check for any mistake that recurs.
+Generalise client and partner names by industry.
+Exclude customer data, private mail, email addresses, phone numbers, personal data, secrets, tokens, keys, credentials, env values, account IDs, and client or partner commercial terms.
+Apply any approved lessons listed in the Firstmate spec when you start, and use only this task's journal for lesson capture.
 EOF
 LESSONS_SECTION=${LESSONS_SECTION%$'\n'}
 SHIP_JOURNAL_SECTION="$SHIP_JOURNAL_SECTION$LESSONS_SECTION"$'\n'

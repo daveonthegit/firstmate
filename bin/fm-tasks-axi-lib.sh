@@ -238,6 +238,45 @@ fm_tasks_axi_backend() {  # <tasks-axi-working-directory>
   fm_tasks_axi_backend_resolve "$1"
 }
 
+fm_tasks_axi_toml_section_entries() {
+  [ -f "$1" ] || return 0
+  LC_ALL=C awk -v section="[$2]" -v keys="^($3)[[:space:]]*=" '
+    function trim(v) { sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); return v }
+    function toml_uncomment(v, i, c, quote, escaped) {
+      quote = ""; escaped = 0
+      for (i = 1; i <= length(v); i++) {
+        c = substr(v, i, 1)
+        if (escaped) { escaped = 0; continue }
+        if (quote == "\"" && c == "\\") { escaped = 1; continue }
+        if (quote != "") {
+          if (c == quote) quote = ""
+        } else if (c == "\"" || c == "'\''") {
+          quote = c
+        } else if (c == "#") {
+          return substr(v, 1, i - 1)
+        }
+      }
+      return v
+    }
+    BEGIN { insection = 0 }
+    {
+      line = $0
+      if (section == "[markdown]") line = toml_uncomment(line)
+      else sub(/[[:space:]]*#.*/, "", line)
+      line = trim(line)
+      if (line ~ /^\[[^]]+\]$/) { insection = (line == section); next }
+      if (!insection) next
+      if (line ~ keys) {
+        key = line
+        sub(/[[:space:]]*=.*/, "", key)
+        sub(/^[^=]*=[[:space:]]*/, "", line)
+        gsub(/^"|"$/, "", line); gsub(/^'\''|'\''$/, "", line)
+        printf "%s %s\n", key, line
+      }
+    }
+  ' "$1"
+}
+
 fm_backlog_backend_value() {
   local config_dir=$1 backend_file value
   backend_file="$config_dir/backlog-backend"
