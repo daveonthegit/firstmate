@@ -493,7 +493,7 @@ test_vault_classifies_work_narrative() {
 }
 
 test_lessons_wake_preserves_fleet_heartbeat() {
-  local state out pid posture now expected sig sequence generation
+  local state out pid posture now expected sig sequence generation i out_pairs a_pair b_pair
   for posture in quiet attended away failure; do
     new_home "wake-$posture"
     make_case "wake-$posture" >/dev/null
@@ -551,14 +551,39 @@ test_lessons_wake_preserves_fleet_heartbeat() {
       FM_HOME="$HOME_DIR" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$sequence" --recovery-generation "$generation" \
         >/dev/null || fail "could not acknowledge the first lesson wake"
       [ ! -s "$state/.wake-queue" ] || fail "the acknowledged queue is not empty"
-      : > "$state/.wake-queue.seq"
       set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
       PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
         FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
       pid=$!
-      wait_for_exit "$pid" 100 || fail "the watcher did not surface lessons after queue recovery"
-      assert_equals 1 "$(cat "$state/.wake-queue.seq")" "the queue reused its sequence range"
-      assert_equals "$expected" "$(cat "$out")" "a new lesson wake surfaces after sequence reset"
+      i=0
+      while [ "$(cat "$state/.heartbeat-streak" 2>/dev/null || echo 0)" -lt 2 ] && [ "$i" -lt 100 ]; do
+        is_live_non_zombie "$pid" || break
+        sleep 0.1
+        i=$((i + 1))
+      done
+      is_live_non_zombie "$pid" || fail "a persisting due review woke Firstmate again: $(cat "$out")"
+      [ "$(cat "$state/.heartbeat-streak")" -ge 2 ] || fail "idle backoff did not grow while the review stayed due"
+      [ ! -s "$out" ] || fail "a persisting due review surfaced again: $(cat "$out")"
+      ! awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' "$state/.wake-queue" 2>/dev/null \
+        || fail "a persisting due review queued another lesson wake"
+
+      out_pairs=$(FM_LESSONS_NOW=$T0 lessons digest --new | sed -n 's/^   Review pairs: //p')
+      read -r a_pair b_pair <<< "$out_pairs"
+      FM_LESSONS_NOW=$((T0 - 7 * DAY)) lessons mark-reviewed "$a_pair" "$b_pair" >/dev/null \
+        || fail "could not acknowledge the first episode"
+      i=0
+      while [ -e "$state/.seen-lessons-wake" ] && [ "$i" -lt 100 ]; do
+        sleep 0.1
+        i=$((i + 1))
+      done
+      assert_absent "$state/.seen-lessons-wake" "a cleared review ends the lesson wake episode"
+      journal c "$(entry 'fixture drifted' 'no refresh' 'regenerate fixtures' 'fixtures')"
+      journal d "$(entry 'fixture drifted' 'no refresh' 'regenerate fixtures' 'fixtures')"
+      finish c --note 'local main'
+      finish d --note 'local main'
+      wait_for_exit "$pid" 300 || fail "a recurring review in a new episode did not surface"
+      assert_contains "$(cat "$out")" "check: lessons due: 1 recurring lesson theme with unreviewed evidence; last review" \
+        "a new lesson episode surfaces again"
     fi
   done
   pass "due lessons and scan errors surface alongside eligible heartbeat wakes"

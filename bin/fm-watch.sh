@@ -3547,7 +3547,7 @@ lessons_surface_queued() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   last=$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)
   IFS=$'\t' read -r key reason < <(awk -F '\t' -v last="$last" '
-    $3 == "check" && $4 ~ /^lessons:[a-f0-9]+$/ { row = $0 }
+    $3 == "check" && $4 ~ /^lessons:(review-due|scan-failed)$/ { row = $0 }
     END {
       if (row == "") exit
       split(row, fields, "\t")
@@ -5267,20 +5267,20 @@ EOF
     # without exiting); the away-mode daemon, when present, owns triage and wants
     # every heartbeat.
     lessons_reason=
+    lessons_key=lessons:scan-failed
     if FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due; then
       case "$FM_CHECK_STATUS" in
-        0) lessons_reason="check: lessons $FM_CHECK_RESULT" ;;
-        1) ;;
+        0) lessons_reason="check: lessons $FM_CHECK_RESULT"; lessons_key=lessons:review-due ;;
+        1) rm -f "$STATE/.seen-lessons-wake" ;;
         124) lessons_reason="check: lessons scan failed: $FM_CHECK_CUT" ;;
         *) lessons_reason="check: lessons scan failed (exit $FM_CHECK_STATUS)" ;;
       esac
     else
       lessons_reason="check: lessons scan failed: could not capture result"
     fi
-    if [ -n "$lessons_reason" ]; then
-      lessons_delivery=$(LC_ALL=C od -An -v -tx1 -N 16 /dev/urandom | tr -d ' \n')
-      [ "${#lessons_delivery}" -eq 32 ] || exit 1
-      fm_wake_append check "lessons:$lessons_delivery" "$lessons_reason" || exit 1
+    if [ -n "$lessons_reason" ] && [ "$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)" != "$lessons_key" ] \
+      && ! printf '%s\n' "$(fm_wake_queued_keys check)" | grep -Fqx "$lessons_key"; then
+      fm_wake_append check "$lessons_key" "$lessons_reason" || exit 1
     fi
 
     heartbeat_reason=
