@@ -6,7 +6,7 @@
 #   fm-recall.sh --help
 #
 # query incrementally updates the private SQLite FTS5 index at
-#   state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
+#   $FM_HOME/state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
 #     <absolute-path>:<line>  [<kind>]
 #         <snippet with matched terms in [brackets]>
 #   The locator line ends with the section heading or task title when available.
@@ -17,7 +17,7 @@
 #   Every word must match in the same indexed chunk (Porter-stemmed, case-insensitive).
 #   Punctuation separates words. FTS5 operators are treated as plain text.
 #
-# Indexed sources, all under this home's data directory unless noted:
+# Indexed sources under the selected data directory unless noted:
 #   <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
 #   learnings.md, captain.md, captain-shared.md         kinds learnings, captain
 #   memory-archive.md (the stow cold tier)              kind memory-archive
@@ -41,8 +41,11 @@
 # Requires Python 3.11+ with SQLite FTS5, plus tasks-axi for a Beads backlog.
 # No network or model calls from recall.
 #
-# Environment: FM_HOME selects the home. A valid FM_DATA_OVERRIDE selects its
-# data directory. Otherwise recall uses FM_HOME/data.
+# Environment: FM_HOME selects the home for the index and vault configuration.
+# FM_DATA_OVERRIDE can select a relocated data directory, including a directly
+# named external directory. Relative overrides start at the caller's working
+# directory. An override under the resolved home path must stay within that
+# home after symlink resolution. Unset or rejected overrides use FM_HOME/data.
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
