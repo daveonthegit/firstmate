@@ -1391,25 +1391,27 @@ There is no shared learnings file by captain decision.
 
 ## Lessons loop
 
-Every generated ship and scout brief requires a structured `## Lessons` block in `data/<task-id>/journal.md`, whether or not the vault journal below is on: what went wrong or cost an extra round, its root cause, the cheapest deterministic check that would have prevented it, and one canonical theme tag per entry.
-With the vault off, that file holds only the block; with it on, the block is part of the journal template.
-[`bin/fm-lessons.sh`](../bin/fm-lessons.sh) owns the block format, its check, the deterministic clustering of recurring themes, and the gitignored review ledger `data/lessons-reviewed.tsv`, created on the first review.
-On its heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.
-The internal [`lessons-loop` skill](../.agents/skills/lessons-loop/SKILL.md) owns captain approval and the handoff of approved lessons to later briefs.
-A theme recurs when at least two tasks with completed, undiscarded backlog outcomes report the same tag.
-After an acknowledgement, the next automatic review is eligible seven days later if recurring evidence remains unreviewed.
+Every generated ship and scout brief requires a structured `## Lessons` block in the task journal, including in homes that keep vault export off.
+On the heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.
+You can also ask Firstmate to review lessons or tell you what keeps going wrong at any time.
+Firstmate proposes checks, skills, or operational learnings for your approval and carries applicable approvals into later briefs.
+Proposals that release work on approval and close it on rejection require an attended decision.
+The internal [`lessons-loop` skill](../.agents/skills/lessons-loop/SKILL.md) owns the review and approval procedure.
+See [`bin/fm-lessons.sh`](../bin/fm-lessons.sh) for the journal format, which completed tasks count, and the automatic review cadence.
 
 ## Obsidian vault journal (config/obsidian-vault / config/obsidian-vault-git)
 
 The optional local, gitignored `config/obsidian-vault` exports finished ship and scout work into the captain's existing vault: task notes, dated captain decisions, and linked project, month, skill, and investigation indexes.
 Its first non-comment line names an existing absolute vault directory (`~` expands); absent, empty, or `off` keeps exports silent and disabled.
 Firstmate writes only under `Journal/`, leaving the rest of the vault untouched.
-After successful cleanup, teardown exports the journal; generated ship and scout briefs request `data/<task-id>/journal.md` using the template from [`bin/fm-vault.sh`](../bin/fm-vault.sh).
+After successful cleanup, teardown exports the journal.
+When vault export is enabled for the brief, it requests a work narrative in the same file as the [Lessons block](#lessons-loop).
 A vault error never changes cleanup's outcome.
 
 Vault git is untouched unless `config/obsidian-vault-git` selects `commit` (only `Journal/`) or `push` (also a plain push); export never pulls, rebases, stashes, or forces.
 Neither file is inherited by secondmates: each home opts in independently.
-The script header owns layout, redaction, confinement, and exit mechanics; [`firstmate-vault`](../.agents/skills/firstmate-vault/SKILL.md) owns when Firstmate reads or writes the archive.
+The [`bin/fm-vault.sh` header](../bin/fm-vault.sh) owns the narrative template, layout, redaction, confinement, and exit mechanics.
+[`firstmate-vault`](../.agents/skills/firstmate-vault/SKILL.md) owns when Firstmate reads or writes the archive.
 
 ## External memory tiers (Memory layering section)
 

@@ -62,6 +62,7 @@
 # cannot be steered (its host unreachable included) is never requested.
 # A placed worker is steered through its host (bin/fm-send.sh) and told to
 # write its notes, and a scout its report, in its own home on that host.
+# The notes carry a copy of the worker's lessons for the continuation journal.
 # FINISH, once that line is in the status log after the request, requires
 # nonempty worker notes for ships and scouts, and verifies a ship's copy is clean at <head> on its recorded branch and that <remote> has
 # the branch at <head> with its remote-tracking ref containing it (the commits
@@ -73,7 +74,9 @@
 #      branch, upstream consent, Herdr contract, and journal section;
 #   3. files the continuation backlog item, queued, with the old item's title,
 #      kind, and repo;
-#   4. cleans up the old task with bin/fm-teardown.sh, which closes its item;
+#   4. cleans up the old task with bin/fm-teardown.sh --lessons-discarded,
+#      which closes its item and excludes the predecessor from lesson review
+#      so its copied entries are counted only under the continuation;
 #   5. notes "continued as <new-id> on <target>" on that closed item;
 #   6. spawns <new-id> with --continue-from and the old task's mode, yolo
 #      posture, branch prefix, base branch, and upstream consent.

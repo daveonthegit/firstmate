@@ -246,6 +246,9 @@
 #   checks and closes the scout as discarded with no report recorded, and
 #   discards secondmate child work for kind=secondmate. Only use it when the
 #   captain has explicitly said to discard the work.
+#   --lessons-discarded excludes the retired attempt from lesson review while
+#   preserving its journal. Successful handoff retirement passes this flag.
+#   --force also marks the attempt as discarded for lesson review.
 #   --legacy-record accepts a task record that predates the spawn_gen field:
 #   teardown then proceeds only when the recorded endpoint is confirmed dead or
 #   agent-less (bin/fm-backend.sh's recovery-grade classifier), and without

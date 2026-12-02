@@ -52,8 +52,9 @@
 #   and `<!-- fm-journal:end generated -->` is replaced. A task note whose
 #   frontmatter says `review: captain-reviewed` is never rewritten.
 # - An unchanged note is not rewritten, so reruns are idempotent.
-# - frontmatter `narrative:` is captured, incomplete (template placeholders
-#   remain), or missing.
+# - Frontmatter `narrative:` is captured, incomplete (template placeholders
+#   remain), or missing. A lessons-only journal still exports its Lessons
+#   block and is marked as missing a work narrative.
 # - Free text taken from records or narratives passes a redaction filter for
 #   email addresses, phone numbers, token and key shapes, PEM blocks, JWTs, and
 #   long opaque ids before it reaches the vault. Notes are written `review: draft`.

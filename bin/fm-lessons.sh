@@ -17,8 +17,10 @@
 # fields. Indented text can continue a prose field. HTML comments are ignored.
 # The Tags field holds one lowercase kebab name of 1-48 characters.
 #
-# Firstmate uses the remaining commands. The journal scan includes tasks with
-# a completed backlog outcome (including archived Done rows, excluding discard).
+# Firstmate uses the remaining commands. The scan includes Done backlog rows,
+# including the configured markdown archive, for tasks without a live record
+# or a discard marker. Eligible journals must resolve inside the home's data
+# directory.
 # digest ranks explicit tags reported by at least two distinct tasks, by task
 # count, then entry count, then tag. --new keeps themes with unseen evidence,
 # marks each unseen source, and prints its theme:task:digest acknowledgement token.
@@ -37,8 +39,9 @@
 # Exit codes: 0 success, 1 check failed or not due, 2 usage error,
 # 3 scan or ledger error.
 #
-# Environment: FM_HOME and FM_DATA_OVERRIDE select the home; FM_LESSONS_NOW
-# pins the current epoch for tests.
+# Environment: FM_HOME selects the home; FM_DATA_OVERRIDE and FM_STATE_OVERRIDE
+# override its data and state directories. FM_LESSONS_NOW pins the current
+# epoch for tests.
 set -u
 set -o pipefail
 
