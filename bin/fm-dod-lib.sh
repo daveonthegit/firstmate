@@ -544,18 +544,18 @@ EOF
 }
 
 # The review-convergence rule every no-mistakes worker follows, written once and
-# rendered by fm_nm_driving_block into every no-mistakes variant. Writer and
-# reviewer agents can trade rounds indefinitely; capping fix rounds, judging
-# re-review by the new diff, and never re-deciding a settled finding is what
-# makes a run converge. The cap narrows only which ordinary findings get fixed:
-# the ask-user rule above still governs every round.
+# rendered by fm_nm_driving_block into every no-mistakes variant.
 fm_nm_review_convergence_rule() {
   cat <<'EOF'
 - Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
   Apply this cap only to the Review step. Follow the active gate help for every other step.
-  When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round and avoid reselecting resolved defects. The gate's reviewer determines its own intake scope.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
   A materially new failure remains eligible for a fix even when its bug class was flagged before.
-  Use recorded finding content from `no-mistakes axi rounds --step review` to account for current gate IDs. A prior fix selection records a decision to repair the defect. Use the active Review result to determine whether it was resolved.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
   Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
   A new defect that reuses an old ID still needs a disposition.
   After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.

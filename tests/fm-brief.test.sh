@@ -484,9 +484,6 @@ test_pr_based_dod_requires_non_draft() {
   pass "fm-brief.sh: PR-based done requires a non-draft PR; a deliberate draft declares a wait"
 }
 
-# Every no-mistakes ship converges: a run caps its fix rounds, judges re-review
-# by the new diff, never re-decides a settled finding, and keeps ask-user
-# findings escalated at every round. Paths with no pipeline carry no such rule.
 test_no_mistakes_dod_caps_review_rounds() {
   local home mode pr id brief
   home="$TMP_ROOT/convergence-home"
@@ -496,10 +493,10 @@ test_no_mistakes_dod_caps_review_rounds() {
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes --pr "$pr" >/dev/null 2>&1
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
-    assert_grep "When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round" "$brief" \
-      "no-mistakes pr=$pr: the worker must scope its dispositions to the new diff"
-    assert_grep "avoid reselecting resolved defects" "$brief" \
-      "no-mistakes pr=$pr: the worker must avoid repeating a resolved finding"
+    assert_no_grep 'assess the new diff since the previous round' "$brief" \
+      "no-mistakes pr=$pr: the brief must not require a patch the worker cannot access"
+    assert_grep 'Preserve settled Review dispositions and avoid reselecting resolved defects' "$brief" \
+      "no-mistakes pr=$pr: the worker must preserve settled dispositions"
     assert_grep 'for the Review step as one fix round, using the recorded Review decisions and excluding refused responses' "$brief" \
       "no-mistakes pr=$pr: refused responses and responses to other steps cannot consume a Review fix round"
     assert_grep 'Apply this cap only to the Review step. Follow the active gate help for every other step.' "$brief" \
@@ -516,7 +513,11 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_grep 'Any validation override requires separate authorization' "$brief" \
       "no-mistakes pr=$pr: a failing validation verdict cannot be overridden by the cap"
     # shellcheck disable=SC2016
-    assert_grep 'Use recorded finding content from `no-mistakes axi rounds --step review` to account for current gate IDs' "$brief" \
+    assert_grep 'Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it' "$brief" \
+      "no-mistakes pr=$pr: the history command is optional at the supported version floor"
+    assert_grep "Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses" "$brief" \
+      "no-mistakes pr=$pr: a worker on v1.46.0 must have a history path without the rounds command"
+    assert_grep 'Match prior dispositions by finding content to account for current gate IDs' "$brief" \
       "no-mistakes pr=$pr: the gate history contract matches content across rounds"
     assert_grep 'A new defect that reuses an old ID still needs a disposition' "$brief" \
       "no-mistakes pr=$pr: a new defect must not be omitted just because its ID was used before"
