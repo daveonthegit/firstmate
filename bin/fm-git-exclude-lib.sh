@@ -12,6 +12,8 @@ fm_git_exclude_file() {
   esac
 }
 
+# Publish the prepared owner directory directly on Git Bash, where ln -s can
+# create a copy instead of the symlink that the ordinary lock verifies.
 fm_git_exclude_directory_lock() {
   local lock=$1 seconds=$2 owner deadline
   deadline=$((SECONDS + seconds))

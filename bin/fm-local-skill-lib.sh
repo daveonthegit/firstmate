@@ -4,9 +4,9 @@
 # Sourced by bin/fm-skill-distill.sh and bin/fm-skill-curator.sh; not run
 # directly. A local skill is a directory under <home_root>/.agents/skills/
 # that holds a SKILL.md, has nothing in the home clone's git index, and is
-# ignored through that clone's repository-local exclude file (the destination
-# the stow skill's offload flow defines). home_root is $FM_HOME when set and
-# otherwise the Firstmate code root.
+# ignored by Git. Installation adds a rule to the clone's repository-local
+# exclude file and verifies Git's effective ignore before publishing.
+# home_root is $FM_HOME when set and otherwise the Firstmate code root.
 #
 # Private records (relative to the home, outside synced data/):
 #   state/local-skills/drafts/<name>/  SKILL.md and its task provenance (source)

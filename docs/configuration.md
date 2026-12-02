@@ -122,6 +122,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 Installed local skills live under `.agents/skills/` in the active home clone and use that clone's repository-local Git exclusions.
 Installed skills and the records under `state/local-skills/` stay outside `data/` records sync.
+See the [distillation](../bin/fm-skill-distill.sh) and [curation](../bin/fm-skill-curator.sh) command references to manage the library.
 
 `projects/` holds local project clones.
 Firstmate reads these clones, but changes them only through the narrow guarded and concrete captain-approved exceptions in `AGENTS.md`.
