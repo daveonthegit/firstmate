@@ -601,7 +601,7 @@ resolution_block() {  # <mode>
   case "$1" in
     reconciled|forge-closed|forge-released) label='Reconciliation evidence:' ;;
   esac
-  printf 'Resolution recorded by fm-captain-hold.\nResolution settlement: pending\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
+  printf 'Resolution recorded by fm-captain-hold.\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
     "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
   [ -f "$CONFIG/hold-answer-words" ] || return 0
   case "$1" in
@@ -672,47 +672,8 @@ CAPTAIN_MIGRATION_SCAN_LOADED=0
 CAPTAIN_MIGRATION_SCAN_JSON=
 NL_SEP=$'\n'
 
-captain_toml_section_entries() {
-  [ -f "$1" ] || return 0
-  LC_ALL=C awk -v section="[$2]" -v keys="^($3)[[:space:]]*=" '
-    function trim(v) { sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); return v }
-    function archive_uncomment(v, i, c, quote, escaped) {
-      quote = ""; escaped = 0
-      for (i = 1; i <= length(v); i++) {
-        c = substr(v, i, 1)
-        if (escaped) { escaped = 0; continue }
-        if (quote == "\"" && c == "\\") { escaped = 1; continue }
-        if (quote != "") {
-          if (c == quote) quote = ""
-        } else if (c == "\"" || c == "'\''") {
-          quote = c
-        } else if (c == "#") {
-          return substr(v, 1, i - 1)
-        }
-      }
-      return v
-    }
-    BEGIN { insection = 0 }
-    {
-      line = $0
-      if (section == "[markdown]") line = archive_uncomment(line)
-      else sub(/[[:space:]]*#.*/, "", line)
-      line = trim(line)
-      if (line ~ /^\[[^]]+\]$/) { insection = (line == section); next }
-      if (!insection) next
-      if (line ~ keys) {
-        key = line
-        sub(/[[:space:]]*=.*/, "", key)
-        sub(/^[^=]*=[[:space:]]*/, "", line)
-        gsub(/^"|"$/, "", line); gsub(/^'\''|'\''$/, "", line)
-        printf "%s %s\n", key, line
-      }
-    }
-  ' "$1"
-}
-
 captain_beads_toml_entries() {
-  captain_toml_section_entries "$1" beads 'prefix|path|binary'
+  fm_tasks_axi_toml_section_entries "$1" beads 'prefix|path|binary'
 }
 
 captain_beads_setting() {
@@ -906,7 +867,6 @@ body_hold_set_timestamp() {  # <decoded-task-body>
 
 write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existing-0-or-1>
   local id=$1 body=$2 hold_set=$3 preserve=$4 existing new_body tmp
-  local leader=$'Resolution recorded by fm-captain-hold.\n'
   body=$(decode_shown_value "$body") \
     || fail "could not decode the existing body for $id"
   existing=$(body_hold_set_timestamp "$body")
@@ -919,8 +879,6 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
       $'\n\n'*) body=${body#$'\n\n'} ;;
       $'\n'*) body=${body#$'\n'} ;;
     esac
-  elif [[ "$body" == "$leader"Decision\ digest:* ]]; then
-    body="${leader}"$'Resolution settlement: settled\n'"${body#"$leader"}"
   fi
   new_body=$(printf 'Captain hold set: %s' "$hold_set")
   if [ -n "$body" ]; then
@@ -1017,20 +975,6 @@ refuse_self_inventory() {
 # archived row is closed, so it can satisfy the gate solely through a recorded
 # resolution, and every mutating path keeps seeing it as absent.
 
-# The [markdown] archive key tasks-axi would honour, resolved with tasks-axi's
-# own source precedence: the backlog root's .tasks.toml first, then the
-# user-level $HOME/.tasks-axi/config.toml. Empty when neither sets it; a relative
-# value resolves against the backlog root wherever it was configured, the way
-# tasks-axi resolves it.
-captain_markdown_archive_setting() {  # <backlog-root>
-  local root=$1 archive
-  archive=$(captain_toml_section_entries "$root/.tasks.toml" markdown archive | sed -n 's/^archive //p' | head -1)
-  if [ -z "$archive" ] && [ -n "${HOME:-}" ]; then
-    archive=$(captain_toml_section_entries "$HOME/.tasks-axi/config.toml" markdown archive | sed -n 's/^archive //p' | head -1)
-  fi
-  printf '%s\n' "$archive"
-}
-
 # The archive tasks-axi writes: the [markdown] archive key resolved against the
 # backlog root, else done-archive.md beside the addressed backlog file. Returns
 # 1 when the configured backend keeps no markdown archive.
@@ -1040,7 +984,7 @@ captain_markdown_archive_path() {
   root=$(fm_backlog_root "$data") || return 1
   backend=$(fm_tasks_axi_backend "$root" 2>/dev/null) || return 1
   [ "$backend" = markdown ] || return 1
-  archive=$(captain_markdown_archive_setting "$root")
+  archive=$(fm_tasks_axi_markdown_archive_setting "$root") || return 1
   case "$archive" in
     '')
       file=$(fm_backlog_file "$data") || return 1
@@ -1385,23 +1329,16 @@ close_answered() {  # <task-id> <release-0-or-1>
 
 remove_interrupted_answer_stamp() {  # <task-id>
   local id=$1 show body existing tmp
-  local pending=$'Resolution recorded by fm-captain-hold.\nResolution settlement: pending\n'
   task_show_or_fail "$id" "task $id disappeared after closing"
   body=$(decode_shown_value "$(show_field "$show" body)") \
     || fail "could not decode the closed body for $id"
   existing=$(body_hold_set_timestamp "$body")
-  if [ -n "$existing" ]; then
-    body=${body#"Captain hold set: $existing"}
-    case "$body" in
-      $'\n\n'*) body=${body#$'\n\n'} ;;
-      $'\n'*) body=${body#$'\n'} ;;
-    esac
-  elif [[ "$body" != "$pending"* ]]; then
-    return 0
-  fi
-  if [[ "$body" == "$pending"* ]]; then
-    body=$'Resolution recorded by fm-captain-hold.\nResolution settlement: settled\n'"${body#"$pending"}"
-  fi
+  [ -n "$existing" ] || return 0
+  body=${body#"Captain hold set: $existing"}
+  case "$body" in
+    $'\n\n'*) body=${body#$'\n\n'} ;;
+    $'\n'*) body=${body#$'\n'} ;;
+  esac
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-normalize.XXXXXX") \
     || fail "cannot stage the closed body for $id"
   if ! printf '%s\n' "$body" > "$tmp" \

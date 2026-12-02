@@ -9,7 +9,8 @@
 #   state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
 #     <absolute-path>:<line>  [<kind>]  <section heading>
 #         <snippet with matched terms in [brackets]>
-#   Beads hits use the task reference beads:<id> and a line in the listed record.
+#   Beads hits use beads:<id>:<line>, counting from line 1 of the decoded
+#   body returned by `fm-tasks-axi.sh show <id> --full`.
 #   Every word must match (porter-stemmed, case-insensitive).
 #   Punctuation separates words. FTS5 operators are treated as plain text.
 #
@@ -43,7 +44,7 @@ die() { printf 'fm-recall: %s\n' "$1" >&2; exit 2; }
 
 [ "$#" -ge 1 ] || { usage >&2; exit 2; }
 case "$1" in
-  -h|--help) usage; exit 0 ;;
+  --help) usage; exit 0 ;;
   query) [ "$#" -ge 2 ] || die "query needs at least one word" ;;
   *) die "unknown command: $1 (see fm-recall.sh --help)" ;;
 esac
@@ -51,11 +52,12 @@ shift
 
 PYTHON=
 for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
-  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
+  if command -v "$candidate" >/dev/null 2>&1 &&
+    "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
     PYTHON=$candidate
     break
   fi
 done
-[ -n "$PYTHON" ] || die "Python 3.11+ with tomllib is required"
+[ -n "$PYTHON" ] || die "Python 3.11+ is required"
 FM_HOME=$(CDPATH='' cd -- "${FM_HOME:-$FM_ROOT}" && pwd -P) || die "cannot resolve FM_HOME"
 FM_HOME="$FM_HOME" exec "$PYTHON" "$SCRIPT_DIR/fm-recall.py" "$@"

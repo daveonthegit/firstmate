@@ -15,18 +15,21 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tomllib
 from typing import Iterator
 from uuid import uuid4
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 WINDOW_LINES = 60
 HEADING = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 TASK_ROW = re.compile(r"^- \[[ xX]\] ")
-RESOLUTION = re.compile(r"Resolution recorded by fm-(?:captain|decision)-hold\.")
+RESOLUTION_LEADERS = tuple(f"Resolution recorded by fm-{role}-hold." for role in ("captain", "decision"))
 DECISION_LABEL = re.compile(r"(?:Captain decision|Reconciliation evidence):[ \t]*(.*)")
 HOLD_STAMP = re.compile(r"Captain hold set: \d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?")
+TASK_TAG = re.compile(
+    r" \((?:(?:repo|kind|hold|hold-kind|hold-until|blocked-by|deps|priority): [^()]*"
+    r"|(?:since|merged|done|closed) \d{4}-\d{2}-\d{2})\)"
+)
 SCRIPT_DIR = Path(__file__).parent
 TASK_FILES = (("report.md", "report"), ("brief.md", "brief"), ("journal.md", "journal"))
 HOME_FILES = (
@@ -74,19 +77,6 @@ def entries(parent: Path) -> Iterator[os.DirEntry]:
         yield from (entry for entry in children if not entry.name.startswith("."))
 
 
-def read_config(path: Path) -> dict:
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise RecallError(f"not a regular tasks-axi configuration: {path}")
-            return tomllib.load(handle)
-    except FileNotFoundError:
-        return {}
-    except ValueError as exc:
-        raise RecallError(f"invalid tasks-axi configuration at {path}: {exc}") from exc
-
-
 def toon_row(line: str) -> list[str]:
     fields = []
     decoder = json.JSONDecoder()
@@ -118,33 +108,20 @@ def run_backlog_command(args: list[str], home: Path) -> str:
     return result.stdout
 
 
-def backlog_backend(home: Path) -> str:
-    backend = run_backlog_command([
+def backlog_settings(home: Path) -> tuple[str, str]:
+    backend, archive = run_backlog_command([
         "bash", "-c",
         '. "$1/fm-tasks-axi-lib.sh" && . "$1/fm-backlog-transition-lib.sh" && '
         '{ fm_backlog_config_present "$2" "$2" || { printf "%s\\n" "$FM_BACKLOG_TRANSITION_ERROR" >&2; exit 2; }; } && '
-        'fm_tasks_axi_backend "$2"',
+        'fm_tasks_axi_backend "$2" && fm_tasks_axi_markdown_archive_setting "$2"',
         "fm-recall", str(SCRIPT_DIR), str(home),
-    ], home).rstrip("\n")
+    ], home).split("\n", 1)
     if backend not in ("markdown", "beads"):
         raise RecallError(f"unsupported tasks-axi backend: {backend}")
-    return backend
+    return backend, archive.removesuffix("\n")
 
 
-def archive_setting(path: Path) -> str:
-    config = read_config(path)
-    if "backend" in config and config["backend"] not in ("markdown", "beads"):
-        raise RecallError(f"invalid tasks-axi backend in {path}")
-    markdown = config.get("markdown", {})
-    if not isinstance(markdown, dict) or not isinstance(markdown.get("archive", ""), str):
-        raise RecallError(f"invalid Markdown archive configuration in {path}")
-    return markdown.get("archive", "")
-
-
-def archive_source(home: Path, found: dict[str, Source]) -> None:
-    archive = archive_setting(home / ".tasks.toml")
-    if not archive and os.environ.get("HOME"):
-        archive = archive_setting(Path.home() / ".tasks-axi" / "config.toml")
+def archive_source(home: Path, archive: str, found: dict[str, Source]) -> None:
     path = Path(os.path.abspath(home / archive)) if archive else home / "data" / "done-archive.md"
     if home not in path.parents:
         return
@@ -166,6 +143,19 @@ def show_beads_task(home: Path, key: str) -> tuple[str, str, bool, bool]:
     return fields["title"], fields["body"], fields["state"] == "done", fields["hold_kind"] == "captain"
 
 
+def resolution_preview(preview: str) -> bool:
+    for line in preview.splitlines():
+        line = line.strip()
+        if not line or HOLD_STAMP.fullmatch(line) or line.startswith("Captain hold origin: "):
+            continue
+        prefix = line.removesuffix("…").removesuffix("...").rstrip()
+        return (any(prefix.startswith(leader) or leader.startswith(prefix) for leader in RESOLUTION_LEADERS)
+                or "Captain hold set: ".startswith(prefix)
+                or prefix.startswith("Captain hold set: ")
+                or "Captain hold origin: ".startswith(prefix))
+    return bool(preview.strip())
+
+
 def beads_sources(home: Path, found: dict[str, Source]) -> None:
     output = run_backlog_command(
         [str(SCRIPT_DIR / "fm-tasks-axi.sh"), "list", "--fields", "body"], home,
@@ -184,9 +174,9 @@ def beads_sources(home: Path, found: dict[str, Source]) -> None:
         if not row.startswith("  "):
             raise RecallError("incomplete tasks-axi row for Beads decisions")
         key, _, _, _, _, preview = toon_row(row[2:])
-        if preview and preview != "-":
+        if resolution_preview(preview):
             decision = show_beads_task(home, key)
-            if any(RESOLUTION.fullmatch(line) for line in decision[1].split("\n")):
+            if resolution_preview(decision[1]):
                 signature = sha256(json.dumps(decision).encode()).hexdigest()
                 found[f"beads:{key}"] = Source("backlog-done", signature, decision)
 
@@ -200,11 +190,12 @@ def collect_sources(home: Path) -> dict[str, Source]:
         if entry.is_dir(follow_symlinks=False):
             for name, kind in TASK_FILES:
                 add_source(found, Path(entry.path) / name, kind)
-    if backlog_backend(home) == "markdown":
+    backend, archive = backlog_settings(home)
+    if backend == "markdown":
         add_source(found, data / "backlog.md", "backlog-done")
     else:
         beads_sources(home, found)
-    archive_source(home, found)
+    archive_source(home, archive, found)
 
     journal = vault_journal(home)
     if journal is not None:
@@ -281,68 +272,56 @@ def chunk_markdown(lines: list[str]) -> Iterator[Chunk]:
 
 def resolution_end(lines: list[str], start: int, digest: str) -> int:
     if digest:
-        hashed = sha256()
-        size = 0
+        lf, crlf = sha256(), sha256()
         for end in range(start, len(lines)):
-            encoded = lines[end].encode()
-            size += len(encoded) + (end > start)
-            if size > 8192:
-                break
             if end > start:
-                hashed.update(b"\n")
-            hashed.update(encoded)
-            if hashed.hexdigest() == digest:
+                lf.update(b"\n")
+                crlf.update(b"\r\n")
+            encoded = lines[end].encode()
+            lf.update(encoded)
+            crlf.update(encoded)
+            final_cr = crlf.copy()
+            final_cr.update(b"\r")
+            if digest in (lf.hexdigest(), crlf.hexdigest(), final_cr.hexdigest()):
                 return end + 1
         return start
     end = start
-    while end < len(lines) and lines[end].strip() and not RESOLUTION.fullmatch(lines[end]):
+    while end < len(lines) and lines[end].strip() and lines[end] not in RESOLUTION_LEADERS:
         end += 1
     return end
 
 
 def resolution_chunks(
-    lines: list[str], first_line: int, title: str, done: bool, held: bool,
+    lines: list[str], first_line: int, title: str, done: bool, captain_held: bool,
 ) -> Iterator[Chunk]:
-    if not lines:
-        return
-    open_call = not done and (held or HOLD_STAMP.fullmatch(lines[0]) is not None)
-    i = int(HOLD_STAMP.fullmatch(lines[0]) is not None)
-    newest = True
-    while i < len(lines):
-        if not lines[i].strip() or lines[i].startswith("Captain hold origin: "):
-            if lines[i].startswith("Captain hold origin: "):
-                newest = False
-            i += 1
-            continue
-        if not RESOLUTION.fullmatch(lines[i]):
-            return
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or HOLD_STAMP.fullmatch(lines[i])
+                              or lines[i].startswith("Captain hold origin: ")):
         i += 1
-        digest = settlement = ""
-        while i < len(lines):
-            if lines[i].startswith("Decision digest: "):
-                digest = lines[i].removeprefix("Decision digest: ")
-            elif lines[i].startswith("Resolution settlement: "):
-                settlement = lines[i].removeprefix("Resolution settlement: ")
-            elif lines[i].strip() and not lines[i].startswith(("Resolution mode: ", "Routed identities: ")):
-                break
-            i += 1
-        label = DECISION_LABEL.fullmatch(lines[i]) if i < len(lines) else None
-        if label is None:
-            return
-        if label[1]:
-            lines[i] = label[1]
-        else:
-            i += 1
-        end = resolution_end(lines, i, digest)
-        if end == i:
-            return
-        if (settlement == "settled" or (done and newest)
-                or (not settlement and (not open_call or not newest))):
-            yield from windowed(first_line + i, first_line - 1, title, lines[i:end])
-        newest = False
-        i = end
-        if i < len(lines) and lines[i].startswith("Selected answer: "):
-            i += 1
+    if i == len(lines) or lines[i] not in RESOLUTION_LEADERS:
+        return
+    i += 1
+    digest = mode = ""
+    while i < len(lines):
+        if lines[i].startswith("Decision digest: "):
+            digest = lines[i].removeprefix("Decision digest: ")
+        elif lines[i].startswith("Resolution mode: "):
+            mode = lines[i].removeprefix("Resolution mode: ")
+        elif lines[i].strip() and not lines[i].startswith("Routed identities: "):
+            break
+        i += 1
+    settled = not captain_held if mode in ("released", "forge-released") else done
+    if not settled:
+        return
+    label = DECISION_LABEL.fullmatch(lines[i]) if i < len(lines) else None
+    if label is None:
+        return
+    if label[1]:
+        lines[i] = label[1]
+    else:
+        i += 1
+    end = resolution_end(lines, i, digest)
+    yield from windowed(first_line + i, 0, title, lines[i:end])
 
 
 def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
@@ -350,10 +329,11 @@ def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
 
     def flush() -> Iterator[Chunk]:
         if current:
-            title = TASK_ROW.sub("", current[0])
+            row = TASK_ROW.sub("", current[0])
+            title = TASK_TAG.sub("", row.partition(" - ")[2] or row).strip()
             body = [line[2:] if line.startswith("  ") else line.removeprefix("\t") for line in current[1:]]
             done = current[0][3].lower() == "x"
-            yield from resolution_chunks(body, start + 1, title, done, " (hold-kind: captain)" in title)
+            yield from resolution_chunks(body, start + 1, title, done, " (hold-kind: captain)" in row)
 
     for number, line in enumerate(lines, 1):
         if TASK_ROW.match(line):
@@ -370,7 +350,7 @@ def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:
 def chunks_for(path: str, source: Source) -> Iterator[Chunk]:
     if source.decision is not None:
         title, body, done, held = source.decision
-        yield from resolution_chunks(body.split("\n"), 2, title, done, held)
+        yield from resolution_chunks(body.replace("\r\n", "\n").removesuffix("\r").split("\n"), 1, title, done, held)
         return
     with open_source(path, source) as handle:
         lines = handle.read().split("\n")
@@ -412,7 +392,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT NOT NULL, signature TEXT NOT NULL)")
     conn.execute(
         "CREATE VIRTUAL TABLE chunks USING fts5("
-        " path UNINDEXED, kind UNINDEXED, line UNINDEXED, title_line UNINDEXED, title, body,"
+        " path UNINDEXED, kind UNINDEXED, line UNINDEXED, title_line UNINDEXED,"
+        " heading UNINDEXED, title, body,"
         " tokenize = 'porter unicode61')"
     )
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -436,8 +417,8 @@ def refresh(conn: sqlite3.Connection, home: Path) -> None:
         conn.execute("DELETE FROM files WHERE path IN (SELECT path FROM stale)")
     for path, source in sorted(changed.items()):
         conn.executemany(
-            "INSERT INTO chunks (path, kind, line, title_line, title, body) VALUES (?, ?, ?, ?, ?, ?)",
-            ((path, source.kind, c.line, c.title_line, c.title, c.body) for c in chunks_for(path, source)),
+            "INSERT INTO chunks (path, kind, line, title_line, heading, title, body) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ((path, source.kind, c.line, c.title_line, c.title, c.title if c.title_line else "", c.body) for c in chunks_for(path, source)),
         )
         conn.execute("INSERT INTO files VALUES (?, ?, ?)", (path, source.kind, source.signature))
 
@@ -450,15 +431,15 @@ def query(conn: sqlite3.Connection, words: list[str]) -> list[tuple[str, str]]:
     match = " ".join('"' + term.replace('"', '""') + '"' for term in terms)
     marker = uuid4().hex
     rows = conn.execute(
-        "SELECT path, kind, line, title_line, title, highlight(chunks, 5, ?, ''),"
-        " snippet(chunks, 5, '[', ']', '...', 24), snippet(chunks, 4, '[', ']', '...', 24)"
+        "SELECT path, kind, line, title_line, heading, highlight(chunks, 6, ?, ''),"
+        " snippet(chunks, 6, '[', ']', '...', 24), snippet(chunks, 5, '[', ']', '...', 24)"
         " FROM chunks WHERE chunks MATCH ?"
-        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0)",
+        " ORDER BY bm25(chunks, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0)",
         (marker, match),
     )
     hits = []
     locations = set()
-    for path, kind, line, title_line, title, marked, body_snippet, title_snippet in rows:
+    for path, kind, line, title_line, heading, marked, body_snippet, title_snippet in rows:
         before, found, _ = marked.partition(marker)
         number = int(line) + before.count("\n") if found else title_line
         location = (path, number)
@@ -466,8 +447,8 @@ def query(conn: sqlite3.Connection, words: list[str]) -> list[tuple[str, str]]:
             continue
         locations.add(location)
         snippet = body_snippet if found else title_snippet
-        heading = f"  {title}" if title else ""
-        hits.append((f"{path}:{number}  [{kind}]{heading}", "    " + " ".join(snippet.split())))
+        display_heading = f"  {heading}" if heading else ""
+        hits.append((f"{path}:{number}  [{kind}]{display_heading}", "    " + " ".join(snippet.split())))
         if len(hits) == 10:
             break
     return hits

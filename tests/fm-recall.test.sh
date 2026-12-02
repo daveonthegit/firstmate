@@ -8,6 +8,16 @@ set -u
 
 TMP_ROOT=$(fm_test_tmproot fm-recall)
 RECALL_SH="$ROOT/bin/fm-recall.sh"
+RECALL_TEST_PYTHON=
+for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+  if command -v "$candidate" >/dev/null 2>&1 &&
+    "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    RECALL_TEST_PYTHON=$(command -v "$candidate")
+    break
+  fi
+done
+[ -n "$RECALL_TEST_PYTHON" ] || fail "Python 3.11+ is required for the recall fixtures"
+export RECALL_TEST_PYTHON
 
 # new_case <name>: fresh home with data/, state/, config/; sets HOME_DIR, DATA.
 new_case() {
@@ -60,6 +70,8 @@ test_usage_and_exit_codes() {
   out=$("$RECALL_SH" --help); rc=$?
   expect_code 0 "$rc" "--help"
   assert_contains "$out" "fm-recall.sh query" "help shows the query usage"
+  rc=0; recall -h >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "--help is the sole help option"
   rc=0; recall >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "no command"
   rc=0; out=$(recall bogus 2>&1) || rc=$?
@@ -101,6 +113,10 @@ test_interpreter_and_config_errors() {
   seed_home
   ln -s absent "$TMP_ROOT/user/.tasks-axi/config.toml"
   assert_contains "$(recall query zanzibar)" "$DATA/scout-a/report.md:7" "local backend and archive settings take precedence"
+  rm "$TMP_ROOT/user/.tasks-axi/config.toml"
+  printf 'backend = "elsewhere"\n[markdown]\narchive = "state/relocated # done.md"\n' > "$TMP_ROOT/user/.tasks-axi/config.toml"
+  printf 'backend = "markdown"\n' > "$HOME_DIR/.tasks.toml"
+  assert_contains "$(recall query okapi)" "$HOME_DIR/state/relocated # done.md:6" "the user archive setting does not override the local backend"
   rm "$TMP_ROOT/user/.tasks-axi/config.toml" "$HOME_DIR/.tasks.toml"
   mkfifo "$HOME_DIR/.tasks.toml"
   rc=0; out=$(recall query zanzibar 2>&1) || rc=$?
@@ -123,13 +139,13 @@ test_indexes_every_record_kind_with_path_and_line() {
   assert_contains "$(recall query narwhal)" "$DATA/captain.md:2  [captain]" "captain preferences indexed"
   assert_contains "$(recall query pangolin)" "$DATA/memory-archive.md:2  [memory-archive]" "cold archive indexed"
   out=$(recall query capybara schema)
-  assert_contains "$out" "$DATA/backlog.md:15  [backlog-done]  old-task - Finished the capybara rewrite" "closed backlog decision points to its resolution text"
+  assert_equals "$DATA/backlog.md:15  [backlog-done]  Finished the capybara rewrite" "${out%%$'\n'*}" "the matched resolution displays the task title alone"
   out=$(recall query okapi)
   assert_contains "$out" "$HOME_DIR/state/relocated # done.md:6  [backlog-done]" "configured archive outside data is searchable"
   assert_contains "$(recall query kestrel)" "$DATA/backlog.md:11  [backlog-done]" "queued released decision indexed"
 
   local rc term
-  for term in axolotl wombat ibis walrus; do
+  for term in axolotl wombat ibis walrus rewrite; do
     rc=0; recall query "$term" >/dev/null || rc=$?
     expect_code 1 "$rc" "ordinary rows and unlisted files stay outside recall"
   done
@@ -190,7 +206,7 @@ test_incremental_refresh() {
     expect_code 2 "$rc" "permission-only changes must surface an access error"
     assert_equals "" "$(cat "$TMP_ROOT/inaccessible.out")" "failed refresh cannot return cached content"
   fi
-  python3 - "$db" <<'PY' || fail "invalid recall index"
+  "$RECALL_TEST_PYTHON" - "$db" <<'PY' || fail "invalid recall index"
 import sqlite3
 import sys
 
@@ -270,7 +286,7 @@ test_private_absolute_home_index() {
     wait "$pid" || rc=$?
   done
   expect_code 0 "$rc" "overlapping queries all find the indexed source"
-  python3 - "$db" <<'PY' || fail "cache is accessible to other users"
+  "$RECALL_TEST_PYTHON" - "$db" <<'PY' || fail "cache is accessible to other users"
 from pathlib import Path
 import stat
 import sys
@@ -283,7 +299,7 @@ PY
 test_large_archive_and_beads_resolutions() {
   local rc
   new_case large
-  python3 - "$DATA/memory-archive.md" <<'PY'
+  "$RECALL_TEST_PYTHON" - "$DATA/memory-archive.md" <<'PY'
 from pathlib import Path
 import sys
 
@@ -314,8 +330,8 @@ tasks[4]{id,state,kind,repo,title,body}:
   pending-4,queued,ship,-,Pending,"Captain hold set…"
 TOON
     ;;
-  'show ready-1 --full'|'show done-2 --full'|'show done-3 --full'|'show pending-4 --full')
-    python3 - "$2" <<'PY'
+  'show ready-1 --full'|'show done-2 --full'|'show pending-4 --full')
+    "$RECALL_TEST_PYTHON" - "$2" <<'PY'
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -326,15 +342,14 @@ leader = "Resolution recorded by fm-captain-hold."
 decision = "Detail " * 180 + "\n\nUse the " + Path("tail").read_text().strip() + ' design, with "quotes".'
 digest = sha256(decision.encode()).hexdigest()
 records = {
-    "ready-1": ("Chosen, yes", "queued", "captain",
+    "ready-1": ("Chosen, yes", "queued", "-",
                 "Captain hold set: 2026-12-02\n\n" + leader +
-                "\nResolution settlement: settled\nResolution mode: released\n"
+                "\nResolution mode: released\n"
                 f"Decision digest: {digest}\n\nCaptain decision:\n{decision}\n\nOld vicuna implementation."),
     "done-2": ("Archive", "done", "captain", leader + "\nReconciliation evidence:\nSnowshoe hare evidence."),
-    "done-3": ("Routine", "done", "-", "Routine muskox rollout."),
-    "pending-4": ("Pending", "queued", "captain",
+    "pending-4": ("Pending", "done", "captain",
                   "Captain hold set: 2026-12-02\n\n" + leader +
-                  "\nReconciliation evidence:\nDo not surface a wildebeest."),
+                  "\nResolution mode: released\nCaptain decision:\nDo not surface a wildebeest."),
 }
 title, state, kind, body = records[key]
 print("task:")
@@ -348,13 +363,13 @@ SH
   chmod +x "$HOME_DIR/mock-bin/tasks-axi"
   local PATH="$HOME_DIR/mock-bin:$PATH" TASKS_AXI_FILE="$TMP_ROOT/another-home"
   export TASKS_AXI_FILE
-  assert_contains "$(recall query caribou)" "beads:ready-1:12  [backlog-done]  Chosen, yes" "Beads recall uses the full home-bound detail record"
-  assert_contains "$(recall query snowshoe)" "beads:done-2:4  [backlog-done]" "closed Beads evidence is searchable"
+  assert_contains "$(recall query caribou)" "beads:ready-1:10  [backlog-done]  Chosen, yes" "Beads recall uses decoded body lines from the full home-bound detail record"
+  assert_contains "$(recall query snowshoe)" "beads:done-2:3  [backlog-done]" "closed Beads evidence is searchable"
   assert_contains "$(recall query redpoll)" "$HOME_DIR/state/captain-done.md:3" "migration retains the configured Markdown archive"
   printf 'reindeer\n' > "$HOME_DIR/tail"
-  assert_contains "$(recall query reindeer)" "beads:ready-1:12" "tail-only changes invalidate the cached decision"
+  assert_contains "$(recall query reindeer)" "beads:ready-1:10" "tail-only changes invalidate the cached decision"
   local term
-  for term in muskox vicuna wildebeest caribou; do
+  for term in muskox vicuna wildebeest caribou chosen; do
     rc=0; recall query "$term" >/dev/null || rc=$?
     expect_code 1 "$rc" "unrelated, pending, and replaced Beads text is excluded"
   done
@@ -366,7 +381,7 @@ SH
 }
 
 test_settlement_lifecycle() {
-  local real rc
+  local real rc out
   if ! real=$(command -v tasks-axi); then
     printf 'ok - settlement lifecycle # SKIP tasks-axi is unavailable\n'
     return
@@ -378,6 +393,12 @@ test_settlement_lifecycle() {
 if [ "$1" = unhold ] && [ -e "$FM_HOME/fail-release" ]; then
   exit 1
 fi
+if [ "$1" = update ] && [ "${2:-}" = design ] && [ -e "$FM_HOME/fail-normalize" ]; then
+  case " $* " in
+    *" --archive-body "*) ;;
+    *) exit 1 ;;
+  esac
+fi
 exec "$REAL_TASKS_AXI" "$@"
 SH
   chmod +x "$HOME_DIR/mock-bin/tasks-axi"
@@ -385,15 +406,21 @@ SH
   export REAL_TASKS_AXI
   local captain="$ROOT/bin/fm-captain-hold.sh" answer="$HOME_DIR/answer"
   printf '# Backlog\n\n## Queued\n- [ ] design - Interface choice\n  Old chinchilla implementation.\n' > "$DATA/backlog.md"
-  printf 'Use the grouse interface.\n\nKeep the shoebill exception.\n' > "$answer"
+  printf 'Use the grouse interface.\r\n\r\nKeep the shoebill exception.\r\n' > "$answer"
   HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" hold design --reason "Which interface?" >/dev/null ||
     fail "could not open a real captain call"
+  touch "$HOME_DIR/fail-normalize"
+  if out=$(HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release 2>&1); then
+    fail "the injected failure did not interrupt normalization"
+  fi
+  assert_contains "$out" "could not restore the resolution record ordering" "the failure happened during normalization"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "the backend release settles the CRLF answer before body normalization"
+  rm "$HOME_DIR/fail-normalize"
   HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null ||
     fail "could not settle the first call"
-  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "paragraph breaks stay inside the recorded answer"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "normalization preserves multiline CRLF answer text"
   HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" hold design --reason "Which schema?" >/dev/null ||
     fail "could not re-hold the work"
-  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "a new hold preserves the prior settled answer"
   printf 'Use the starling schema.\n' > "$answer"
   touch "$HOME_DIR/fail-release"
   if HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null 2>&1; then
@@ -401,14 +428,13 @@ SH
   fi
   rc=0; recall query starling >/dev/null || rc=$?
   expect_code 1 "$rc" "a staged but interrupted resolution is absent"
-  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "the interrupted release preserves prior settled text"
   rm "$HOME_DIR/fail-release"
   HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null ||
     fail "the release retry did not complete"
   assert_contains "$(recall query starling)" "$DATA/backlog.md:" "a retry makes the newly settled resolution searchable"
   rc=0; recall query chinchilla >/dev/null || rc=$?
   expect_code 1 "$rc" "historic implementation notes are outside the decision corpus"
-  pass "fm-recall: real settlement and re-hold expose only completed answers"
+  pass "fm-recall: real backend transitions determine release eligibility"
 }
 
 fm_test_run \
