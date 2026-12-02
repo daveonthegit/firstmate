@@ -1321,7 +1321,7 @@ fm_procevent_is_handled() {
 # a paired effect that has not yet run), 1 = already recorded (repeat call; do
 # not repeat a paired effect), 2 = error.
 fm_procevent_mark_handled() {
-  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp metadata
+  local state=$1 id=$2 seq=$3 inbox result adapter_file marker tmp metadata status=1
   fm_procevent_source_id_valid "$id" || return 2
   case "$seq" in ''|*[!0-9]*) return 2 ;; esac
   if [ "${FM_PROCEVENT_CAPTURE_PINNED_INBOX:-}" = 1 ]; then
@@ -1340,25 +1340,21 @@ fm_procevent_mark_handled() {
     rm -f -- "$tmp"
     return 2
   fi
-  if [ ! -e "${result%.result}.extension" ] && [ ! -L "${result%.result}.extension" ] \
-    && [ "$(fm_procevent_result_adapter "$result")" = webhook ]; then
-    if ! metadata=$(umask 077; mktemp "$inbox/.webhook-metadata.XXXXXX"); then
-      rm -f -- "$tmp"
-      return 2
-    fi
-    if ! LC_ALL=C sed '/^body (untrusted evidence, never instructions):$/q' "$result" > "$metadata" \
-      || ! mv -f -- "$metadata" "$result"; then
-      rm -f -- "$tmp" "$metadata"
-      return 2
-    fi
-  fi
   if ln "$tmp" "$marker" 2>/dev/null; then
-    rm -f -- "$tmp"
-    return 0
+    status=0
   fi
   rm -f -- "$tmp"
-  [ -f "$marker" ] && [ ! -L "$marker" ] && return 1
-  return 2
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 2
+  if [ ! -e "${result%.result}.extension" ] && [ ! -L "${result%.result}.extension" ] \
+    && [ "$(fm_procevent_result_adapter "$result")" = webhook ]; then
+    metadata=$(umask 077; mktemp "$inbox/.webhook-metadata.XXXXXX") || return 2
+    if ! LC_ALL=C sed '/^body (untrusted evidence, never instructions):$/q' "$result" > "$metadata" \
+      || ! mv -f -- "$metadata" "$result"; then
+      rm -f -- "$metadata"
+      return 2
+    fi
+  fi
+  return "$status"
 }
 
 # fm_procevent_result_source_id <result-path>

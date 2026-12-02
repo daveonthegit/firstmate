@@ -71,6 +71,16 @@ assert f"body_sha256: {hashlib.sha256(sent).hexdigest()}".encode() in metadata.s
 PY
 }
 
+assert_removed_body() {
+  python3 - "$1" "$2" "$3" <<'PY'
+from pathlib import Path
+import sys
+
+handled, original, sent = (Path(path).read_bytes() for path in sys.argv[1:])
+assert handled == original[:-len(sent)]
+PY
+}
+
 free_port() {
   python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
@@ -420,7 +430,7 @@ PYTHON
 }
 
 test_runner_end_to_end() {
-  local H="$TMP_ROOT/h-e2e" port result out
+  local H="$TMP_ROOT/h-e2e" port result out interrupted_tools="$TMP_ROOT/interrupted-tools" real_mv
   new_home "$H"
   port=$(free_port)
   printf '{\n  "kind":"lead.created",\n  "email":"lead@example.test"\n}' > "$TMP_ROOT/e2e.json"
@@ -439,13 +449,8 @@ test_runner_end_to_end() {
   cp "$result" "$TMP_ROOT/e2e-original.result" || fail "cannot save the unhandled result"
   out=$(pe "$H" handled webhook-leads 1) || fail "cannot acknowledge the first delivery"
   assert_equals "handled: webhook-leads 1" "$out" "the first acknowledgement succeeds"
-  python3 - "$result" "$TMP_ROOT/e2e-original.result" "$TMP_ROOT/e2e.json" <<'PY' || fail "acknowledgement must remove only the request body"
-from pathlib import Path
-import sys
-
-handled, original, sent = (Path(path).read_bytes() for path in sys.argv[1:])
-assert handled == original[:-len(sent)]
-PY
+  assert_removed_body "$result" "$TMP_ROOT/e2e-original.result" "$TMP_ROOT/e2e.json" \
+    || fail "acknowledgement must remove only the request body"
   local _
   for _ in $(seq 1 30); do
     pe "$H" reconcile >/dev/null || true
@@ -458,8 +463,30 @@ PY
   hook "$H" retire leads >/dev/null
   out=$(pe "$H" handled webhook-leads 1) || fail "cannot repeat acknowledgement after retirement"
   assert_equals "already-handled: webhook-leads 1" "$out" "repeat acknowledgement keeps the first delivery handled"
-  assert_captured_body "$H/state/procevent-inbox/webhook-leads.2.result" "$TMP_ROOT/e2e.json" \
+  result="$H/state/procevent-inbox/webhook-leads.2.result"
+  assert_captured_body "$result" "$TMP_ROOT/e2e.json" \
     || fail "acknowledgement changed the second delivery's body"
+  cp "$result" "$TMP_ROOT/e2e-original.result" || fail "cannot save the second unhandled result"
+  real_mv=$(command -v mv) || fail "cannot find mv"
+  mkdir "$interrupted_tools" || fail "cannot create the interruption fixture"
+  cat > "$interrupted_tools/mv" <<'SH'
+#!/bin/sh
+for arg do
+  [ "$arg" != "$TEST_WEBHOOK_RESULT" ] || exit 1
+done
+exec "$TEST_REAL_MV" "$@"
+SH
+  chmod +x "$interrupted_tools/mv" || fail "cannot prepare the interruption fixture"
+  if PATH="$interrupted_tools:$PATH" TEST_REAL_MV="$real_mv" TEST_WEBHOOK_RESULT="$result" \
+    pe "$H" handled webhook-leads 2 > /dev/null 2>&1; then
+    fail "acknowledgement reported success even though body removal failed"
+  fi
+  assert_present "${result%.result}.handled" "the acknowledgement survives interrupted body removal"
+  assert_captured_body "$result" "$TMP_ROOT/e2e.json" || fail "the failed replacement changed the request body"
+  out=$(pe "$H" handled webhook-leads 2) || fail "cannot finish interrupted body removal"
+  assert_equals "already-handled: webhook-leads 2" "$out" "the retry recognizes the durable acknowledgement"
+  assert_removed_body "$result" "$TMP_ROOT/e2e-original.result" "$TMP_ROOT/e2e.json" \
+    || fail "the retry must remove only the request body"
   pass "the runner captures requests, drops acknowledged bodies, and listens again"
 }
 
