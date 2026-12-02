@@ -241,7 +241,7 @@
 # A host whose cleanup already finished answers a re-run with "no task record
 # remains", so retrying completes leg two without repeating host-side work.
 #
-# Usage: fm-teardown.sh <task-id> [--force] [--legacy-record]
+# Usage: fm-teardown.sh <task-id> [--force] [--legacy-record] [--lessons-discarded]
 #   --force skips ordinary-task dirty and landed-work checks, skips scout report
 #   checks and closes the scout as discarded with no report recorded, and
 #   discards secondmate child work for kind=secondmate. Only use it when the
@@ -574,11 +574,13 @@ fi
 ID=$1
 TEARDOWN_LOST_SLOT_EXIT=4
 FORCE=
+LESSONS_OUTCOME=
 LEGACY_RECORD_GIVEN=0
 shift
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --force) FORCE=--force ;;
+    --force) FORCE=--force; LESSONS_OUTCOME=--lessons-discarded ;;
+    --lessons-discarded) LESSONS_OUTCOME=--lessons-discarded ;;
     --legacy-record) LEGACY_RECORD_GIVEN=1 ;;
     *)
       echo "error: invalid teardown request" >&2
@@ -1398,8 +1400,8 @@ backlog_done_args() {
       fi
       ;;
   esac
-  if [ "$FORCE" = --force ]; then
-    BACKLOG_DONE_ARGS=(--lessons-discarded "${BACKLOG_DONE_ARGS[@]+"${BACKLOG_DONE_ARGS[@]}"}")
+  if [ -n "$LESSONS_OUTCOME" ]; then
+    BACKLOG_DONE_ARGS=("$LESSONS_OUTCOME" "${BACKLOG_DONE_ARGS[@]+"${BACKLOG_DONE_ARGS[@]}"}")
   fi
 }
 
@@ -1424,11 +1426,7 @@ teardown_records_sync() {
 
 manual_backlog_retire() {
   if [ "$KIND" != secondmate ]; then
-    if [ "$FORCE" = --force ]; then
-      fm_backlog_lesson_outcome "$STATE" "$ID" --lessons-discarded || return 1
-    else
-      fm_backlog_lesson_outcome "$STATE" "$ID" || return 1
-    fi
+    fm_backlog_lesson_outcome "$STATE" "$ID" "$LESSONS_OUTCOME" || return 1
   fi
   fm_backlog_atomic_transition remove "$META" "task record" "$STATE"
 }

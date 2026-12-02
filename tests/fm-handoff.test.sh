@@ -276,6 +276,7 @@ test_ship_handoff_end_to_end() {
   assert_grep "push origin fm/old-e1" "$msg" "the steer does not ask for the push"
   assert_grep "paused [at=<epoch>]: handoff ready fm/old-e1" "$msg" "the steer does not name the ready line"
   assert_grep "$home/data/old-e1/handoff-notes.md" "$msg" "the steer does not ask for notes"
+  assert_grep 'Copy any lessons already recorded in your journal' "$msg" "the ship steer asks for a copy of recorded lessons"
 
   out=$(in_case "$case_dir" "$case_dir/wt2" "$HANDOFF" old-e1 --to local --remote origin)
   expect_code 75 $? "finishing before the ready line should wait"
@@ -322,7 +323,7 @@ test_ship_handoff_end_to_end() {
 }
 
 test_scout_handoff_end_to_end() {
-  local case_dir home out
+  local case_dir home out lesson msg
   [ "$HAVE_TASKS_AXI" -eq 1 ] || { pass "skipped: tasks-axi is not installed"; return; }
   case_dir=$(make_case scout)
   home=$case_dir/home
@@ -330,11 +331,14 @@ test_scout_handoff_end_to_end() {
 
   out=$(in_case "$case_dir" "$case_dir/wt1" "$HANDOFF" old-sc1 --to local --remote origin)
   expect_code 0 $? "the scout hand-off request should succeed"$'\n'"$out"
-  assert_grep "interim report" "$(find "$home/state/old-sc1.inbox" -maxdepth 1 -name '*.msg' | head -n 1)" \
-    "the scout steer does not ask for an interim report"
+  msg=$(find "$home/state/old-sc1.inbox" -maxdepth 1 -name '*.msg' | head -n 1)
+  assert_grep "interim report" "$msg" "the scout steer does not ask for an interim report"
+  assert_grep 'Copy any lessons already recorded in your journal' "$msg" "the scout steer asks for a copy of recorded lessons"
 
   printf '# Interim\nFindings so far.\n' > "$home/data/old-sc1/report.md"
-  printf 'Left: check the second source.\n' > "$home/data/old-sc1/handoff-notes.md"
+  lesson=$'## Lessons\n- Went wrong: The first search missed a source.\n  Root cause: The source list was incomplete.\n  Prevention: Check the source inventory first.\n  Tags: source-inventory'
+  printf '%s\n' "$lesson" > "$home/data/old-sc1/journal.md"
+  printf '%s\n\n## Handoff notes\nLeft: check the second source.\n' "$lesson" > "$home/data/old-sc1/handoff-notes.md"
   out=$(in_case "$case_dir" "$case_dir/wt1" "$ROOT/bin/fm-captain-hold.sh" complete old-sc1 --none) ||
     fail "fixture: the scout could not pass its completion gate"$'\n'"$out"
   status_append "$case_dir" old-sc1 "paused [at=$(date +%s)]: handoff ready"
@@ -346,6 +350,18 @@ test_scout_handoff_end_to_end() {
   assert_grep 'continued_from=old-sc1' "$home/state/old-sc1-c2.meta" "the continuation does not name the old scout"
   assert_grep "$home/data/old-sc1/report.md" "$home/data/old-sc1-c2/brief.md" "the brief does not point at the interim report"
   [ "$(row_field "$case_dir" old-sc1-c2 state)" = in_flight ] || fail "the continuation's backlog item is not in flight"
+  assert_equals "$lesson" "$(cat "$home/data/old-sc1/journal.md")" "handoff retirement preserves the original journal"
+  assert_grep 'The first search missed a source.' "$home/data/old-sc1-c2/handoff.md" "the continuation document carries the copied lesson"
+
+  printf '%s\n' "$lesson" > "$home/data/old-sc1-c2/journal.md"
+  printf '# Report\nBoth sources checked.\n' > "$home/data/old-sc1-c2/report.md"
+  out=$(in_case "$case_dir" "$case_dir/wt2" "$ROOT/bin/fm-captain-hold.sh" complete old-sc1-c2 --none) ||
+    fail "fixture: the continuation could not pass its completion gate"$'\n'"$out"
+  out=$(in_case "$case_dir" "$case_dir/wt2" "$ROOT/bin/fm-teardown.sh" old-sc1-c2) ||
+    fail "fixture: the continuation could not retire"$'\n'"$out"
+  out=$(in_case "$case_dir" "$case_dir/wt2" "$ROOT/bin/fm-lessons.sh" digest) || fail "could not review completed lessons"
+  assert_contains "$out" "0 recurring themes (seen in 2+ tasks) from 1 lesson entry in 1 journal" \
+    "a finished continuation and its retired predecessor are one job for lesson review"
   pass "a scout hand-off carries its interim report and notes into a fresh scout"
 }
 

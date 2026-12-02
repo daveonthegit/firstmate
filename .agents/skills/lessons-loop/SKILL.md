@@ -50,6 +50,7 @@ Those proposals are ineligible for keyed settlement and interactive Bearings car
 Record the captain's actual words with `bin/fm-captain-hold.sh answer`, using `--release` for approval before following ordinary intake and dispatch, and the normal close path for rejection.
 For a decision-only proposal, either answer closes the hold, so the normal close path is also available through keyed settlement.
 Read an answer already recorded by keyed settlement and route approved learnings or skill distillation through their existing owners.
+For a Bearings board answer, follow the `bearings` skill's board-wake sequence so the approved remedy is routed before the wake is acknowledged.
 
 ## Before briefing a ship or scout
 
