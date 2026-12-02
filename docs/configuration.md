@@ -1389,6 +1389,14 @@ The file is created lazily on first learning and follows the internal [`stow` sk
 
 There is no shared learnings file by captain decision.
 
+## Lessons loop
+
+Every generated ship and scout brief requires a structured `## Lessons` block in `data/<task-id>/journal.md`, whether or not the vault journal below is on: what went wrong or cost an extra round, its root cause, the cheapest deterministic check that would have prevented it, and theme tags.
+With the vault off, that file holds only the block; with it on, the block is part of the journal template.
+[`bin/fm-lessons.sh`](../bin/fm-lessons.sh) owns the block format, its check, the deterministic clustering of recurring themes, and the gitignored review ledger `data/lessons-reviewed.tsv`, created on the first review.
+Firstmate checks for a due review on heartbeats and turns recurring themes into proposals the captain approves, never applying them itself; the internal [`lessons-loop` skill](../.agents/skills/lessons-loop/SKILL.md) owns that procedure.
+There is no setting: the loop stays silent until at least two finished tasks report the same theme.
+
 ## Obsidian vault journal (config/obsidian-vault / config/obsidian-vault-git)
 
 The optional local, gitignored `config/obsidian-vault` exports finished ship and scout work into the captain's existing vault: task notes, dated captain decisions, and linked project, month, skill, and investigation indexes.

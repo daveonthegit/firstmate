@@ -38,7 +38,8 @@
 #   reports indexed by path, never copied), and Journal/README.md (the Journal
 #   area's contract).
 # template prints the narrative capture template a worker fills in as
-#   data/<id>/journal.md. It is the single owner of that template.
+#   data/<id>/journal.md. It is the single owner of that template, except its
+#   `## Lessons` block, which it takes from `bin/fm-lessons.sh template`.
 # path prints the resolved vault path when the feature is on; exit 1 when off.
 #
 # Write safety:
@@ -1008,8 +1009,10 @@ Rules:
 - <shipped behaviour, PR, or report conclusion>
 - Metrics: <evidenced numbers with their source, or "none recorded">
 
-## Lessons
-- <one or two reusable lessons>
+EOF
+  # bin/fm-lessons.sh owns the Lessons block format.
+  "$SCRIPT_DIR/fm-lessons.sh" template
+  cat <<'EOF'
 
 ## Role: captain vs AI workers
 - **Captain:** <set the requirement, chose between options, reviewed, merged>

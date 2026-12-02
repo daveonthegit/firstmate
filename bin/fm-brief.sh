@@ -179,6 +179,9 @@
 # anything is written. Secondmate charters never take it.
 # When bin/fm-vault.sh path confirms config/obsidian-vault is enabled, ship and
 # scout briefs also request data/<task-id>/journal.md from its template.
+# Every ship and scout brief, vault or not, has a `# Lessons` section requiring
+# a `## Lessons` block in that same file, in the format bin/fm-lessons.sh owns,
+# validated by its `check` before done; the vault-off file holds only that block.
 # Refuses to overwrite an existing brief.
 set -eu
 
@@ -695,9 +698,8 @@ REPO=${POS[1]}
 # or when --journal forces it: a worker host renders a primary's brief and has
 # no vault of its own, so the primary forwards its own verdict.
 JOURNAL_SECTION=
-SCOUT_RULE2="2. Stay inside this worktree; outside it, write only the report and status file below, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
+SCOUT_RULE2="2. Stay inside this worktree; outside it, write only the report, the status file below, and the journal file named under Lessons, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
 if [ "$JOURNAL_FORCED" = 1 ] || FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-vault.sh" path >/dev/null 2>&1; then
-  SCOUT_RULE2="2. Stay inside this worktree; outside it, write only the report, the status file below, and the work-journal file named under Work journal, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
   IFS= read -r -d '' JOURNAL_SECTION <<EOF || true
 
 # Work journal
@@ -714,6 +716,23 @@ if [ -n "$JOURNAL_SECTION" ]; then
   SHIP_JOURNAL_SECTION="$JOURNAL_SECTION"$'\n'
   SCOUT_JOURNAL_SECTION=$'\n'"$JOURNAL_SECTION"
 fi
+
+# Lessons capture, present in every ship and scout brief: the worker's
+# structured lessons feed bin/fm-lessons.sh, which owns the block format and
+# its check, whether or not the vault journal is on.
+LESSONS_JOURNAL="$DATA/$ID/journal.md"
+IFS= read -r -d '' LESSONS_SECTION <<EOF || true
+
+# Lessons
+Before your first \`done:\` line, record what this task taught firstmate as a \`## Lessons\` block in \`$LESSONS_JOURNAL\`, in the format printed by \`$FM_ROOT/bin/fm-lessons.sh template\`: one entry per thing that went wrong or cost an extra round, with its root cause, the cheapest deterministic check or rule that would have prevented it, and theme tags, or the single line \`- none\` when nothing did.
+When this brief has a Work journal section, the block is that file's \`## Lessons\` section; otherwise the file holds only this block.
+Run \`$(shell_quote "$FM_ROOT/bin/fm-lessons.sh") check $(shell_quote "$LESSONS_JOURNAL")\` and correct the block until it passes.
+If a later stage, such as a validation fix round, costs another round, add an entry for it before your next \`done:\` line.
+Firstmate clusters these blocks across tasks and proposes a check for any mistake that recurs.
+EOF
+LESSONS_SECTION=${LESSONS_SECTION%$'\n'}
+SHIP_JOURNAL_SECTION="$SHIP_JOURNAL_SECTION$LESSONS_SECTION"$'\n'
+SCOUT_JOURNAL_SECTION="$SCOUT_JOURNAL_SECTION"$'\n'"$LESSONS_SECTION"
 
 
 if [ "$HERDR_LAB" -eq 1 ]; then

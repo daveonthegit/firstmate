@@ -1703,7 +1703,7 @@ test_work_journal_section_follows_vault_opt_in() {
   brief="$home/data/journal-on-q2/brief.md"
   assert_grep "# Work journal" "$brief" "scout brief must carry the work-journal section when the vault is on"
   assert_grep "$home/data/journal-on-q2/journal.md" "$brief" "scout brief must name the capture file"
-  assert_grep "write only the report, the status file below, and the work-journal file named under Work journal, except for" "$brief" \
+  assert_grep "write only the report, the status file below, and the journal file named under Lessons, except for" "$brief" \
     "scout brief must carve the capture file out of the worktree rule"
 
   FM_SECONDMATE_CHARTER='Supervise alpha.' FM_HOME="$home" \
@@ -1711,6 +1711,48 @@ test_work_journal_section_follows_vault_opt_in() {
     || fail "secondmate scaffold with vault config exited non-zero"
   assert_no_grep "# Work journal" "$home/data/journal-sm-q1/brief.md" "secondmate charters never ask for a journal"
   pass "fm-brief: work-journal capture follows the vault opt-in for ship and scout briefs only"
+}
+
+# Every ship and scout brief requires a structured Lessons block in the task
+# journal, vault or not, and the check command it names really validates that
+# block; secondmate charters carry none of it.
+test_lessons_section_in_every_ship_and_scout_brief() {
+  local home="$TMP_ROOT/lessons-home" brief journal check_line kind
+  mkdir -p "$home/data" "$home/config"
+
+  for kind in ship scout; do
+    if [ "$kind" = ship ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "lessons-q1-$kind" alpha --mode direct-PR >/dev/null 2>&1 \
+        || fail "$kind scaffold without vault config exited non-zero"
+    else
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "lessons-q1-$kind" alpha --scout >/dev/null 2>&1 \
+        || fail "$kind scaffold without vault config exited non-zero"
+    fi
+    brief="$home/data/lessons-q1-$kind/brief.md"
+    journal="$home/data/lessons-q1-$kind/journal.md"
+    assert_no_grep "# Work journal" "$brief" "$kind brief has no vault journal section with the vault off"
+    grep -qx "# Lessons" "$brief" || fail "$kind brief must carry the Lessons section with the vault off"
+    assert_grep "block in \`$journal\`" "$brief" "$kind brief must name the task journal for its lessons"
+    assert_grep "$ROOT/bin/fm-lessons.sh template" "$brief" "$kind brief must point at the lessons format owner"
+
+    # The named check command must reject the bare template and accept a filled block.
+    check_line=$(grep -o "\`'[^\`]*fm-lessons.sh' check '[^\`]*'\`" "$brief" | tr -d '`')
+    [ -n "$check_line" ] || fail "$kind brief names no runnable lessons check command"
+    "$ROOT/bin/fm-lessons.sh" template > "$journal"
+    if eval "$check_line" >/dev/null 2>&1; then
+      fail "$kind brief's lessons check accepted the unfilled template"
+    fi
+    printf '## Lessons\n- Went wrong: a stale test assertion cost a fix round\n  Root cause: wording changed without its test\n  Prevention: grep tests for the changed wording\n  Tags: stale-test\n' > "$journal"
+    eval "$check_line" >/dev/null 2>&1 || fail "$kind brief's lessons check rejected a filled block"
+  done
+  assert_grep "write only the report, the status file below, and the journal file named under Lessons, except for" \
+    "$home/data/lessons-q1-scout/brief.md" "scout brief must carve the lessons journal out of the worktree rule"
+
+  FM_SECONDMATE_CHARTER='Supervise alpha.' FM_HOME="$home" \
+    "$ROOT/bin/fm-brief.sh" lessons-sm-q1 --secondmate alpha >/dev/null 2>&1 \
+    || fail "secondmate scaffold exited non-zero"
+  assert_no_regex "^# Lessons$" "$home/data/lessons-sm-q1/brief.md" "secondmate charters never ask for lessons"
+  pass "fm-brief: every ship and scout brief requires a checked Lessons block; charters do not"
 }
 
 
@@ -1833,3 +1875,4 @@ test_branch_prefix_command_is_shell_safe
 test_crewmate_scaffolds_forbid_pool_administration
 
 test_work_journal_section_follows_vault_opt_in
+test_lessons_section_in_every_ship_and_scout_brief
