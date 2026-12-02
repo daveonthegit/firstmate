@@ -50,6 +50,7 @@
 #   --forge <f> [--shape <s>] [--pr <auto|manual>]  the project's forge binding
 #   --herdr-lab                  the Herdr isolation contract
 #   --journal                    include the work-journal section
+#   --gate <cmd>... --no-gate-preset  the brief's exact completion gates
 #   --harness <h> --model <m> --effort <e> --backend <b>  launch profile
 #   --continue-from <old-id>     continue <old-id> (bin/fm-handoff.sh --to <host>)
 #   --carried-remote <r> --carried-branch <b> --carried-head <sha>  a ship's carried work
@@ -241,6 +242,7 @@ cmd_spawn() {
       --auto-placement) auto_placement=1; continue ;;
       --herdr-lab) brief_args+=(--herdr-lab); continue ;;
       --journal) brief_args+=(--journal); continue ;;
+      --no-gate-preset) brief_args+=(--no-gate-preset); continue ;;
     esac
     [ "$#" -gt 0 ] || die "$flag requires a value"
     value=$1
@@ -249,7 +251,7 @@ cmd_spawn() {
       --mode|--branch-prefix|--base-branch|--upstream-consent)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
-      --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
+      --forge|--shape|--pr|--gate) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
       --continue-from) validate_id "$value"; cont_from=$value ;;
       --carried-remote) cont_remote=$value ;;

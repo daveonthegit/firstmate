@@ -327,6 +327,12 @@ test_scout_handoff_end_to_end() {
   case_dir=$(make_case scout)
   home=$case_dir/home
   start_task "$case_dir" old-sc1 scout
+  # The continuation carries the old brief's exact completion gates, never a
+  # preset that appeared since.
+  bash -c '. "$1/bin/fm-brief-gates-lib.sh"; printf "\n"; fm_gate_section "$2" "pytest -q" "echo \"a b\" | grep -q a"' \
+    _ "$ROOT" "$home/data/old-sc1/gates.md" >> "$home/data/old-sc1/brief.md"
+  mkdir -p "$home/config/brief-gates"
+  printf '%s\n' 'preset-gate --must-not-appear' > "$home/config/brief-gates/project"
 
   out=$(in_case "$case_dir" "$case_dir/wt1" "$HANDOFF" old-sc1 --to local --remote origin)
   expect_code 0 $? "the scout hand-off request should succeed"$'\n'"$out"
@@ -346,6 +352,10 @@ test_scout_handoff_end_to_end() {
   assert_grep 'continued_from=old-sc1' "$home/state/old-sc1-c2.meta" "the continuation does not name the old scout"
   assert_grep "$home/data/old-sc1/report.md" "$home/data/old-sc1-c2/brief.md" "the brief does not point at the interim report"
   [ "$(row_field "$case_dir" old-sc1-c2 state)" = in_flight ] || fail "the continuation's backlog item is not in flight"
+  assert_equals "$(printf '%s\n' 'pytest -q' 'echo "a b" | grep -q a')" \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$home/data/old-sc1-c2/brief.md")" \
+    "the continuation did not carry exactly the old brief's completion gates"
+  assert_grep "$home/data/old-sc1-c2/gates.md" "$home/data/old-sc1-c2/brief.md" "the carried gates do not name the new task's results file"
   pass "a scout hand-off carries its interim report and notes into a fresh scout"
 }
 

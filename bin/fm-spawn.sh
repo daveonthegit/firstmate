@@ -93,7 +93,8 @@
 #   Only the brief's `# Task` body crosses over, with the flags that shape the
 #   host's scaffold: the delivery flags above, the brief's recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
-#   isolation contract, --journal when it has a Work journal section, and any
+#   isolation contract, --journal when it has a Work journal section, its
+#   completion gates with --no-gate-preset (bin/fm-brief-gates-lib.sh), and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
 #   re-validates that brief against its own project registry, capacity, and
 #   backend; here only the brief's Task, Delivery contract, Ship branch, Base
@@ -1088,6 +1089,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-brief-gates-lib.sh
+. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
@@ -2002,7 +2005,7 @@ spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
   local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
-  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp
+  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp gate
   local -a host_args
   [ "${#POS[@]}" -ge 2 ] && [ "${#POS[@]}" -le 3 ] || {
     echo "error: --host takes <task-id> <project> [harness]" >&2
@@ -2128,6 +2131,13 @@ spawn_worker_host() {
   [ "$BASE_BRANCH_SET" -eq 0 ] || host_args+=(--base-branch "$BASE_BRANCH")
   ! grep -Fq '# Herdr isolation - HARD SAFETY CONTRACT' "$brief" || host_args+=(--herdr-lab)
   ! fm_brief_heading_present "$brief" "# Work journal" || host_args+=(--journal)
+  # The host renders exactly this brief's completion gates, never its own preset.
+  if [ "$KIND" = scout ] || [ "$MODE" != no-mistakes ]; then
+    host_args+=(--no-gate-preset)
+    while IFS= read -r gate; do
+      [ -z "$gate" ] || host_args+=(--gate "$gate")
+    done < <(fm_brief_gates "$brief")
+  fi
   [ -z "$harness" ] || host_args+=(--harness "$harness")
   [ -z "$MODEL" ] || host_args+=(--model "$MODEL")
   [ -z "$EFFORT" ] || host_args+=(--effort "$EFFORT")

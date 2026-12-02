@@ -144,7 +144,9 @@ new_windows() {
 test_successful_placement() {
   local out rc=0 brief
   make_case place
-  make_brief t1 --mode local-only --journal
+  make_brief t1 --mode local-only --journal --gate 'echo "gate one" | grep -q one'
+  mkdir -p "$HOST_HOME/config/brief-gates"
+  printf '%s\n' 'host-preset-gate' > "$HOST_HOME/config/brief-gates/sample"
   add_item t1
   out=$(primary "$SPAWN" t1 "$PARENT/projects/sample" --host mbp --mode local-only --yolo off \
     --harness claude 2>&1) || rc=$?
@@ -179,6 +181,9 @@ test_successful_placement() {
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
+  assert_contains "$brief" 'echo "gate one" | grep -q one' "the brief's completion gate was not forwarded"
+  assert_contains "$brief" "$HOST_HOME/data/t1/gates.md" "the forwarded gates do not name the host's results file"
+  assert_not_contains "$brief" "host-preset-gate" "the host added its own gate preset to a forwarded brief"
   assert_equals 1 "$(new_windows)" "the host did not launch exactly one worker"
 
   out=$(primary "$ROOT/bin/fm-procevent.sh" list 2>&1) || fail "procevent list failed: $out"

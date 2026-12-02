@@ -14,8 +14,8 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
-#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--gate <command>]... [--no-gate-preset] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--gate <command>]... [--no-gate-preset] [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
@@ -52,6 +52,15 @@
 #   Setup also says its copy starts at the carried commit, and a
 #   `# Continuation` section after the Task points the worker at
 #   data/<task-id>/handoff.md. Refused on --secondmate.
+#   --gate <command> (repeatable) adds an opt-in completion gate: a shell
+#   command the worker must run and pass before its `done:` line, rendered as a
+#   `# Completion gates` section before the Definition of done. The local
+#   config/brief-gates/<repo-name> preset, when present, supplies gates first;
+#   --no-gate-preset skips it for this task. Gates apply to direct-PR and
+#   local-only ships and to scouts: --gate is refused on a no-mistakes ship,
+#   whose pipeline already validates, where the preset is not read either, and
+#   both flags are refused on --secondmate. bin/fm-brief-gates-lib.sh owns the
+#   gate format, the preset file, the rendered section, and its reader.
 #   --continue-source <brief> reads the two subsections from that file instead
 #   of <old-id>'s brief in this home; the worker-host leg passes the
 #   supervisor's carried Task this way, because the source brief stays on the
@@ -206,6 +215,8 @@ esac
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
+# shellcheck source=bin/fm-brief-gates-lib.sh
+. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
@@ -269,6 +280,8 @@ PROJECT_DIR_SET=0
 CONTINUE_FROM=
 CONTINUE_FROM_SET=0
 CONTINUE_SOURCE=
+GATES=()
+NO_GATE_PRESET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -288,6 +301,7 @@ for a in "$@"; do
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       continue-from) CONTINUE_FROM=$a; CONTINUE_FROM_SET=1 ;;
       continue-source) CONTINUE_SOURCE=$a ;;
+      gate) GATES+=("$a") ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -321,6 +335,9 @@ for a in "$@"; do
     --continue-from=*) CONTINUE_FROM=${a#--continue-from=}; CONTINUE_FROM_SET=1 ;;
     --continue-source) want_value="continue-source" ;;
     --continue-source=*) CONTINUE_SOURCE=${a#--continue-source=} ;;
+    --gate) want_value=gate ;;
+    --gate=*) GATES+=("${a#--gate=}") ;;
+    --no-gate-preset) NO_GATE_PRESET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
@@ -451,6 +468,27 @@ if [ "$KIND" = ship ] && [ "$MODE" != local-only ] && [ "$PROJECT_DIR_SET" -eq 1
 fi
 ID=${POS[0]}
 BRANCH="$BRANCH_PREFIX$ID"
+# Completion gates are opt-in deterministic checks for the deliveries that have
+# no validation pipeline of their own (bin/fm-brief-gates-lib.sh).
+if [ "$KIND" = secondmate ] && { [ "${#GATES[@]}" -gt 0 ] || [ "$NO_GATE_PRESET" -eq 1 ]; }; then
+  echo "error: --gate and --no-gate-preset apply only to ship and scout briefs; a secondmate charter is not a task" >&2
+  exit 1
+fi
+if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ] && [ "${#GATES[@]}" -gt 0 ]; then
+  echo "error: --gate applies only to direct-PR, local-only, and scout briefs; a no-mistakes ship is validated by its pipeline" >&2
+  exit 1
+fi
+for gate in ${GATES[@]+"${GATES[@]}"}; do
+  fm_gate_valid "$gate" || { echo "error: --gate: $FM_GATE_ERROR" >&2; exit 1; }
+done
+ALL_GATES=()
+if [ "$KIND" != secondmate ] && ! { [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; }; then
+  if [ "$NO_GATE_PRESET" -eq 0 ]; then
+    fm_gate_preset_read "$CONFIG" "${POS[1]:-}" || { echo "error: $FM_GATE_ERROR" >&2; exit 1; }
+    ALL_GATES+=(${FM_GATE_PRESET[@]+"${FM_GATE_PRESET[@]}"})
+  fi
+  ALL_GATES+=(${GATES[@]+"${GATES[@]}"})
+fi
 # A continuation copies the source task's Task subsections and names the carried
 # commit, both of which must be readable before anything is written.
 CONT_INTENT=
@@ -695,9 +733,18 @@ REPO=${POS[1]}
 # or when --journal forces it: a worker host renders a primary's brief and has
 # no vault of its own, so the primary forwards its own verdict.
 JOURNAL_SECTION=
-SCOUT_RULE2="2. Stay inside this worktree; outside it, write only the report and status file below, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
+SCOUT_WRITES="the report and status file below"
+GATES_SECTION=
+if [ "${#ALL_GATES[@]}" -gt 0 ]; then
+  GATES_SECTION=$(fm_gate_section "$DATA/$ID/gates.md" "${ALL_GATES[@]}")$'\n\n'
+  SCOUT_WRITES="the report, the status file below, and the gate results file named under Completion gates"
+fi
 if [ "$JOURNAL_FORCED" = 1 ] || FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-vault.sh" path >/dev/null 2>&1; then
-  SCOUT_RULE2="2. Stay inside this worktree; outside it, write only the report, the status file below, and the work-journal file named under Work journal, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
+  if [ -n "$GATES_SECTION" ]; then
+    SCOUT_WRITES="the report, the status file below, the gate results file named under Completion gates, and the work-journal file named under Work journal"
+  else
+    SCOUT_WRITES="the report, the status file below, and the work-journal file named under Work journal"
+  fi
   IFS= read -r -d '' JOURNAL_SECTION <<EOF || true
 
 # Work journal
@@ -708,6 +755,7 @@ Firstmate copies it into the captain's vault after cleanup; never write to the v
 EOF
   JOURNAL_SECTION=${JOURNAL_SECTION%$'\n'}
 fi
+SCOUT_RULE2="2. Stay inside this worktree; outside it, write only $SCOUT_WRITES, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done."
 SHIP_JOURNAL_SECTION=
 SCOUT_JOURNAL_SECTION=
 if [ -n "$JOURNAL_SECTION" ]; then
@@ -873,7 +921,7 @@ $SHARED_NO_CD_RULE
 
 $WAIT_BLOCK$INBOX_SECTION
 
-# Definition of done
+$GATES_SECTION# Definition of done
 Write your findings to \`$DATA/$ID/report.md\`.
 The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
 $LAVISH_LINE
@@ -966,7 +1014,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$SHIP_JOURNAL_SECTION$DOD
+$GATES_SECTION$SHIP_JOURNAL_SECTION$DOD
 EOF
 append_brief_include
 if [ "$CONTINUE_FROM_SET" -eq 1 ]; then

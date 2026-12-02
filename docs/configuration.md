@@ -10,6 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker brief additions and completion gates | [Home brief include](#home-brief-include-configbrief-includemd) and [completion gate presets](#completion-gate-presets-configbrief-gates) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -2065,6 +2066,20 @@ An absent or blank file changes nothing, while a present path that is not a read
 The text is static and never executed or expanded; secondmate charters never take it, and the file is local to each home rather than part of secondmate inherited configuration.
 
 `bin/fm-brief.sh`'s header owns the placement rule and its safety argument.
+
+## Completion gate presets (config/brief-gates/)
+
+Firstmate can attach opt-in completion gates to a task: shell commands such as `rojo build -o /dev/null`, `selene src`, or `pytest -q` that the worker must run and pass before it reports `done:`.
+Pass each one to `bin/fm-brief.sh` as a repeatable `--gate "<command>"` flag.
+The optional local, gitignored `config/brief-gates/<repo-name>` file holds a project's standing gates, one command per line, and blank lines and `#` comment lines are ignored.
+When the file exists, its gates come first in every direct-PR, local-only, and scout brief for that project, followed by any `--gate` flags, and `--no-gate-preset` leaves the preset out for one task.
+
+Gates apply only where no validation pipeline runs: a no-mistakes ship refuses `--gate` and never reads the preset, and secondmate charters take neither.
+The brief renders the gates in a `# Completion gates` section that tells the worker to record each result in `data/<task-id>/gates.md` and to report a gate it cannot pass for reasons outside its work as a blocker rather than looping.
+Nothing runs the gates automatically, and a continuation or worker-host brief carries the original brief's exact gates rather than reading a preset again.
+A present preset path that is not a readable regular file, or a gate that spans lines or contains three backticks, stops the scaffold before anything is written.
+
+`bin/fm-brief-gates-lib.sh` owns the gate format, the preset file, the rendered section, and its reader.
 
 ## Home branch prompt include (config/branch-prompt-include.md)
 

@@ -1395,6 +1395,74 @@ test_home_brief_include_is_appended_last() {
   pass "fm-brief.sh: the home brief include lands last on ship and scout, verbatim, and fails closed"
 }
 
+# Opt-in completion gates (bin/fm-brief-gates-lib.sh): --gate and the
+# config/brief-gates/<repo> preset render one `# Completion gates` section on
+# direct-PR, local-only, and scout briefs, which the library reads back in order;
+# a no-mistakes ship and a secondmate charter take none, and a bad gate or preset
+# stops the scaffold before anything is written.
+test_completion_gates_render_for_unpipelined_deliveries() {
+  local home config id brief out rc got expected
+  home="$TMP_ROOT/gates home"
+  config="$home/config"
+  mkdir -p "$config/brief-gates" "$home/data"
+  printf '%s\n' '# Roblox checks' '  rojo build -o /dev/null  ' '' 'selene src' > "$config/brief-gates/game"
+
+  for id in gates-direct gates-local gates-scout; do
+    case "$id" in
+      gates-direct) set -- --mode direct-PR ;;
+      gates-local) set -- --mode local-only ;;
+      gates-scout) set -- --scout ;;
+    esac
+    # shellcheck disable=SC2016 # Gate text is literal and must never expand.
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" game "$@" --gate 'pytest -q' --gate='echo "$HOME" | grep -q /' >/dev/null \
+      || fail "$id scaffold with gates failed"
+    brief="$home/data/$id/brief.md"
+    got=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$brief")
+    # shellcheck disable=SC2016 # Literal expected gate text.
+    expected=$(printf '%s\n' 'rojo build -o /dev/null' 'selene src' 'pytest -q' 'echo "$HOME" | grep -q /')
+    assert_equals "$expected" "$got" "$id did not carry the preset gates then the --gate gates, in order"
+    assert_grep "\`$home/data/$id/gates.md\`" "$brief" "$id did not name its gate results file"
+    # shellcheck disable=SC2016 # Literal brief text.
+    assert_grep 'Report `done:` only after one run in which every gate passed against your final work' "$brief" \
+      "$id did not require passing gates before done"
+    assert_grep 'blocked [at=<epoch>]: gate failed: {command}: {one-line cause}' "$brief" \
+      "$id did not bound gate failures it cannot fix"
+    [ "$(grep -n -x -e '# Completion gates' -e '# Definition of done' "$brief" | cut -d: -f2 | tr '\n' '|')" = '# Completion gates|# Definition of done|' ] \
+      || fail "$id did not place the gates immediately before its Definition of done"
+  done
+  assert_grep 'write only the report, the status file below, and the gate results file named under Completion gates' \
+    "$home/data/gates-scout/brief.md" "scout outside-write rule did not permit the gate results file"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nopreset game --scout --no-gate-preset >/dev/null || fail "--no-gate-preset scaffold failed"
+  assert_no_grep '# Completion gates' "$home/data/gates-nopreset/brief.md" "--no-gate-preset still rendered the preset"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-other other --mode local-only >/dev/null || fail "scaffold without a preset failed"
+  assert_no_grep '# Completion gates' "$home/data/gates-other/brief.md" "a project without a preset or --gate got gates"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm game --mode no-mistakes >/dev/null || fail "no-mistakes scaffold failed"
+  assert_no_grep '# Completion gates' "$home/data/gates-nm/brief.md" "a no-mistakes ship took the preset"
+
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm-flag game --mode no-mistakes --gate 'pytest -q' 2>&1); rc=$?
+  expect_code 1 "$rc" "--gate on a no-mistakes ship must be refused"
+  assert_contains "$out" "a no-mistakes ship is validated by its pipeline" "no-mistakes --gate refusal did not explain itself"
+  assert_absent "$home/data/gates-nm-flag" "a refused --gate left a partial scaffold behind"
+  out=$(FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" gates-mate --secondmate --no-projects --gate x 2>&1); rc=$?
+  expect_code 1 "$rc" "--gate on a secondmate charter must be refused"
+  assert_absent "$home/data/gates-mate" "a refused charter gate left a partial scaffold behind"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-fence game --scout --gate 'a ``` b' 2>&1); rc=$?
+  expect_code 1 "$rc" "a gate with a backtick fence must be refused"
+  assert_contains "$out" "three backticks" "fence refusal did not explain itself"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-blank game --scout --gate '  ' 2>&1); rc=$?
+  expect_code 1 "$rc" "a blank gate must be refused"
+  assert_absent "$home/data/gates-blank" "a refused blank gate left a partial scaffold behind"
+
+  rm -f "$config/brief-gates/game"
+  mkdir "$config/brief-gates/game"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-unusable game --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "an unusable preset path must stop the scaffold"
+  assert_contains "$out" "brief-gates/game must be a readable regular file" "unusable preset refusal did not name the file"
+  assert_absent "$home/data/gates-unusable" "an unusable preset left a partial scaffold behind"
+  pass "fm-brief.sh: opt-in completion gates render on unpipelined deliveries only and read back in order"
+}
+
 # --base-branch names the branch a task starts from and a ship's PR targets. It is
 # recorded as a Base branch line under # Setup, which fm-spawn reads back, and is
 # refused where no pull request carries the work.
@@ -1822,6 +1890,7 @@ test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
+test_completion_gates_render_for_unpipelined_deliveries
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm

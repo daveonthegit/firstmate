@@ -70,7 +70,8 @@
 #      data/<new-id>/handoff.md, composed by bin/fm-handoff-compose.sh;
 #   2. scaffolds data/<new-id>/brief.md with bin/fm-brief.sh --continue-from,
 #      carrying the delivery mode, forge, PR-text owner, branch prefix, base
-#      branch, upstream consent, Herdr contract, and journal section;
+#      branch, upstream consent, Herdr contract, journal section, and exact
+#      completion gates (bin/fm-brief-gates-lib.sh);
 #   3. files the continuation backlog item, queued, with the old item's title,
 #      kind, and repo;
 #   4. cleans up the old task with bin/fm-teardown.sh, which closes its item;
@@ -127,6 +128,8 @@ export FM_HOME
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
+# shellcheck source=bin/fm-brief-gates-lib.sh
+. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 # shellcheck source=bin/fm-tasks-axi-lib.sh
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
@@ -525,7 +528,7 @@ write_handoff_doc() {
 }
 
 scaffold_brief() {
-  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract
+  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract gate
   local -a args
   closes=$(request_get closes)
   if [ -e "$brief" ]; then
@@ -563,6 +566,13 @@ scaffold_brief() {
   [ -z "$base" ] || args+=(--base-branch "$base")
   ! grep -Fq '# Herdr isolation - HARD SAFETY CONTRACT' "$old_brief" || args+=(--herdr-lab)
   ! fm_brief_heading_present "$old_brief" "# Work journal" || args+=(--journal)
+  # The continuation carries exactly the old brief's completion gates.
+  if [ "$KIND" = scout ] || [ "$mode" != no-mistakes ]; then
+    args+=(--no-gate-preset)
+    while IFS= read -r gate; do
+      [ -z "$gate" ] || args+=(--gate "$gate")
+    done < <(fm_brief_gates "$old_brief")
+  fi
   args+=(--continue-from "$ID")
   "$SCRIPT_DIR/fm-brief.sh" "${args[@]}" >/dev/null || die "could not scaffold the continuation brief"
 }
