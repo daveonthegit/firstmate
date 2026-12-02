@@ -121,10 +121,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-procevent-board.sh`  | Wake on agent board comments posted by anyone other than this firstmate, through read-only GitHub polling |
 | `fm-board-post.sh`       | Post one tagged comment on the agent board as this firstmate                        |
 | `fm-board-lib.sh`        | Single owner of the `config/agent-board` format: board target, poster tag, and GitHub account |
-| `fm-procevent-cron.sh`   | Wake Firstmate on a cron schedule with a named prompt, coalescing missed slots into one fire |
+| `fm-procevent-cron.sh`   | [Scheduled process-event wakes](configuration.md#process-to-event-sources-stateprocevent) |
 | `fm-procevent-cron.py`   | The cron-expression evaluator behind `fm-procevent-cron.sh` |
-| `fm-procevent-webhook.sh` | Wake Firstmate on HMAC-verified, filtered webhook requests received on a loopback or tailnet address |
-| `fm-procevent-webhook.py` | The listener behind `fm-procevent-webhook.sh`: signature, size, path, and filter checks with a fenced result |
+| `fm-procevent-webhook.sh` | [Inbound webhook process-event wakes](configuration.md#process-to-event-sources-stateprocevent) |
+| `fm-procevent-webhook.py` | The listener behind `fm-procevent-webhook.sh` |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |

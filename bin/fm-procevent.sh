@@ -25,6 +25,8 @@
 #            executed directly, so there is no shell surface and no argument
 #            splitting. Built-in adapters register sources; nothing here parses
 #            user text.
+#            For cron, the source id starts with cron- and --baseline is
+#            required with the initial slot cutoff in whole epoch seconds.
 # register-task
 #            Record a worker-owned built-in source. Its one source record
 #            persists across rounds, and re-registration by the same task

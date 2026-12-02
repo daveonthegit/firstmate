@@ -3336,21 +3336,28 @@ Each home watches and posts to one board, so a second mate can target its own bo
 The watcher only reads the issue and its comments; the posting helper only creates one tagged comment.
 The adapter header owns the cursor, baseline-without-replay, payload, cadence, retirement commands, and failure/recovery mechanics; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling and review-request dispatch.
 
-The optional schedule adapter, [`bin/fm-procevent-cron.sh`](../bin/fm-procevent-cron.sh), wakes Firstmate on a plain five-field cron schedule, evaluated in the host's local time zone, with a named one-line prompt.
+The optional schedule adapter, [`bin/fm-procevent-cron.sh`](../bin/fm-procevent-cron.sh), wakes Firstmate on a five-field cron schedule with a named one-line prompt.
+The [cron evaluator](../bin/fm-procevent-cron.py) documents the supported expression syntax.
+Python 3 evaluates the schedule in the local time zone, and a waiting poll recalculates its next fire when the local zone changes.
 It never runs a command; each fire is only a wake carrying the prompt.
-A fired slot is recorded before its result is printed, so a slot is never fired twice, and every slot missed while nothing was polling (a sleeping host or a stopped watcher) is coalesced into one late fire that reports how many it covers.
-Its child runs only while the home is supervised, so a fire is delivered on the first supervision cycle after it is due.
-Python 3 evaluates the schedule.
+When polling resumes after downtime, the latest due slot fires and `missed` counts the older due slots it absorbed.
+The adapter records that slot before printing the result, which prevents a replay of the recorded slot and can lose its wake if the adapter stops before the runner captures it.
+After a fire, the next supervision cycle can start a new poll for the following slot.
 
 The optional inbound webhook adapter, [`bin/fm-procevent-webhook.sh`](../bin/fm-procevent-webhook.sh), binds to loopback or an address verified by the local Tailscale client at arm and listener startup.
-Each request must carry an HMAC-SHA256 signature over its raw body, using either the generic scheme or GitHub's `X-Hub-Signature-256`, and may then be required to match values at dotted JSON object paths.
-The shared secret lives in a private, user-owned file whose absolute path is the only thing registered; the listener verifies it at startup, reads the current file before authenticating each request, and stops if the file becomes unusable.
-A refused or filtered request is answered with an HTTP status and never wakes Firstmate.
-The first accepted request ends that listener's poll with one captured result, and the listener restarts on the next supervision cycle, so a sender must retry a refused connection in that gap.
-A listener that cannot bind or use its secret wakes Firstmate once with a terminal error.
-A valid signature proves only that the sender holds the secret: the captured body is untrusted evidence, and the adapter never acts on webhook content.
-Python 3 runs the listener.
-Both adapter headers own their flags, result documents, and HTTP answers; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling.
+Each request must carry an HMAC-SHA256 signature over its raw body using the selected generic or GitHub scheme.
+Optional payload filters select requests from valid JSON bodies.
+The registration stores the secret's absolute path, and the listener checks the file at startup and rereads it before authenticating each request.
+Rejected or filtered input produces no event wake.
+A listener that cannot bind or use its secret reports a terminal error to the runner.
+The Python 3 listener exits after its first accepted request and restarts on a subsequent supervision cycle.
+Senders must retry a refused connection during that gap.
+A valid signature establishes possession of the secret, and the captured body remains untrusted evidence subject to the usual approval and merge rules.
+The adapter headers own command flags and result formats, and the webhook header owns HTTP replies and request limits.
+[`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns wake handling.
+
+Both adapters are opt-in built-ins that run under home supervision.
+Arming registers a source for the next supervision reconcile, and changing an armed source requires retiring it first.
 
 A long-polling external process is registered as a *source* through its adapter, whose header and `--help` own the commands and flags.
 `bin/fm-procevent.sh` owns the generic contract; built-in adapters retain their tracked `bin/fm-procevent-<adapter>.sh` commands, while an explicitly bound external adapter routes through the trusted host contract above.
@@ -3611,7 +3618,7 @@ Making any of them a precondition is what leaves a provably dead runner owning i
 
 - Supported secondmate retirement preflights each target home's bounded `sweep-home` command before destructive teardown, snapshots its registrations outside the target, then runs the sweep at that home's final deletion or return boundary.
 - If deletion or return fails, teardown restores those registrations and reconciles them before returning the refusal.
-- A home sweep preserves cron baselines so restored schedules can resume from their last recorded slot.
+- A home sweep leaves cron baselines in the target home, and a restored schedule resumes from its baseline if that file survives the teardown attempt.
 - If restoration or rearming also fails, teardown returns a distinct status and reports the retained registration backup path for manual recovery instead of hiding the retired waits.
 - The sweep retires local registrations and machine-wide claims whose recorded state-root identity matches that home's own `state/` directory, never an inherited `FM_STATE_OVERRIDE`, through the same identity-checked, generation-bound retirement path, and leaves foreign-home claims untouched.
 - Teardown refuses with the home, lease, routing evidence, registrations, claims, and runners retained when identity is uncertain, ownership is unreadable or unreleased, or relevant state exists without a sweep-capable child script.
@@ -3721,8 +3728,9 @@ A value this command cannot use is refused by name before anything is launched, 
 **Limit captured output**
 
 `FM_PROCEVENT_MAX_OUTPUT_BYTES` (default 1048576) bounds a single captured result while the source runs; oversized output is drained but truncated with a stderr notice rather than staged or published whole or dropped.
-Cron and webhook sources require at least 1024 bytes before they can run.
-Cron also reserves room for the schedule and prompt, and webhook requests receive 413 if the complete event would exceed the configured limit.
+Cron and webhook require a capture budget of at least 1024 bytes.
+Cron arm and poll also require the budget to cover 256 bytes plus the byte lengths of the schedule and prompt.
+The webhook listener returns HTTP 413 if its complete event document would exceed the configured budget.
 
 **Durability guarantees and limits**
 
