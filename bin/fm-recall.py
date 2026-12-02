@@ -99,7 +99,7 @@ def toon_row(line: str) -> list[str]:
 
 def run_backlog_command(args: list[str], home: Path) -> str:
     result = subprocess.run(
-        args, env=dict(os.environ, FM_DATA_OVERRIDE=str(home / "data"), FM_HOME=str(home)),
+        args,
         cwd=home, capture_output=True, text=True, timeout=20,
     )
     if result.returncode:
@@ -108,28 +108,29 @@ def run_backlog_command(args: list[str], home: Path) -> str:
     return result.stdout
 
 
-def backlog_settings(home: Path) -> tuple[str, str]:
+def backlog_settings(home: Path, root: Path) -> tuple[str, str]:
     backend, archive = run_backlog_command([
         "bash", "-c",
         '. "$1/fm-tasks-axi-lib.sh" && . "$1/fm-backlog-transition-lib.sh" && '
         '{ fm_backlog_config_present "$2" "$2" || { printf "%s\\n" "$FM_BACKLOG_TRANSITION_ERROR" >&2; exit 2; }; } && '
         'fm_tasks_axi_backend "$2" && fm_tasks_axi_markdown_archive_setting "$2"',
-        "fm-recall", str(SCRIPT_DIR), str(home),
+        "fm-recall", str(SCRIPT_DIR), str(root),
     ], home).split("\n", 1)
     if backend not in ("markdown", "beads"):
         raise RecallError(f"unsupported tasks-axi backend: {backend}")
     return backend, archive.removesuffix("\n")
 
 
-def archive_source(home: Path, archive: str, found: dict[str, Source]) -> None:
-    path = Path(os.path.abspath(home / archive)) if archive else home / "data" / "done-archive.md"
-    if home not in path.parents:
+def archive_source(home: Path, data: Path, archive: str, found: dict[str, Source]) -> None:
+    root = data.parent
+    path = Path(os.path.abspath(root / archive)) if archive else data / "done-archive.md"
+    if home not in path.parents and root not in path.parents:
         return
     try:
         parent = path.parent.resolve(strict=True)
     except FileNotFoundError:
         return
-    if parent == home or home in parent.parents:
+    if parent.is_relative_to(home) or parent.is_relative_to(root):
         add_source(found, parent / path.name, "backlog-done")
 
 
@@ -181,8 +182,7 @@ def beads_sources(home: Path, found: dict[str, Source]) -> None:
                 found[f"beads:{key}"] = Source("backlog-done", signature, decision)
 
 
-def collect_sources(home: Path) -> dict[str, Source]:
-    data = home / "data"
+def collect_sources(home: Path, data: Path) -> dict[str, Source]:
     found: dict[str, Source] = {}
     for name, kind in HOME_FILES:
         add_source(found, data / name, kind)
@@ -190,12 +190,12 @@ def collect_sources(home: Path) -> dict[str, Source]:
         if entry.is_dir(follow_symlinks=False):
             for name, kind in TASK_FILES:
                 add_source(found, Path(entry.path) / name, kind)
-    backend, archive = backlog_settings(home)
+    backend, archive = backlog_settings(home, data.parent)
     if backend == "markdown":
         add_source(found, data / "backlog.md", "backlog-done")
     else:
         beads_sources(home, found)
-    archive_source(home, archive, found)
+    archive_source(home, data, archive, found)
 
     journal = vault_journal(home)
     if journal is not None:
@@ -399,8 +399,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
-def refresh(conn: sqlite3.Connection, home: Path) -> None:
-    found = collect_sources(home)
+def refresh(conn: sqlite3.Connection, home: Path, data: Path) -> None:
+    found = collect_sources(home, data)
     known = {path: (kind, signature) for path, kind, signature in
              conn.execute("SELECT path, kind, signature FROM files")}
     changed = {}
@@ -459,15 +459,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("words", nargs="+")
     args = parser.parse_args(argv)
     home = Path(os.environ["FM_HOME"])
+    data = Path(os.environ["FM_DATA_OVERRIDE"])
     db_path = home / "state" / "recall-index.sqlite3"
     try:
-        if not stat.S_ISDIR((home / "data").lstat().st_mode):
-            raise RecallError(f"not a real data directory: {home / 'data'}")
         private_cache(db_path)
         with closing(sqlite3.connect(db_path, timeout=30)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             ensure_schema(conn)
-            refresh(conn, home)
+            refresh(conn, home, data)
             hits = query(conn, args.words)
     except (RecallError, sqlite3.Error, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"fm-recall: {exc}", file=sys.stderr)

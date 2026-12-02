@@ -296,8 +296,39 @@ PY
   pass "fm-recall: overlapping queries use the same home and repair existing cache permissions"
 }
 
+test_relocated_data() {
+  local relocated out rc=0
+  new_case relocated
+  seed_home
+  recall query zanzibar >/dev/null || fail "could not prime the default data index"
+
+  relocated="$TMP_ROOT/relocated/workspace"
+  DATA="$relocated/private data"
+  mkdir -p "$DATA/scout-b"
+  printf 'The kingfisher finding.\n' > "$DATA/scout-b/report.md"
+  printf '%s\n' '- [x] settled - Relocated decision' \
+    '  Resolution recorded by fm-decision-hold.' '  Captain decision: avocet' > "$DATA/backlog.md"
+  printf '%s\n' '- [x] retained - Relocated archive decision' \
+    '  Resolution recorded by fm-decision-hold.' '  Captain decision: bittern' > "$DATA/done-archive.md"
+  printf 'backend = "markdown"\n' > "$relocated/.tasks.toml"
+  printf 'backend = "unused"\n' > "$HOME_DIR/.tasks.toml"
+
+  out=$(cd "$TMP_ROOT/relocated" && FM_DATA_OVERRIDE='workspace/private data' recall query kingfisher)
+  assert_contains "$out" "$DATA/scout-b/report.md:1" "relative data override resolves from the caller"
+  FM_DATA_OVERRIDE="$DATA" recall query zanzibar >/dev/null || rc=$?
+  expect_code 1 "$rc" "switching data directories removes stale cached hits"
+  assert_contains "$(FM_DATA_OVERRIDE="$DATA" recall query avocet)" "$DATA/backlog.md:3" "live backlog follows the override"
+  assert_contains "$(FM_DATA_OVERRIDE="$DATA" recall query bittern)" "$DATA/done-archive.md:3" "default archive follows the override"
+
+  mv "$DATA/done-archive.md" "$relocated/retained.md"
+  printf '\n[markdown]\narchive = "retained.md"\n' >> "$relocated/.tasks.toml"
+  assert_contains "$(FM_DATA_OVERRIDE="$DATA" recall query bittern)" "$relocated/retained.md:3" "configured archive is relative to the relocated backlog root"
+  [ ! -e "$relocated/state/recall-index.sqlite3" ] || fail "the cache moved to the relocated backlog root"
+  pass "fm-recall: valid data overrides replace the default corpus"
+}
+
 test_large_archive_and_beads_resolutions() {
-  local rc
+  local rc backlog_root
   new_case large
   "$RECALL_TEST_PYTHON" - "$DATA/memory-archive.md" <<'PY'
 from pathlib import Path
@@ -308,15 +339,19 @@ PY
   assert_contains "$(recall query platypus)" "$DATA/memory-archive.md:1" "an archive over eight MiB remains searchable"
 
   new_case beads
-  printf 'backend = "beads"\n[markdown]\narchive = "state/captain-done.md"\n' > "$HOME_DIR/.tasks.toml"
+  backlog_root="$TMP_ROOT/beads/workspace"
+  local FM_DATA_OVERRIDE="$backlog_root/data"
+  export FM_DATA_OVERRIDE
+  mkdir -p "$FM_DATA_OVERRIDE"
+  printf 'backend = "beads"\n[markdown]\narchive = "captain-done.md"\n' > "$backlog_root/.tasks.toml"
   printf '%s\n' '- [x] legacy - Retained after migration' \
     '  Resolution recorded by fm-decision-hold.' '  Captain decision: redpoll' \
-    > "$HOME_DIR/state/captain-done.md"
-  printf 'caribou\n' > "$HOME_DIR/tail"
+    > "$backlog_root/captain-done.md"
+  printf 'caribou\n' > "$backlog_root/tail"
   mkdir "$HOME_DIR/mock-bin"
   cat > "$HOME_DIR/mock-bin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
-[ "$PWD" = "$FM_HOME" ] || exit 2
+[ "$PWD" = "${FM_HOME%/*}/workspace" ] || exit 2
 [ -z "${TASKS_AXI_FILE+x}" ] || exit 2
 case "$*" in
   'list --fields body')
@@ -365,15 +400,15 @@ SH
   export TASKS_AXI_FILE
   assert_contains "$(recall query caribou)" "beads:ready-1:10  [backlog-done]  Chosen, yes" "Beads recall uses decoded body lines from the full home-bound detail record"
   assert_contains "$(recall query snowshoe)" "beads:done-2:3  [backlog-done]" "closed Beads evidence is searchable"
-  assert_contains "$(recall query redpoll)" "$HOME_DIR/state/captain-done.md:3" "migration retains the configured Markdown archive"
-  printf 'reindeer\n' > "$HOME_DIR/tail"
+  assert_contains "$(recall query redpoll)" "$backlog_root/captain-done.md:3" "migration retains the configured Markdown archive"
+  printf 'reindeer\n' > "$backlog_root/tail"
   assert_contains "$(recall query reindeer)" "beads:ready-1:10" "tail-only changes invalidate the cached decision"
   local term
   for term in muskox vicuna wildebeest caribou chosen; do
     rc=0; recall query "$term" >/dev/null || rc=$?
     expect_code 1 "$rc" "unrelated, pending, and replaced Beads text is excluded"
   done
-  touch "$HOME_DIR/failed-listing"
+  touch "$backlog_root/failed-listing"
   rc=0; recall query reindeer > "$TMP_ROOT/beads.out" 2>/dev/null || rc=$?
   expect_code 2 "$rc" "a backend failure propagates"
   assert_equals "" "$(cat "$TMP_ROOT/beads.out")" "a failed backend read cannot serve cached results"
@@ -445,5 +480,6 @@ fm_test_run \
   test_incremental_refresh \
   test_ranking_and_tokenization \
   test_private_absolute_home_index \
+  test_relocated_data \
   test_large_archive_and_beads_resolutions \
   test_settlement_lifecycle
