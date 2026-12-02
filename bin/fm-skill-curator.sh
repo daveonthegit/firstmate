@@ -3,7 +3,6 @@
 # recoverable archival for user-owned local skills. No model calls.
 #
 # Usage:
-#   fm-skill-curator.sh list
 #   fm-skill-curator.sh stale
 #   fm-skill-curator.sh used <name>
 #   fm-skill-curator.sh pin <name>
@@ -13,7 +12,6 @@
 #   fm-skill-curator.sh --help
 #
 # A local skill is an untracked, ignored directory under .agents/skills/.
-# list reports idle days, pin status, and last-use source (file or ledger).
 # Last use is the later of the SKILL.md mtime and the latest recorded event.
 # used records an actual load or use. stale lists unpinned skills idle for
 #   at least 30 days. archive --stale moves that set into private state.
@@ -25,6 +23,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_LOCAL_SKILL_PROG=skill-curator
 
+# shellcheck source=bin/fm-git-exclude-lib.sh
+. "$SCRIPT_DIR/fm-git-exclude-lib.sh"
 # shellcheck source=bin/fm-local-skill-lib.sh
 . "$SCRIPT_DIR/fm-local-skill-lib.sh"
 
@@ -85,15 +85,6 @@ rows() {
   done
 }
 
-cmd_list() {
-  local name epoch src idle pinned day
-  rows | while read -r name epoch src idle pinned; do
-    day=$(fm_local_skill_date "$epoch") || return 1
-    printf 'skill=%s last_used=%s idle_days=%s via=%s pinned=%s\n' \
-      "$name" "$day" "$idle" "$src" "$pinned"
-  done
-}
-
 cmd_stale() {
   local name epoch src idle pinned day total=0 stale=0 held=0 out
   out=$(rows) || return 1
@@ -123,7 +114,9 @@ archive_one() {
   [ "$(( (now - epoch) / 86400 ))" -ge "$STALE_DAYS" ] || return 0
   stamp=$(fm_local_skill_stamp) || return 1
   dest="$ARCHIVE/$name-$stamp"
-  mkdir -p "$ARCHIVE" || return 1
+  mkdir -p "$SKILL_STATE" || return 1
+  (umask 077 && mkdir -p "$ARCHIVE") || return 1
+  fm_local_skill_private_tree "$ROOT_DIR/.agents/skills/$name" || return 1
   fm_local_skill_rename "$ROOT_DIR/.agents/skills/$name" "$dest" || return 1
   printf 'archived skill=%s kept=%s\n' "$name" "${dest#"$ROOT_DIR"/}"
 }
@@ -197,7 +190,6 @@ if [ -L "$PINS" ] || { [ -e "$PINS" ] && { [ ! -f "$PINS" ] || [ ! -r "$PINS" ];
 fi
 
 case "${1:-}" in
-  list) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_list ;;
   stale) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_stale ;;
   used) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; need_local "$2"; fm_local_skill_record used "$2"; printf 'recorded use skill=%s\n' "$2" ;;
   pin) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; cmd_pin "$2" ;;

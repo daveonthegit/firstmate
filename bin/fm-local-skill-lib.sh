@@ -47,25 +47,20 @@ fm_local_skill_require_git() {
   fi
 }
 
-fm_local_skill_exclude_file() {
-  local root=$1 path
-  path=$(git -C "$root" rev-parse --git-path info/exclude) || return 1
-  case "$path" in
-    /*) printf '%s\n' "$path" ;;
-    *) printf '%s/%s\n' "$root" "$path" ;;
-  esac
-}
-
 fm_local_skill_lock() {
   local exclude
-  exclude=$(fm_local_skill_exclude_file "$ROOT_DIR") || return 1
-  mkdir -p "$(dirname "$exclude")" || return 1
-  exec 9>>"$exclude.fm-local-skills.lock" || return 1
-  ruby -e 'abort "could not lock local skill mutations" unless File.for_fd(9).flock(File::LOCK_EX)'
+  exclude=$(fm_git_exclude_file "$ROOT_DIR") || return 1
+  fm_git_exclude_lock "$exclude"
 }
 
 fm_local_skill_exclude_line() {
-  printf '/.agents/skills/%s/\n' "$1"
+  local name
+  name=$(printf '%s\n' "$1" | sed 's/[][?*\\]/\\&/g') || return 1
+  printf '/.agents/skills/%s/\n' "$name"
+}
+
+fm_local_skill_private_tree() {
+  find "$1" -type d -exec chmod 700 {} + -o -type f -exec chmod 600 {} +
 }
 
 fm_local_skill_private_state() {
@@ -82,7 +77,7 @@ fm_local_skill_private_state() {
 
 fm_local_skill_ignored_dir() {
   local tracked
-  tracked=$(git -C "$1" ls-files -- "$2") || return 1
+  tracked=$(git --literal-pathspecs -C "$1" ls-files -- "$2") || return 1
   if [ -n "$tracked" ] || ! git -C "$1" check-ignore -q -- "$2/"; then
     fm_local_skill_err "$2/ is not ignored as an untracked directory"
     return 1
@@ -179,49 +174,42 @@ fm_local_skill_exclude_remove() {
 
 fm_local_skill_install() (
   local src=$1 name=$2 event=$3 detail=$4 digest=${5:-}
-  local rel=".agents/skills/$2" exclude line added=0 needs_rule=0 tmp='' placement dest
+  local rel=".agents/skills/$2" exclude line added='' tmp='' placement dest
   dest="$ROOT_DIR/$rel"
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     fm_local_skill_err "$rel already exists; pick another name or archive the existing skill first"
     return 1
   fi
-  exclude=$(fm_local_skill_exclude_file "$ROOT_DIR") || return 1
-  line=$(fm_local_skill_exclude_line "$name")
+  exclude=$(fm_git_exclude_file "$ROOT_DIR") || return 1
+  line=$(fm_local_skill_exclude_line "$name") || return 1
   mkdir -p "$ROOT_DIR/.agents/skills" || return 1
   trap '
     rc=$?
     if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
-    if [ "$rc" -ne 0 ] && [ "$added" -eq 1 ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+    if [ "$rc" -ne 0 ] && [ -n "$added" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
       fm_local_skill_exclude_remove "$exclude" "$line" ||
         fm_local_skill_err "could not remove the unused rule for $rel from $exclude"
     fi
   ' EXIT
 
-  fm_local_skill_has_file "$src" || return 1
   placement=$src
-  if [ "$event" = installed ]; then
+  if [ "$event" = restored ]; then
+    fm_local_skill_has_file "$src" || return 1
+    fm_local_skill_private_tree "$src" || return 1
+  else
+    mkdir -p "$SKILL_STATE" || return 1
     tmp=$(mktemp -d "$SKILL_STATE/.install.XXXXXX") || return 1
     placement="$tmp/skill"
-    mkdir "$placement" && cp "$src/SKILL.md" "$placement/SKILL.md" || return 1
-    fm_local_skill_review "$placement/SKILL.md" "$name" "$digest" || return 1
-  fi
-  if [ -e "$exclude" ]; then
-    grep -qxF -- "$line" "$exclude" || {
-      [ "$?" -eq 1 ] || return 1
-      needs_rule=1
-    }
-  else
-    needs_rule=1
-  fi
-  if [ "$needs_rule" -eq 1 ]; then
-    if [ -s "$exclude" ] && [ -n "$(tail -c 1 "$exclude")" ]; then
-      printf '\n' >> "$exclude" || return 1
+    mkdir -m 700 "$placement" || return 1
+    (umask 077 && cat < "$src" > "$placement/SKILL.md") || return 1
+    if [ "$event" = installed ]; then
+      fm_local_skill_review "$placement/SKILL.md" "$name" "$digest" || return 1
     fi
-    printf '%s\n' "$line" >> "$exclude" || return 1
-    added=1
   fi
+  added=$(fm_git_exclude_append "$exclude" "$line") || return 1
   fm_local_skill_ignored_dir "$ROOT_DIR" "$rel" || return 1
   fm_local_skill_rename "$placement" "$dest" || return 1
+  [ -n "$event" ] || return 0
   if ! fm_local_skill_record "$event" "$name" "$detail"; then
     if ! fm_local_skill_rename "$dest" "$placement"; then
       fm_local_skill_err "'$name' remains installed but $event could not be recorded"

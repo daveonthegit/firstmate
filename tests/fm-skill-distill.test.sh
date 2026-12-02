@@ -73,6 +73,10 @@ test_draft_stages_valid_private_frontmatter() {
     abort "wrong skill fields" unless fields == { "name" => "123", "description" => ARGV[1] }
     abort "staging changed the body fixture" unless body == "\n" + File.binread(ARGV[2])
   ' "$skill" "$description" "$TMP_ROOT/body.md"
+  ruby -e '
+    abort "draft directory must have mode 0700" unless (File.stat(File.dirname(ARGV[0])).mode & 0777) == 0700
+    ARGV.each { |path| abort "draft file must have mode 0600" unless (File.stat(path).mode & 0777) == 0600 }
+  ' "$skill" "${skill%/*}/source"
   assert_equals 'draft=123 task=task-a' "$(distill "$home" list)" "staged draft not listed"
   assert_absent "$home/.agents/skills/123" "draft touched a skill path"
   git -C "$home/data" add -A -- .
@@ -122,6 +126,10 @@ test_approval_installs_only_reviewed_bytes_and_can_retry() {
   out=$(distill "$home" approve rojo-publish "$digest")
   assert_contains "$out" "installed skill=.agents/skills/rojo-publish/SKILL.md" "approve did not report install"
   cmp "$expected" "$dest/SKILL.md" || fail "installed bytes differ from review"
+  ruby -e '
+    abort "installed directory must have mode 0700" unless (File.stat(ARGV[0]).mode & 0777) == 0700
+    abort "installed file must have mode 0600" unless (File.stat(ARGV[1]).mode & 0777) == 0600
+  ' "$dest" "$dest/SKILL.md"
   assert_absent "$dest/SKILL.md.bak" "approval installed an unreviewed backup"
   assert_absent "$dest/source" "approval installed provenance alongside the skill"
   assert_absent "$draft_dir" "draft left behind after install"
@@ -206,11 +214,98 @@ BASH
   pass "rollback filter errors preserve other skills' effective Git exclusion"
 }
 
+test_body_path_is_literal() {
+  local home
+  home=$(new_home literal-body)
+  (
+    cd "$home"
+    printf 'Use the selected file.\n' > ./-
+    printf 'Read stdin by mistake.\n' | distill "$home" draft task-a literal-body --description 'File test' --body-file - >/dev/null
+  )
+  assert_contains "$(distill "$home" show literal-body)" "Use the selected file." "draft used stdin instead of the selected path"
+  pass "a literal dash body filename supplies procedure bytes"
+}
+
+test_stow_and_linked_exclusions_share_the_rollback_boundary() {
+  local home linked file shim digest actual_grep rollback_pid hook_pid offload_pid attempt
+  home=$(new_home shared-exclude)
+  linked="$TMP_ROOT/linked"
+  git -C "$home" worktree add -q -b linked "$linked"
+  printf '/.agents/skills/existing/\n' >> "$home/.git/info/exclude"
+  printf '!/.agents/skills/neg-skill/\n' >> "$home/.gitignore"
+  draft "$home" neg-skill >/dev/null
+  digest=$(review_digest "$home" neg-skill)
+  file="$TMP_ROOT/stow.md"
+  printf -- '---\nname: Legacy\ndescription: Stow fixture.\n---\n\nApproved stow bytes.\n' > "$file"
+  actual_grep=$(command -v grep)
+  shim="$TMP_ROOT/shared-shim"
+  mkdir "$shim"
+  cat > "$shim/grep" <<'BASH'
+#!/usr/bin/env bash
+if [ "$1" != -vxF ]; then exec "$REAL_GREP" "$@"; fi
+"$REAL_GREP" "$@" || exit "$?"
+if perl -MFcntl=LOCK_EX,LOCK_NB -e '
+  open my $lock, ">>", $ARGV[0] or die $!;
+  exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1);
+' "${@: -1}.fm-local-skills.lock"; then
+  exit 2
+fi
+touch "$COORDINATION/rollback-ready"
+for ((n=0; n<100; n++)); do
+  [ ! -f "$COORDINATION/release" ] || exit 0
+  sleep 0.05
+done
+exit 2
+BASH
+  chmod +x "$shim/grep"
+  PATH="$shim:$PATH" REAL_GREP="$actual_grep" COORDINATION="$shim" \
+    distill "$home" approve neg-skill "$digest" > "$shim/approve.log" 2>&1 &
+  rollback_pid=$!
+  for ((attempt=0; attempt<100; attempt++)); do
+    [ ! -f "$shim/rollback-ready" ] || break
+    sleep 0.05
+  done
+  if [ ! -f "$shim/rollback-ready" ]; then
+    fail "approval rollback did not reach the locked filter: $(cat "$shim/approve.log")"
+  fi
+  (
+    # shellcheck source=bin/fm-git-exclude-lib.sh
+    . "$ROOT/bin/fm-git-exclude-lib.sh"
+    exclude=$(fm_git_exclude_file "$linked")
+    touch "$shim/hook-ready"
+    fm_git_exclude_lock "$exclude"
+    fm_git_exclude_append "$exclude" '.fm-test-hook' >/dev/null
+  ) &
+  hook_pid=$!
+  distill "$home" offload 'Legacy[stow]' "$file" > "$shim/stow.log" 2>&1 &
+  offload_pid=$!
+  for ((attempt=0; attempt<100; attempt++)); do
+    [ ! -f "$shim/hook-ready" ] || break
+    sleep 0.05
+  done
+  touch "$shim/release"
+  assert_present "$shim/hook-ready" "linked hook writer did not reach the shared boundary"
+  if wait "$rollback_pid"; then fail "approval succeeded in a re-included directory"; fi
+  wait "$hook_pid" || fail "linked hook exclusion failed"
+  wait "$offload_pid" || fail "$(cat "$shim/stow.log")"
+  assert_not_contains "$(cat "$shim/approve.log")" "could not remove" "rollback failed to remove its own rule"
+  git -C "$linked" check-ignore -q -- .fm-test-hook || fail "rollback lost the linked hook exclusion"
+  git -C "$home" check-ignore -q -- '.agents/skills/Legacy[stow]/SKILL.md' || fail "stow skill is stageable"
+  cmp "$file" "$home/.agents/skills/Legacy[stow]/SKILL.md" || fail "stow altered the approved bytes"
+  if distill "$home" offload 'Legacy[stow]' "$TMP_ROOT/body.md" >/dev/null 2>&1; then
+    fail "stow overwrote a published skill"
+  fi
+  pass "rollback preserves concurrent stow and linked-worktree exclusions"
+}
+
 set -e
+umask 022
 write_body "$TMP_ROOT/body.md"
 fm_test_run \
   test_draft_stages_valid_private_frontmatter \
   test_approval_installs_only_reviewed_bytes_and_can_retry \
   test_review_and_approval_reject_invalid_parsed_fields \
   test_approval_refuses_git_collisions_and_rejection_clears_queue \
-  test_failed_rollback_filter_preserves_exclude_rules
+  test_failed_rollback_filter_preserves_exclude_rules \
+  test_body_path_is_literal \
+  test_stow_and_linked_exclusions_share_the_rollback_boundary

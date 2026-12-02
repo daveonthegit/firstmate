@@ -7342,20 +7342,14 @@ mkdir -p "$TASK_TMP/gotmp"
 mkdir -p "$STATE"
 STATE_REAL=$(cd "$STATE" && pwd -P)
 TURNEND="$STATE_REAL/$ID.turn-ended"
-exclude_path() {
-  local rel=$1 EXCL
-  # git rev-parse --git-path is relative to the repository, not to this
-  # process's cwd. A caller sitting in another worktree must not mkdir
-  # against its own .git file.
-  EXCL=$(git -C "$WT" rev-parse --git-path info/exclude 2>/dev/null || true)
-  [ -n "$EXCL" ] || return 0
-  case "$EXCL" in
-    /*) ;;
-    *) EXCL="$WT/$EXCL" ;;
-  esac
-  mkdir -p "$(dirname "$EXCL")"
-  grep -qxF "$rel" "$EXCL" 2>/dev/null || echo "$rel" >>"$EXCL"
-}
+# shellcheck source=bin/fm-git-exclude-lib.sh
+. "$SCRIPT_DIR/fm-git-exclude-lib.sh"
+exclude_path() (
+  local rel=$1 exclude
+  exclude=$(fm_git_exclude_file "$WT" 2>/dev/null) || return 0
+  fm_git_exclude_lock "$exclude" || return 1
+  fm_git_exclude_append "$exclude" "$rel" >/dev/null
+)
 # Tracked project settings must never be overwritten or removed as task wiring,
 # so a crewmate or scout whose project tracks .claude/settings.local.json takes
 # the secondmate shape: hooks and launch policy in one private

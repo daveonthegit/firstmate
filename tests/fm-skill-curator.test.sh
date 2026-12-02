@@ -61,14 +61,10 @@ test_stale_listing_uses_ledger_and_pins() {
   curator "$home" used 01 >/dev/null
   curator "$home" pin pinned-skill >/dev/null
 
-  out=$(curator "$home" list)
-  assert_not_contains "$out" "tracked-skill" "tracked skill listed as local"
-  assert_contains "$out" "skill=briefed-skill" "local skill missing from list"
-  assert_contains "$out" "idle_days=0 via=ledger pinned=no" "recorded use not counted"
-  assert_contains "$out" "skill=pinned-skill" "pinned skill missing from list"
-  assert_contains "$out" "pinned=yes" "pin not shown"
+  if curator "$home" list >/dev/null 2>&1; then fail "removed inventory command succeeded"; fi
 
   out=$(curator "$home" stale)
+  assert_not_contains "$out" "tracked-skill" "tracked skill appeared in the stale report"
   assert_contains "$out" "stale skill=1 " "numerically similar name refreshed idle skill"
   assert_contains "$out" "idle_days=45" "idle days not computed from the aged record"
   assert_contains "$out" "stale skill=briefed-skill" "brief mention refreshed last use"
@@ -84,6 +80,15 @@ test_stale_listing_uses_ledger_and_pins() {
   assert_contains "$out" "cannot read private usage ledger" "unreadable ledger was not reported"
   assert_present "$home/.agents/skills/1/SKILL.md" "archive used an incomplete stale set"
   pass "staleness uses the common threshold, explicit usage, and pins"
+}
+
+assert_private_tree() {
+  ruby -e '
+    ARGV.each do |path|
+      expected = File.directory?(path) ? 0700 : 0600
+      abort "unexpected mode on #{path}" unless (File.stat(path).mode & 0777) == expected
+    end
+  ' "$1" "$1/SKILL.md" "$1/references" "$1/references/notes.md"
 }
 
 test_archive_and_restore_exact_skill_with_private_assets() {
@@ -117,6 +122,7 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   assert_no_grep $'\tarchived\t' "$ledger" "archive appended a usage event"
   archive=$(printf '%s\n' "$home"/state/local-skills/archive/mesh-????????T??????Z)
   diff -r "$expected" "$archive" || fail "archive changed the original skill tree"
+  assert_private_tree "$archive"
 
   printf '!/.agents/skills/mesh/\n/.agents/skills/mesh/SKILL.md\n' >> "$home/.gitignore"
   if out=$(curator "$home" restore mesh 2>&1); then fail "restore into a partially ignored directory succeeded"; fi
@@ -138,6 +144,7 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   assert_contains "$out" "restored skill=.agents/skills/mesh/SKILL.md" "exact name restore not reported"
   diff -r "$expected" "$base" || fail "restore changed the original skill tree"
   assert_absent "$archive" "successful restore retained a duplicate"
+  assert_private_tree "$base"
   git -C "$home" check-ignore -q -- .agents/skills/mesh/references/notes.md || fail "restored reference was not ignored"
   assert_not_contains "$(curator "$home" stale)" "skill=mesh " "restored skill still stale"
   if out=$(curator "$home" restore mesh 2>&1); then fail "restore over an installed skill succeeded"; fi
@@ -148,6 +155,7 @@ test_archive_and_restore_exact_skill_with_private_assets() {
 }
 
 set -e
+umask 022
 fm_test_run \
   test_stale_listing_uses_ledger_and_pins \
   test_archive_and_restore_exact_skill_with_private_assets

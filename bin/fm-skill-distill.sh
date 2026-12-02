@@ -8,6 +8,7 @@
 #   fm-skill-distill.sh show <name>
 #   fm-skill-distill.sh approve <name> <sha256>
 #   fm-skill-distill.sh reject <name>
+#   fm-skill-distill.sh offload <name> <skill-file>
 #   fm-skill-distill.sh --help
 #
 # draft reads source paths under data/<task-id>/ and stages the complete
@@ -19,6 +20,7 @@
 #   SKILL.md alone as an ignored local skill. It clears the staged draft
 #   after installation and usage recording succeed.
 # reject clears a draft without installing it.
+# offload installs a complete SKILL.md from an approved stow proposal.
 #
 # bin/fm-local-skill-lib.sh owns the private record layout and dependencies.
 # bin/fm-skill-curator.sh owns usage, staleness, and archival.
@@ -30,6 +32,8 @@ FM_HOME="${FM_HOME:-}"
 DATA="${FM_DATA_OVERRIDE:-${FM_HOME:-$FM_ROOT}/data}"
 FM_LOCAL_SKILL_PROG=skill-distill
 
+# shellcheck source=bin/fm-git-exclude-lib.sh
+. "$SCRIPT_DIR/fm-git-exclude-lib.sh"
 # shellcheck source=bin/fm-local-skill-lib.sh
 . "$SCRIPT_DIR/fm-local-skill-lib.sh"
 
@@ -91,6 +95,8 @@ cmd_draft() (
     fm_local_skill_err "$rel already exists or is tracked; pick another name"
     exit 1
   fi
+  mkdir -p "$SKILL_STATE"
+  umask 077
   mkdir -p "$DRAFTS"
   tmp=$(mktemp -d "$DRAFTS/.draft.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
@@ -105,7 +111,7 @@ cmd_draft() (
       print Psych.dump({ "name" => name, "description" => description })
       puts "---", ""
     ' -- "$name" "$desc"
-    cat "$body"
+    cat < "$body"
   } > "$tmp/SKILL.md"
   fm_local_skill_review "$tmp/SKILL.md" "$name" >/dev/null
   printf 'task=%s\nsources=%s\ndrafted_at=%s\n' "$task" "${sources# }" "$(date +%s)" > "$tmp/source"
@@ -135,9 +141,23 @@ cmd_approve() {
     exit 2
   fi
   task=$(sed -n 's/^task=//p' "$DRAFTS/$name/source")
-  fm_local_skill_install "$DRAFTS/$name" "$name" installed "$task" "$digest"
+  fm_local_skill_install "$DRAFTS/$name/SKILL.md" "$name" installed "$task" "$digest"
   rm -rf "${DRAFTS:?}/$name"
   printf 'installed skill=.agents/skills/%s/SKILL.md exclude=%s\n' "$name" "$(fm_local_skill_exclude_line "$name")"
+}
+
+cmd_offload() {
+  local name=$1 file=$2
+  case "$name" in
+    ''|.|..|*/*|*$'\r'*|*$'\n'*)
+      fm_local_skill_err "offload name must be a single directory name"; return 2 ;;
+  esac
+  if [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
+    fm_local_skill_err "offload requires a readable, non-empty SKILL.md"
+    return 2
+  fi
+  fm_local_skill_install "$file" "$name" '' '' || return 1
+  printf 'installed skill=.agents/skills/%s/SKILL.md\n' "$name"
 }
 
 case "${1:-}" in
@@ -146,7 +166,7 @@ esac
 
 fm_local_skill_private_state || exit 1
 case "${1:-}" in
-  draft|approve|reject) fm_local_skill_lock || exit 1 ;;
+  draft|approve|reject|offload) fm_local_skill_lock || exit 1 ;;
 esac
 
 case "${1:-}" in
@@ -154,6 +174,7 @@ case "${1:-}" in
   list) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_list ;;
   show) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; need_name "$2"; need_draft "$2"; fm_local_skill_review "$DRAFTS/$2/SKILL.md" "$2" ;;
   approve) [ "$#" -eq 3 ] || { usage >&2; exit 2; }; cmd_approve "$2" "$3" ;;
+  offload) [ "$#" -eq 3 ] || { usage >&2; exit 2; }; cmd_offload "$2" "$3" ;;
   reject)
     [ "$#" -eq 2 ] || { usage >&2; exit 2; }
     need_name "$2"
