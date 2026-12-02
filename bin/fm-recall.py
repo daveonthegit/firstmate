@@ -18,7 +18,7 @@ import sys
 from typing import Iterator
 from uuid import uuid4
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 WINDOW_LINES = 60
 HEADING = re.compile(r"^#{1,6}\s+(.*\S)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -295,33 +295,40 @@ def resolution_chunks(
     lines: list[str], first_line: int, title: str, done: bool, captain_held: bool,
 ) -> Iterator[Chunk]:
     i = 0
-    while i < len(lines) and (not lines[i].strip() or HOLD_STAMP.fullmatch(lines[i])
-                              or lines[i].startswith("Captain hold origin: ")):
-        i += 1
-    if i == len(lines) or lines[i] not in RESOLUTION_LEADERS:
-        return
-    i += 1
-    digest = mode = ""
     while i < len(lines):
-        if lines[i].startswith("Decision digest: "):
-            digest = lines[i].removeprefix("Decision digest: ")
-        elif lines[i].startswith("Resolution mode: "):
-            mode = lines[i].removeprefix("Resolution mode: ")
-        elif lines[i].strip() and not lines[i].startswith("Routed identities: "):
-            break
+        while i < len(lines) and (not lines[i].strip() or HOLD_STAMP.fullmatch(lines[i])
+                                  or lines[i].startswith("Captain hold origin: ")):
+            i += 1
+        if i == len(lines) or lines[i] not in RESOLUTION_LEADERS:
+            return
         i += 1
-    settled = not captain_held if mode in ("released", "forge-released") else done
-    if not settled:
-        return
-    label = DECISION_LABEL.fullmatch(lines[i]) if i < len(lines) else None
-    if label is None:
-        return
-    if label[1]:
-        lines[i] = label[1]
-    else:
-        i += 1
-    end = resolution_end(lines, i, digest)
-    yield from windowed(first_line + i, 0, title, lines[i:end])
+        digest = mode = ""
+        while i < len(lines):
+            if lines[i].startswith("Decision digest: "):
+                digest = lines[i].removeprefix("Decision digest: ")
+            elif lines[i].startswith("Resolution mode: "):
+                mode = lines[i].removeprefix("Resolution mode: ")
+            elif lines[i].strip() and not lines[i].startswith("Routed identities: "):
+                break
+            i += 1
+        label = DECISION_LABEL.fullmatch(lines[i]) if i < len(lines) else None
+        if label is None:
+            return
+        if label[1]:
+            lines[i] = label[1]
+        else:
+            i += 1
+        end = resolution_end(lines, i, digest)
+        if end == i:
+            return
+        settled = not captain_held if mode in ("released", "forge-released") else done
+        if settled:
+            yield from windowed(first_line + i, 0, title, lines[i:end])
+        i = end
+        if i < len(lines) and lines[i].startswith("Selected answer: "):
+            i += 1
+        if i == len(lines) or lines[i].strip():
+            return
 
 
 def chunk_decisions(lines: list[str]) -> Iterator[Chunk]:

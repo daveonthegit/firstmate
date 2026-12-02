@@ -29,7 +29,7 @@
 # done-archive.md in the selected data directory, including after a Beads
 # migration. Relative archive paths start at the data directory's parent.
 # The archive must resolve inside the selected home or that backlog root.
-# Only the newest resolution in each task record is eligible. Release resolutions
+# Each settled resolution in a task record is eligible. Release resolutions
 # become searchable once the task leaves its captain hold. Other resolutions
 # require a done task. Decision hits display the task title and match only
 # the decision text or reconciliation evidence.
@@ -44,8 +44,9 @@
 # Environment: FM_HOME selects the home for the index and vault configuration.
 # FM_DATA_OVERRIDE can select a relocated data directory, including a directly
 # named external directory. Relative overrides start at the caller's working
-# directory. An override under the resolved home path must stay within that
-# home after symlink resolution. Unset or rejected overrides use FM_HOME/data.
+# directory. An override beneath either spelling of the home (logical or
+# resolved) must stay within it after symlink resolution. Unset or rejected
+# overrides use FM_HOME/data.
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -74,15 +75,23 @@ for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
   fi
 done
 [ -n "$PYTHON" ] || die "Python 3.11+ is required"
-FM_HOME=$(CDPATH='' cd -- "${FM_HOME:-$FM_ROOT}" && pwd -P) || die "cannot resolve FM_HOME"
+HOME_LOGICAL=$(CDPATH='' cd -L -- "${FM_HOME:-$FM_ROOT}" && pwd -L) || die "cannot resolve FM_HOME"
+FM_HOME=$(CDPATH='' cd -P -- "$HOME_LOGICAL" && pwd -P) || die "cannot resolve FM_HOME"
 # shellcheck source=bin/fm-backlog-transition-lib.sh disable=SC1091
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 DATA=
 if [ -n "${FM_DATA_OVERRIDE:-}" ] &&
   fm_backlog_directory_present "$FM_DATA_OVERRIDE" "data directory" &&
-  (CDPATH='' cd -L -- "$FM_DATA_OVERRIDE" 2>/dev/null &&
-    fm_backlog_record_parent_authorized "$PWD/." "data directory" "$PWD" parent-only); then
+  override=$(CDPATH='' cd -L -- "$FM_DATA_OVERRIDE" 2>/dev/null && pwd -L); then
   DATA=$(fm_backlog_data_absolute "$FM_DATA_OVERRIDE" 2>/dev/null) || DATA=
+  case "$override" in
+    "$HOME_LOGICAL"|"${HOME_LOGICAL%/}"/*|"$FM_HOME"|"${FM_HOME%/}"/*)
+      case "$DATA" in
+        "$FM_HOME"|"${FM_HOME%/}"/*) ;;
+        *) DATA= ;;
+      esac
+      ;;
+  esac
 fi
 if [ -z "$DATA" ]; then
   fm_backlog_directory_present "$FM_HOME/data" "data directory" ||

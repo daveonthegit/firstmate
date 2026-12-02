@@ -336,15 +336,24 @@ test_relocated_data_rejects_home_escape() {
   printf 'backend = "markdown"\n' > "$sibling/.tasks.toml"
   printf 'The kingfisher finding.\n' > "$sibling/data/scout-b/report.md"
   ln -s "$sibling" "$HOME_DIR/bridge"
+  ln -s "$HOME_DIR" "$TMP_ROOT/data-escape/current"
 
-  for override in "$HOME_DIR/bridge/data" "./home/bridge/data"; do
+  for override in "$HOME_DIR/bridge/data" ./home/bridge/data "$TMP_ROOT/data-escape/current/bridge/data" ./current/bridge/data; do
     rc=0
-    out=$(cd "$TMP_ROOT/data-escape" && FM_DATA_OVERRIDE="$override" recall query kingfisher) || rc=$?
+    out=$(cd "$TMP_ROOT/data-escape" && HOME="$TMP_ROOT/user" FM_HOME=./current \
+      FM_DATA_OVERRIDE="$override" "$RECALL_SH" query kingfisher) || rc=$?
     expect_code 1 "$rc" "an in-home override cannot expose a sibling home's report"
     assert_equals "" "$out" "the query emits no sibling-home content"
   done
-  assert_contains "$(FM_DATA_OVERRIDE="$HOME_DIR/bridge/data" recall query zanzibar)" \
+  out=$(cd "$TMP_ROOT/data-escape" && HOME="$TMP_ROOT/user" FM_HOME=./current \
+    FM_DATA_OVERRIDE=./current/bridge/data "$RECALL_SH" query zanzibar)
+  assert_contains "$out" \
     "$DATA/scout-a/report.md:7" "an escaping override falls back to the selected home's data"
+  mkdir -p "$HOME_DIR/relocated/scout-c"
+  printf 'The goldfinch finding.\n' > "$HOME_DIR/relocated/scout-c/report.md"
+  out=$(cd "$TMP_ROOT/data-escape" && HOME="$TMP_ROOT/user" FM_HOME=./current \
+    FM_DATA_OVERRIDE=./current/relocated "$RECALL_SH" query goldfinch)
+  assert_contains "$out" "$HOME_DIR/relocated/scout-c/report.md:1" "an aliased in-home override remains usable"
   pass "fm-recall: data overrides cannot escape the home through a parent symlink"
 }
 
@@ -397,11 +406,16 @@ key = sys.argv[1]
 leader = "Resolution recorded by fm-captain-hold."
 decision = "Detail " * 180 + "\n\nUse the " + Path("tail").read_text().strip() + ' design, with "quotes".'
 digest = sha256(decision.encode()).hexdigest()
+earlier = "Use the curlew interface."
+earlier_digest = sha256(earlier.encode()).hexdigest()
 records = {
     "ready-1": ("Chosen, yes", "queued", "-",
                 "Captain hold set: 2026-12-02\n\n" + leader +
                 "\nResolution mode: released\n"
-                f"Decision digest: {digest}\n\nCaptain decision:\n{decision}\n\nOld vicuna implementation."),
+                f"Decision digest: {digest}\n\nCaptain decision:\n{decision}\n"
+                "Selected answer: omitted from recall\n\n"
+                f"{leader}\nDecision digest: {earlier_digest}\nResolution mode: released\n"
+                f"\nCaptain decision:\n{earlier}\n\nOld vicuna implementation."),
     "done-2": ("Archive", "done", "captain", leader + "\nReconciliation evidence:\nSnowshoe hare evidence."),
     "pending-4": ("Pending", "done", "captain",
                   "Captain hold set: 2026-12-02\n\n" + leader +
@@ -420,12 +434,13 @@ SH
   local PATH="$HOME_DIR/mock-bin:$PATH" TASKS_AXI_FILE="$TMP_ROOT/another-home"
   export TASKS_AXI_FILE
   assert_contains "$(recall query caribou)" "beads:ready-1:10  [backlog-done]  Chosen, yes" "Beads recall uses decoded body lines from the full home-bound detail record"
+  assert_contains "$(recall query curlew)" "beads:ready-1:" "an earlier settled Beads decision remains searchable"
   assert_contains "$(recall query snowshoe)" "beads:done-2:3  [backlog-done]" "closed Beads evidence is searchable"
   assert_contains "$(recall query redpoll)" "$backlog_root/captain-done.md:3" "migration retains the configured Markdown archive"
   printf 'reindeer\n' > "$backlog_root/tail"
   assert_contains "$(recall query reindeer)" "beads:ready-1:10" "tail-only changes invalidate the cached decision"
   local term
-  for term in muskox vicuna wildebeest caribou chosen; do
+  for term in muskox vicuna wildebeest caribou chosen omitted; do
     rc=0; recall query "$term" >/dev/null || rc=$?
     expect_code 1 "$rc" "unrelated, pending, and replaced Beads text is excluded"
   done
@@ -488,6 +503,7 @@ SH
   HOME="$TMP_ROOT/user" FM_HOME="$HOME_DIR" "$captain" answer design --decision-file "$answer" --release >/dev/null ||
     fail "the release retry did not complete"
   assert_contains "$(recall query starling)" "$DATA/backlog.md:" "a retry makes the newly settled resolution searchable"
+  assert_contains "$(recall query shoebill)" "$DATA/backlog.md:" "settling a second call preserves the first decision in recall"
   rc=0; recall query chinchilla >/dev/null || rc=$?
   expect_code 1 "$rc" "historic implementation notes are outside the decision corpus"
   pass "fm-recall: real backend transitions determine release eligibility"
