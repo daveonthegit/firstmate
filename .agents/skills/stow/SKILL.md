@@ -209,11 +209,11 @@ A local skill exists only in this home, so offloading an entry out of `data/capt
 3. Migrate an approved pinned candidate outside this pass.
    Prepare a complete `SKILL.md` from the approved entry in a private file, then run `bin/fm-skill-distill.sh offload <name> <skill-file>` against the active Firstmate home.
    The command checks for collisions and verifies the home clone's exclusion before publishing the skill.
-   Confirm the skill appears in a fresh session's skill index before removing the source entry.
+   Carry the pin forward with `bin/fm-skill-curator.sh pin <name>` in the same home, and confirm the skill appears in a fresh session's skill index.
    An approved project destination ships as a normal task through that project's registered delivery mode.
    The migration's source of truth is the entry as quoted in the proposal.
 4. Remove only once live.
-   The memory entry leaves its always-injected file only after the destination is live: the local skill exists with its verified line in the active home's resolved repository-local exclude file, or the project change has landed.
+   Remove the memory entry from its always-injected file only after the local skill is excluded, discoverable, and pinned, or the project change has landed.
    Until then the entry stays, so knowledge is never in limbo between owners.
    Leave no pointer behind by default, and at most one line only when the destination's discoverability is genuinely doubtful.
 

@@ -77,7 +77,7 @@ test_draft_stages_valid_private_frontmatter() {
     abort "draft directory must have mode 0700" unless (File.stat(File.dirname(ARGV[0])).mode & 0777) == 0700
     ARGV.each { |path| abort "draft file must have mode 0600" unless (File.stat(path).mode & 0777) == 0600 }
   ' "$skill" "${skill%/*}/source"
-  assert_equals $'task=task-a\nsources=data/task-a/report.md' "$(cat "${skill%/*}/source")" "draft provenance fields differ"
+  assert_equals 'task=task-a' "$(cat "${skill%/*}/source")" "draft provenance fields differ"
   assert_equals 'draft=123 task=task-a' "$(distill "$home" list)" "staged draft not listed"
   assert_absent "$home/.agents/skills/123" "draft touched a skill path"
   git -C "$home/data" add -A -- .
@@ -228,7 +228,7 @@ test_body_path_is_literal() {
 }
 
 test_stow_and_linked_exclusions_share_the_rollback_boundary() {
-  local home linked file shim digest actual_grep rollback_pid hook_pid offload_pid attempt
+  local home linked file shim digest actual_grep abandoned_pid rollback_pid hook_pid offload_pid attempt
   home=$(new_home shared-exclude)
   linked="$TMP_ROOT/linked"
   git -C "$home" worktree add -q -b linked "$linked"
@@ -259,6 +259,23 @@ exit 2
 BASH
   printf '#!/usr/bin/env bash\nexit 127\n' > "$shim/perl"
   chmod +x "$shim/grep" "$shim/perl"
+  PATH="$shim:$PATH" REAL_GREP="$actual_grep" bash -c '
+    set -e
+    . "$1"
+    exclude=$(fm_git_exclude_file "$2")
+    fm_git_exclude_lock "$exclude"
+    touch "$3"
+    exec sleep 30
+  ' _ "$ROOT/bin/fm-git-exclude-lib.sh" "$linked" "$shim/holder-ready" &
+  abandoned_pid=$!
+  for ((attempt=0; attempt<100; attempt++)); do
+    [ ! -f "$shim/holder-ready" ] || break
+    sleep 0.05
+  done
+  kill -KILL "$abandoned_pid" 2>/dev/null || true
+  wait "$abandoned_pid" 2>/dev/null || true
+  assert_present "$shim/holder-ready" "interrupted writer did not acquire the linked exclusion lock"
+
   PATH="$shim:$PATH" REAL_GREP="$actual_grep" COORDINATION="$shim" \
     distill "$home" approve neg-skill "$digest" > "$shim/approve.log" 2>&1 &
   rollback_pid=$!
@@ -298,7 +315,7 @@ BASH
   if distill "$home" offload 'Legacy[stow]' "$TMP_ROOT/body.md" >/dev/null 2>&1; then
     fail "stow overwrote a published skill"
   fi
-  pass "rollback preserves concurrent stow and linked-worktree exclusions"
+  pass "writers recover interrupted locks and preserve concurrent exclusions through rollback"
 }
 
 set -e

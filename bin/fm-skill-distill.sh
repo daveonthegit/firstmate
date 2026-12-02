@@ -114,7 +114,7 @@ cmd_draft() (
     cat < "$body"
   } > "$tmp/SKILL.md"
   fm_local_skill_review "$tmp/SKILL.md" "$name" >/dev/null
-  printf 'task=%s\nsources=%s\n' "$task" "${sources# }" > "$tmp/source"
+  printf 'task=%s\n' "$task" > "$tmp/source"
   fm_local_skill_rename "$tmp" "$DRAFTS/$name"
   printf 'staged draft=%s/%s/SKILL.md\n' "${DRAFTS#"$ROOT_DIR"/}" "$name"
   for f in $sources; do
