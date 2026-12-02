@@ -513,7 +513,7 @@ never_send_check() {
 # Use the whole-brief fallback only after checking for gates so their commands
 # stay out of provider requests for legacy Task bodies.
 brief_kind() {
-  if grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$BRIEF"; then
+  if tr -d '\r' < "$BRIEF" | grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.'; then
     printf 'Brief kind: scout (report only)\n\n'
   fi
 }

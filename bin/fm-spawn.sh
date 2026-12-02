@@ -94,7 +94,8 @@
 #   flags that shape the host's scaffold include the delivery flags above,
 #   the brief's recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
-#   isolation contract, --journal when it has a Work journal section, and any
+#   isolation contract, --journal when it has a Work journal section, one
+#   --contract per Completion contract field, and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
 #   re-validates that brief against its own project registry, capacity, and
 #   backend; here only the brief's Task, Delivery contract, Ship branch, Base
@@ -2135,6 +2136,10 @@ spawn_worker_host() {
   if [ "$KIND" = scout ] || [ "$MODE" != no-mistakes ]; then
     gates=$(fm_brief_gates "$brief") || exit 1
     [ -z "$gates" ] || host_args+=(--brief-payload)
+    value=$(fm_brief_contract "$brief") || exit 1
+    if [ -n "$value" ]; then
+      while IFS= read -r key; do host_args+=(--contract "$key"); done <<<"$value"
+    fi
   fi
   [ -z "$harness" ] || host_args+=(--harness "$harness")
   [ -z "$MODEL" ] || host_args+=(--model "$MODEL")

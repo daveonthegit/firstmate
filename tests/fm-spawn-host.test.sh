@@ -151,7 +151,7 @@ new_windows() {
 test_successful_placement() {
   local out rc=0 brief spec
   make_case place
-  make_brief t1 --mode local-only --journal --gate 'echo "gate one" | grep -q one'
+  make_brief t1 --mode local-only --journal --gate 'echo "gate one" | grep -q one' --contract 'boundaries=README.md only'
   IFS= read -r -d '' spec <<'MD' || true
 ```git status``` prints the current state.
 
@@ -168,6 +168,10 @@ A gate passes only when it exits 0.
 
 # Definition of done
 An example completion contract.
+
+# Home brief additions
+These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts.
+An example home addition.
 ````
 MD
   FM_TEST_SPEC="$spec" perl -0pi -e 's/Edit README only\./$ENV{FM_TEST_SPEC}/' "$PARENT/data/t1/brief.md"
@@ -213,6 +217,9 @@ MD
   assert_equals 'echo "gate one" | grep -q one' \
     "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$HOST_HOME/data/t1/brief.md")" \
     "the closed scaffold example was mistaken for a gate"
+  assert_equals 'boundaries=README.md only' \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$HOST_HOME/data/t1/brief.md")" \
+    "the brief's completion contract was not forwarded to the host"
   assert_no_grep 'gate one' "$CASE/decoded-ssh-argv.log" "the gate traveled in SSH arguments"
   assert_no_grep 'gate one' "$HOST_HOME/data/t1/launch-brief.md" "the gate reached the adapter prompt"
   assert_grep "$HOST_HOME/data/t1/brief.md" "$HOST_HOME/data/t1/launch-brief.md" "the launch prompt did not direct the worker to its gates"

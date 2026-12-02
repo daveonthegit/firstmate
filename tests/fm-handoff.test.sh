@@ -187,13 +187,17 @@ test_spawn_continue_from_starts_at_the_carried_commit() {
   git -C "$case_dir/wt1" push --quiet origin fm/old-s1
   head=$(git -C "$case_dir/wt1" rev-parse HEAD)
   write_brief "$case_dir" old-s1 ship
-  bash -c '. "$1/bin/fm-brief-gates-lib.sh"; printf "\n"; fm_gate_section "pytest -q"' \
+  bash -c '. "$1/bin/fm-brief-gates-lib.sh"; printf "\n"; fm_contract_set "outcome=old outcome"; fm_contract_set "boundaries=src only"
+    fm_contract_section; printf "\n"; fm_gate_section "pytest -q"' \
     _ "$ROOT" >> "$home/data/old-s1/brief.md"
   mkdir -p "$home/config/brief-gates"
   printf '%s\n' 'pytest -m smoke' > "$home/config/brief-gates/project"
   bash -c '. "$1/bin/fm-continuation-lib.sh"; fm_continuation_write "$2" new-s1 old-s1 ship origin fm/old-s1 "$3"' _ "$ROOT" "$home/data" "$head" ||
     fail "could not write the continuation record"
-  FM_HOME="$home" "$BRIEF" "$id" project --mode direct-PR --continue-from old-s1 >/dev/null || fail "could not scaffold the continuation brief"
+  FM_HOME="$home" "$BRIEF" "$id" project --mode direct-PR --continue-from old-s1 --contract 'outcome=new outcome' >/dev/null || fail "could not scaffold the continuation brief"
+  assert_equals "$(printf '%s\n' 'outcome=new outcome' 'boundaries=src only')" \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$home/data/$id/brief.md")" \
+    "direct continuation did not keep the source contract with the re-given field replaced"
   assert_equals 'pytest -q' \
     "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$home/data/$id/brief.md")" \
     "direct continuation did not preserve the source gate across a preset change"

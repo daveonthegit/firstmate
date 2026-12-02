@@ -1564,6 +1564,16 @@ TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
 assert_contains "$err" 'ambiguous brief boundary' "the resolver accepted a Task fence closed by a Home example"
 assert_absent "$LOG/body" "the resolver sent private gates after the Home example closed the Task fence"
 
+{
+  printf '%s\n' '# Task' 'Edit only pager.sh.'
+  bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_gate_section private-router-gate' _ "$ROOT"
+  printf '%s\n' '# Definition of done' 'Report the final branch.'
+} | sed 's/$/\r/' > "$GATED_BRIEF"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
+assert_equals 'Edit only pager.sh.' "$(jq -r .state.task.brief "$LOG/body")" "a CRLF gated brief was not reduced to its Task text"
+assert_not_contains "$(cat "$LOG/body")" 'private-router-gate' "a CRLF gated brief sent its private gate to the provider"
+
 SPEC_ONLY_BRIEF="$TMP_ROOT/spec-only-brief.md"
 printf '%s\n' '# Task' '## Firstmate spec' 'Spec text.' '## Rules' 'RULES-TEXT' > "$SPEC_ONLY_BRIEF"
 reset_log

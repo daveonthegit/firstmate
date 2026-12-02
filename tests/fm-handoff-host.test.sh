@@ -212,7 +212,7 @@ newest_msg() {  # <inbox-dir>
 test_local_ship_moves_to_a_host() {
   local out head new=lh1-c2 msg spec gate='git diff --check' actual
   make_case local-to-host
-  start_task lh1 ship local --gate "$gate"
+  start_task lh1 ship local --gate "$gate" --contract 'stop_when=the widget renders'
   spec=$'Edit widget.txt only.\n\n```markdown\n# Example\nKeep this line inside the fence.\n```'
   FM_TEST_SPEC="$spec" perl -0pi -e 's/Edit widget\.txt only\./$ENV{FM_TEST_SPEC}/' "$PARENT/data/lh1/brief.md"
 
@@ -246,6 +246,8 @@ test_local_ship_moves_to_a_host() {
   assert_equals "$spec" "$actual" "the host did not preserve the fenced spec"
   actual=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$MBP/data/$new/brief.md") || fail "the host corrupted the gate section"
   assert_equals "$gate" "$actual" "the continuation lost its completion gate"
+  actual=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$MBP/data/$new/brief.md") || fail "the host corrupted the contract section"
+  assert_equals 'stop_when=the widget renders' "$actual" "the host continuation lost its completion contract"
   assert_grep "$MBP/data/$new/handoff.md" "$MBP/data/$new/brief.md" "the host's brief does not point at its own handoff copy"
   assert_grep 'which ran on the supervisor and now continues on worker host mbp' "$MBP/data/$new/handoff.md" \
     "the staged handoff does not say the work moved"

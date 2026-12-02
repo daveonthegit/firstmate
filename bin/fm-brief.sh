@@ -15,8 +15,8 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--gate <command>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
-#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--gate <command>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--gate <command>]... [--contract <field>=<text>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
+#        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--gate <command>]... [--contract <field>=<text>]... [--herdr-lab] [--journal] [--continue-from <old-id> [--continue-source <brief>]]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
@@ -63,6 +63,11 @@
 #   whose pipeline already validates, where the preset is not read either, and
 #   --gate is refused on --secondmate. bin/fm-brief-gates-lib.sh owns the
 #   gate format, the preset file, the rendered section, and its reader.
+#   --contract <field>=<text> (repeatable, each field once) adds an opt-in
+#   `# Completion contract` section before the gates, with any of the fields
+#   outcome, verification, constraints, boundaries, and stop_when. It applies
+#   to the same briefs as --gate, and a continuation keeps the source brief's
+#   fields unless the same field is given again.
 #   --continue-source <brief> uses that file instead of <old-id>'s brief in
 #   this home; the worker-host leg passes the
 #   supervisor's carried Task this way, because the source brief stays on the
@@ -283,6 +288,7 @@ CONTINUE_FROM=
 CONTINUE_FROM_SET=0
 CONTINUE_SOURCE=
 GATES=()
+CONTRACT_ARGS=()
 POS=()
 want_value=
 for a in "$@"; do
@@ -303,6 +309,7 @@ for a in "$@"; do
       continue-from) CONTINUE_FROM=$a; CONTINUE_FROM_SET=1 ;;
       continue-source) CONTINUE_SOURCE=$a ;;
       gate) GATES+=("$a") ;;
+      contract) CONTRACT_ARGS+=("$a") ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -337,11 +344,11 @@ for a in "$@"; do
     --continue-source) want_value="continue-source" ;;
     --continue-source=*) CONTINUE_SOURCE=${a#--continue-source=} ;;
     --gate) want_value=gate ;;
+    --contract) want_value=contract ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
     --yolo|--yolo=*) echo "error: --yolo is not a brief input; pass it to bin/fm-spawn.sh, which records the task's merge posture" >&2; exit 1 ;;
-    --gate=*|--no-gate-preset) echo "error: unknown brief option: ${a%%=*}" >&2; exit 1 ;;
     *) POS+=("$a") ;;
   esac
 done
@@ -473,16 +480,23 @@ BRANCH="$BRANCH_PREFIX$ID"
 if [ "${FM_BRIEF_REPLAY_GATES:-0}" = 1 ]; then
   while IFS= read -r gate || [ -n "$gate" ]; do GATES+=("$gate"); done
 fi
-if [ "$KIND" = secondmate ] && [ "${#GATES[@]}" -gt 0 ]; then
-  echo "error: --gate applies only to ship and scout briefs; a secondmate charter is not a task" >&2
-  exit 1
-fi
-if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ] && [ "${#GATES[@]}" -gt 0 ]; then
-  echo "error: --gate applies only to direct-PR, local-only, and scout briefs; a no-mistakes ship is validated by its pipeline" >&2
-  exit 1
-fi
+for opt in gate contract; do
+  if [ "$opt" = gate ]; then count=${#GATES[@]}; else count=${#CONTRACT_ARGS[@]}; fi
+  [ "$count" -gt 0 ] || continue
+  if [ "$KIND" = secondmate ]; then
+    echo "error: --$opt applies only to ship and scout briefs; a secondmate charter is not a task" >&2
+    exit 1
+  fi
+  if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
+    echo "error: --$opt applies only to direct-PR, local-only, and scout briefs; a no-mistakes ship is validated by its pipeline" >&2
+    exit 1
+  fi
+done
 for gate in ${GATES[@]+"${GATES[@]}"}; do
   fm_gate_valid "$gate" || { echo "error: --gate: $FM_GATE_ERROR" >&2; exit 1; }
+done
+for field in ${CONTRACT_ARGS[@]+"${CONTRACT_ARGS[@]}"}; do
+  fm_contract_set "$field" || { echo "error: --contract: $FM_GATE_ERROR" >&2; exit 1; }
 done
 # A continuation copies the source task's Task subsections and names the carried
 # commit, both of which must be readable before anything is written.
@@ -524,6 +538,12 @@ if [ "$KIND" != secondmate ] && ! { [ "$KIND" = ship ] && [ "$MODE" = no-mistake
           fm_gate_valid "$gate" || { echo "error: $CONT_SOURCE_BRIEF: $FM_GATE_ERROR" >&2; exit 1; }
           ALL_GATES+=("$gate")
         done <<<"$carried_gates"
+      fi
+      carried_contract=$(fm_brief_contract "$CONT_SOURCE_BRIEF") || exit 1
+      if [ -n "$carried_contract" ]; then
+        while IFS= read -r field; do
+          fm_contract_set "$field" carry || { echo "error: $CONT_SOURCE_BRIEF: $FM_GATE_ERROR" >&2; exit 1; }
+        done <<<"$carried_contract"
       fi
     else
       fm_gate_preset_read "$CONFIG" "${POS[1]:-}" || { echo "error: $FM_GATE_ERROR" >&2; exit 1; }
@@ -747,9 +767,10 @@ REPO=${POS[1]}
 # no vault of its own, so the primary forwards its own verdict.
 JOURNAL_SECTION=
 SCOUT_WRITES="the report and status file below"
-GATES_SECTION=
+GATES_SECTION=$(fm_contract_section)
+[ -z "$GATES_SECTION" ] || GATES_SECTION+=$'\n\n'
 if [ "${#ALL_GATES[@]}" -gt 0 ]; then
-  GATES_SECTION=$(fm_gate_section "${ALL_GATES[@]}")$'\n\n'
+  GATES_SECTION+=$(fm_gate_section "${ALL_GATES[@]}")$'\n\n'
   umask 077
 fi
 if [ "$JOURNAL_FORCED" = 1 ] || FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-vault.sh" path >/dev/null 2>&1; then

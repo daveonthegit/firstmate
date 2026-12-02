@@ -13,7 +13,14 @@
 # charter is not a task. The rendered section instructs the worker to run gates.
 #
 # A gate is one nonblank line of shell, run from the top level of the task's
-# worktree. It may not contain a newline or a carriage return.
+# worktree. It may not contain a newline or a carriage return, and it may not
+# be a standalone comment, which would exit 0 without checking anything.
+#
+# Completion contract: the same task kinds may also carry an opt-in
+# `# Completion contract` section, rendered before the gates from up to five
+# single-line fields given as repeatable `--contract <field>=<text>`: outcome,
+# verification, constraints, boundaries, and stop_when. A brief without any
+# field has no section. This file renders the section and reads it back.
 #
 # Preset: the optional local, gitignored config/brief-gates/<repo-name> file
 # holds one gate per line, preserving surrounding whitespace; blank lines and
@@ -27,6 +34,12 @@ fi
 
 FM_GATE_ERROR=
 FM_GATE_PRESET=()
+FM_CONTRACT_HEADING='# Completion contract'
+# shellcheck disable=SC2016 # Literal brief text.
+FM_CONTRACT_INTRO='Before your first `done:` line, check your final work against every field of this completion contract, exactly as written.'
+FM_CONTRACT_FIELDS=(outcome verification constraints boundaries stop_when)
+FM_CONTRACT_LABELS=(Outcome Verification Constraints Boundaries 'Stop when')
+FM_CONTRACT=('' '' '' '' '')
 
 # Validate one gate command; on failure set FM_GATE_ERROR and return 1.
 fm_gate_valid() {  # <command>
@@ -37,6 +50,11 @@ fm_gate_valid() {  # <command>
   esac
   if [ -z "$FM_GATE_ERROR" ] && [ -z "$(printf '%s' "$cmd" | tr -d '[:space:]')" ]; then
     FM_GATE_ERROR="a gate must not be blank"
+  fi
+  if [ -z "$FM_GATE_ERROR" ]; then
+    case "${cmd#"${cmd%%[![:space:]]*}"}" in
+      '#'*) FM_GATE_ERROR="a gate must be a command, not a comment" ;;
+    esac
   fi
   [ -z "$FM_GATE_ERROR" ]
 }
@@ -109,4 +127,79 @@ fm_brief_gates() {  # <brief>
 
 fm_brief_without_gates() {  # <brief>
   fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO"
+}
+
+# Set one FM_CONTRACT field from <field>=<text>. A field already set is an
+# error, or is kept unchanged with carry. On failure set FM_GATE_ERROR and
+# return 1.
+fm_contract_set() {  # <field>=<text> [carry]
+  local spec=$1 carry=${2:-} field text i cr=$'\r'
+  FM_GATE_ERROR=
+  field=${spec%%=*}
+  text=${spec#*=}
+  for i in 0 1 2 3 4; do
+    [ "$spec" != "$field" ] && [ "${FM_CONTRACT_FIELDS[$i]}" = "$field" ] || continue
+    if [ -n "${FM_CONTRACT[$i]}" ]; then
+      [ -n "$carry" ] && return 0
+      FM_GATE_ERROR="contract field $field is given twice"
+      return 1
+    fi
+    case "$text" in
+      *$'\n'* | *"$cr"*) FM_GATE_ERROR="contract field $field must be a single line"; return 1 ;;
+    esac
+    [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || {
+      FM_GATE_ERROR="contract field $field must not be blank"
+      return 1
+    }
+    FM_CONTRACT[i]=$text
+    return 0
+  done
+  FM_GATE_ERROR="a contract field must be <field>=<text> with field outcome, verification, constraints, boundaries, or stop_when (got '$field')"
+  return 1
+}
+
+# Render the brief's `# Completion contract` section from FM_CONTRACT; nothing
+# when no field is set.
+fm_contract_section() {
+  local i lines=()
+  for i in 0 1 2 3 4; do
+    [ -z "${FM_CONTRACT[$i]}" ] || lines+=("- ${FM_CONTRACT_LABELS[$i]}: ${FM_CONTRACT[$i]}")
+  done
+  [ "${#lines[@]}" -gt 0 ] || return 0
+  printf '%s\n' "$FM_CONTRACT_HEADING" "$FM_CONTRACT_INTRO" "${lines[@]}"
+  printf '%s\n' "Report \`done:\` only when every field above holds for your final work; if one cannot hold for a reason outside your work, append \`blocked [at=<epoch>]: {why}\` instead and stop."
+  [ -z "${FM_CONTRACT[4]}" ] ||
+    printf '%s\n' "Once the Stop when condition is met, do no further work: report \`done:\` if every other field holds, or \`blocked\` as above otherwise."
+}
+
+# Print the fields recorded in a brief's `# Completion contract` section as
+# <field>=<text> lines in section order. A brief without it prints nothing.
+fm_brief_contract() {  # <brief>
+  local section
+  section=$(fm_brief_heading_parse "$1" "$FM_CONTRACT_HEADING" body "$FM_CONTRACT_INTRO") || return
+  [ -n "$section" ] || return 0
+  if ! FM_CONTRACT_LABEL_LIST="$(printf '%s\n' "${FM_CONTRACT_LABELS[@]}")" \
+    FM_CONTRACT_FIELD_LIST="$(printf '%s\n' "${FM_CONTRACT_FIELDS[@]}")" awk '
+    BEGIN {
+      n = split(ENVIRON["FM_CONTRACT_FIELD_LIST"], field, "\n")
+      split(ENVIRON["FM_CONTRACT_LABEL_LIST"], label, "\n")
+    }
+    NR == 1 { next }
+    {
+      for (i = 1; i <= n; i++) {
+        p = "- " label[i] ": "
+        if (index($0, p) == 1 && !seen[i]) {
+          seen[i] = 1
+          printf "%s=%s\n", field[i], substr($0, length(p) + 1)
+          count++
+          next
+        }
+      }
+      exit
+    }
+    END { if (!count) exit 1 }
+  ' <<<"$section"; then
+    printf 'error: invalid completion contract in %s\n' "$1" >&2
+    return 1
+  fi
 }

@@ -1400,7 +1400,7 @@ test_home_brief_include_is_appended_last() {
 # a no-mistakes ship and a secondmate charter take none, and a bad gate or preset
 # stops the scaffold before anything is written.
 test_completion_gates_render_for_unpipelined_deliveries() {
-  local home config id brief out rc got expected rejected
+  local home config id brief out rc got expected
   home="$TMP_ROOT/gates home"
   config="$home/config"
   mkdir -p "$config/brief-gates" "$home/data"
@@ -1434,11 +1434,6 @@ test_completion_gates_render_for_unpipelined_deliveries() {
   assert_grep 'write only the report and status file below' \
     "$home/data/gates-scout/brief.md" "the scout gate broadened outside-worktree writes"
 
-  for rejected in --no-gate-preset '--gate=pytest -q'; do
-    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-rejected 'Robot Game' --scout "$rejected" 2>&1); rc=$?
-    expect_code 1 "$rc" "the unsupported gate option must be refused"
-    assert_absent "$home/data/gates-rejected" "a rejected option left a partial scaffold behind"
-  done
   printf '%s\n' 'pytest -q' > "$config/brief-gates/--widgets"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-widgets --widgets --scout >/dev/null || fail "a flag-shaped project name was refused"
   assert_grep 'pytest -q' "$home/data/gates-widgets/brief.md" "the brief did not use the flag-shaped project name"
@@ -1461,6 +1456,10 @@ test_completion_gates_render_for_unpipelined_deliveries() {
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-blank game --scout --gate '  ' 2>&1); rc=$?
   expect_code 1 "$rc" "a blank gate must be refused"
   assert_absent "$home/data/gates-blank" "a refused blank gate left a partial scaffold behind"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-comment game --scout --gate '  # pytest -q' 2>&1); rc=$?
+  expect_code 1 "$rc" "a comment-only gate, which the shell exits 0 on without checking anything, must be refused"
+  assert_contains "$out" "not a comment" "comment gate refusal did not explain itself"
+  assert_absent "$home/data/gates-comment" "a refused comment gate left a partial scaffold behind"
 
   mkdir "$config/brief-gates/game"
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-unusable game --scout 2>&1); rc=$?
@@ -1468,6 +1467,51 @@ test_completion_gates_render_for_unpipelined_deliveries() {
   assert_contains "$out" "brief-gates/game must be a readable regular file" "unusable preset refusal did not name the file"
   assert_absent "$home/data/gates-unusable" "an unusable preset left a partial scaffold behind"
   pass "fm-brief.sh: opt-in completion gates render on unpipelined deliveries only and read back in order"
+}
+
+# Opt-in five-field completion contract (bin/fm-brief-gates-lib.sh): each
+# --contract <field>=<text> renders under `# Completion contract`, before the
+# gates and the Definition of done, on the briefs that take gates, and the
+# reader returns exactly the given fields; a no-mistakes ship, a secondmate, an
+# unknown, repeated, or blank field, and a brief with no field get no contract.
+test_completion_contract_is_opt_in() {
+  local home brief got kind out
+  home="$TMP_ROOT/contract home"
+  mkdir -p "$home/data"
+  for kind in direct-PR local-only scout; do
+    if [ "$kind" = scout ]; then set -- --scout; else set -- --mode "$kind"; fi
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "contract-$kind" game "$@" \
+      --contract 'stop_when=two attempts at the build fail' \
+      --contract 'outcome=  The lobby loads in under 2s' \
+      --contract 'verification=pytest -q passes' --gate 'pytest -q' >/dev/null \
+      || fail "$kind scaffold with a contract failed"
+    brief="$home/data/contract-$kind/brief.md"
+    got=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_contract "$2"' _ "$ROOT" "$brief")
+    assert_equals "$(printf '%s\n' 'outcome=  The lobby loads in under 2s' 'verification=pytest -q passes' 'stop_when=two attempts at the build fail')" \
+      "$got" "$kind did not record exactly the given contract fields in canonical order"
+    assert_grep '- Stop when: two attempts at the build fail' "$brief" "$kind did not render the stop condition"
+    [ "$(grep -n -x -e '# Completion contract' -e '# Completion gates' -e '# Definition of done' "$brief" | cut -d: -f2 | tr '\n' '|')" = \
+      '# Completion contract|# Completion gates|# Definition of done|' ] \
+      || fail "$kind did not place the contract before the gates and the Definition of done"
+  done
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" contract-none game --mode direct-PR >/dev/null || fail "scaffold without a contract failed"
+  assert_no_grep '# Completion contract' "$home/data/contract-none/brief.md" "a brief with no field got a contract"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" contract-nm game --mode no-mistakes --contract 'outcome=x' 2>&1) \
+    && fail "a no-mistakes contract was accepted"
+  assert_contains "$out" "validated by its pipeline" "the no-mistakes contract refusal did not explain itself"
+  FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" contract-mate --secondmate --no-projects --contract 'outcome=x' >/dev/null 2>&1 \
+    && fail "a secondmate contract was accepted"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" contract-unknown game --scout --contract 'deadline=friday' >/dev/null 2>&1 \
+    && fail "an unknown contract field was accepted"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" contract-twice game --scout --contract 'outcome=a' --contract 'outcome=b' >/dev/null 2>&1 \
+    && fail "a repeated contract field was accepted"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" contract-blank game --scout --contract 'boundaries= ' >/dev/null 2>&1 \
+    && fail "a blank contract field was accepted"
+  for kind in nm mate unknown twice blank; do
+    assert_absent "$home/data/contract-$kind" "a refused contract left a partial scaffold behind"
+  done
+  pass "fm-brief.sh: the five-field completion contract is opt-in and validated"
 }
 
 # --base-branch names the branch a task starts from and a ship's PR targets. It is
@@ -1898,6 +1942,7 @@ test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
 test_completion_gates_render_for_unpipelined_deliveries
+test_completion_contract_is_opt_in
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm

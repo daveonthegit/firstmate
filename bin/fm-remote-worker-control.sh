@@ -52,6 +52,7 @@
 #   --forge <f> [--shape <s>] [--pr <auto|manual>]  the project's forge binding
 #   --herdr-lab                  the Herdr isolation contract
 #   --journal                    include the work-journal section
+#   --contract <field>=<text>    one Completion contract field (repeatable)
 #   --harness <h> --model <m> --effort <e> --backend <b>  launch profile
 #   --continue-from <old-id>     continue <old-id> (bin/fm-handoff.sh --to <host>)
 #   --carried-remote <r> --carried-branch <b> --carried-head <sha>  a ship's carried work
@@ -236,7 +237,7 @@ cmd_spawn() {
       --mode|--branch-prefix|--base-branch|--upstream-consent)
         brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
       --closes) closes=$value; brief_args+=("$flag" "$value"); spawn_args+=("$flag" "$value") ;;
-      --forge|--shape|--pr) brief_args+=("$flag" "$value") ;;
+      --forge|--shape|--pr|--contract) brief_args+=("$flag" "$value") ;;
       --yolo|--harness|--model|--effort|--backend|--dispatch-override) spawn_args+=("$flag" "$value") ;;
       --continue-from) validate_id "$value"; cont_from=$value ;;
       --carried-remote) cont_remote=$value ;;
