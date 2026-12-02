@@ -2714,7 +2714,8 @@ A project whose reviews are created by a review tool that uploads its own snapsh
 ## PR text selection (data/projects.md pr= token)
 
 For automatic `no-mistakes` PR delivery, the pipeline's `pr` step writes the title and body and refreshes them on every validated push.
-Once the pipeline returns a green CI verdict, the ship brief directs the worker to add or refresh `Merge risk` for the validated head before reporting done, preserving the attestation, issue links, and the rest of the current body.
+Once the pipeline returns a green CI verdict or `passed-with-override` with a published PR, the ship brief directs the worker to add or refresh `Merge risk` for the current head before reporting done, preserving the attestation, issue links, and the rest of the current body.
+For `passed-with-override`, the verification evidence records the approved exception and its reason.
 For `no-mistakes pr=manual`, the worker includes `Merge risk` when opening or updating the PR through the manual publication flow.
 For `direct-PR` delivery that opens a PR, the worker includes it in the opening body.
 The [ship brief contract](../bin/fm-dod-lib.sh) defines the section's requirements for reversibility, blast radius, and verification evidence.
