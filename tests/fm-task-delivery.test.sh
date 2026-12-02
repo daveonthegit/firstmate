@@ -1542,12 +1542,14 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
     "the gerrit worker lost the pipeline initialization step no-mistakes still needs"
 
   # The forge changes the contract's head and tail only: how the pipeline is
-  # driven, what --intent may carry, and the two firstmate-specific rules are the
+  # driven, what --intent may carry, and the three firstmate-specific rules are the
   # same text a GitHub-forge worker receives.
   assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief" \
     "the gerrit worker lost the ask-user escalation rule"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
+  assert_grep 'After 3 fix rounds on a run, fix only findings that would lose data' "$brief" \
+    "the gerrit worker lost the review-convergence rule"
   FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
     || fail "a default-forge no-mistakes brief should scaffold"
   plain="$home/data/forge-dod-n1/brief.md"

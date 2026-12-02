@@ -484,6 +484,86 @@ test_pr_based_dod_requires_non_draft() {
   pass "fm-brief.sh: PR-based done requires a non-draft PR; a deliberate draft declares a wait"
 }
 
+# Every no-mistakes ship converges: a run caps its fix rounds, judges re-review
+# by the new diff, never re-decides a settled finding, and keeps ask-user
+# findings escalated at every round. Paths with no pipeline carry no such rule.
+test_no_mistakes_dod_caps_review_rounds() {
+  local home mode pr id brief
+  home="$TMP_ROOT/convergence-home"
+  mkdir -p "$home/data"
+  for pr in auto manual; do
+    id="brief-converge-nm-$pr"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes --pr "$pr" >/dev/null 2>&1
+    brief="$home/data/$id/brief.md"
+    assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
+    assert_grep "Judge every re-review round by the new diff since the previous round" "$brief" \
+      "no-mistakes pr=$pr: re-review must target the new diff"
+    assert_grep "a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised" "$brief" \
+      "no-mistakes pr=$pr: a decided finding must not be re-raised"
+    assert_grep "After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
+      "no-mistakes pr=$pr: the 3-round cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
+    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+    assert_grep 'or send `--action approve` when none remain' "$brief" \
+      "no-mistakes pr=$pr: the capped worker must approve the gate"
+    assert_grep "note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups:" "$brief" \
+      "no-mistakes pr=$pr: the capped worker must tell firstmate"
+    assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
+      "no-mistakes pr=$pr: the cap must leave ask-user escalation intact"
+  done
+  for mode in direct-PR local-only; do
+    id="brief-converge-$mode"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1
+    brief="$home/data/$id/brief.md"
+    assert_present "$brief" "$mode: brief was not scaffolded"
+    assert_no_grep "Review convergence" "$brief" "$mode: a path with no pipeline must not carry the review cap"
+  done
+  pass "fm-brief.sh: no-mistakes briefs cap review rounds without touching ask-user escalation"
+}
+
+# Every PR-based ship states its merge risk in the PR body; a branch-only
+# delivery opens no PR and carries no such requirement.
+test_pr_based_dod_requires_merge_risk() {
+  local home variant mode pr id brief
+  home="$TMP_ROOT/merge-risk-home"
+  mkdir -p "$home/data"
+  for variant in no-mistakes:auto no-mistakes:manual direct-PR:auto local-only:auto; do
+    mode=${variant%%:*} pr=${variant#*:}
+    id="brief-risk-$mode-$pr"
+    if [ "$mode" = no-mistakes ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" --pr "$pr" >/dev/null 2>&1
+    else
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1
+    fi
+    brief="$home/data/$id/brief.md"
+    assert_present "$brief" "$variant: brief was not scaffolded"
+    if [ "$mode" = local-only ]; then
+      assert_no_grep "Merge risk" "$brief" "$variant: a branch-only delivery must not require a PR merge-risk section"
+      continue
+    fi
+    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+    assert_grep 'The PR body must carry a short `## Merge risk` section' "$brief" \
+      "$variant: the PR body must carry a merge-risk section"
+    assert_grep "whether the change is reversible (a two-way door a revert fully undoes) or one-way" "$brief" \
+      "$variant: merge risk must state reversibility"
+    assert_grep "naming each schema or migration, auth or access, payments, external partner, or player save surface it touches, or stating that it touches none" "$brief" \
+      "$variant: merge risk must state the blast radius"
+    assert_grep "and the verification evidence" "$brief" \
+      "$variant: merge risk must carry verification evidence"
+    if [ "$mode" = no-mistakes ]; then
+      # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+      assert_grep 'list them under a `## Follow-ups` heading in the same body' "$brief" \
+        "$variant: capped findings must reach the PR body as follow-ups"
+    else
+      assert_no_grep "Follow-ups" "$brief" "$variant: a path with no review cap has no follow-ups to record"
+    fi
+  done
+  brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
+  # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+  assert_grep 'replace the PR body with it (`gh-axi pr edit <number> --body-file <path>`)' "$brief" \
+    "no-mistakes: the worker must add missing sections to the pipeline-written PR body"
+  pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
+}
+
 # Pin the specific line the bug lived on: the no-mistakes DOD's no-mistakes
 # reference must render as plain prose with no dangling apostrophe artifact.
 test_no_mistakes_dod_wording() {
@@ -1801,6 +1881,8 @@ test_faster_paths_use_configured_authority_without_stacked_review
 test_no_mistakes_dod_wording
 test_no_mistakes_dod_green_detection
 test_pr_based_dod_requires_non_draft
+test_no_mistakes_dod_caps_review_rounds
+test_pr_based_dod_requires_merge_risk
 test_ask_user_escalation_format
 test_ship_project_memory_wording
 test_herdr_lab_contract_is_explicit_and_complete

@@ -489,7 +489,7 @@ EOF
 }
 
 # The forge-independent middle of the no-mistakes contract: how a worker drives
-# the pipeline, what `--intent` may carry, and the two firstmate-specific rules.
+# the pipeline, what `--intent` may carry, and the three firstmate-specific rules.
 # Written once; only the two sentences about a green PR depend on the forge,
 # because on gerrit, and under pr=manual (the `no-ci` argument), the ci step is
 # skipped and the drive call never reports a green PR.
@@ -533,13 +533,49 @@ $drive_block
 A killed or timed-out call is never evidence the daemon died: the daemon accepts your response immediately and runs the round in the background, so the call was only ever waiting for a read while the run kept working.
 Reattach and keep going rather than reporting the pipeline blocked; rule 7 owns the checks that decide when a pipeline block is real.
 
-Two firstmate-specific rules layer on top of that guidance:
+Three firstmate-specific rules layer on top of that guidance:
 - ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
   Firstmate applies \`ask-user-authority\` and obtains any required captain decision.
   When the decision comes back, feed it to the gate with \`no-mistakes axi respond\` and let the pipeline apply it - do not route the question to "the user" or implement the fix yourself.
 - NEVER pass \`--yes\` (or \`-y\`) to \`no-mistakes axi run\` or \`no-mistakes axi respond\`. It is banned fleet-wide.
   It auto-resolves every gate including ask-user findings with no escalation, and answering your own ask-user finding is a hard rule violation.
+$(fm_nm_review_convergence_rule)
 EOF
+}
+
+# The review-convergence rule every no-mistakes worker follows, written once and
+# rendered by fm_nm_driving_block into every no-mistakes variant. Writer and
+# reviewer agents can trade rounds indefinitely; capping fix rounds, judging
+# re-review by the new diff, and never re-deciding a settled finding is what
+# makes a run converge. The cap narrows only which ordinary findings get fixed:
+# the ask-user rule above still governs every round.
+fm_nm_review_convergence_rule() {
+  cat <<'EOF'
+- Review convergence: each `no-mistakes axi respond --action fix` you send on a run is one fix round.
+  Judge every re-review round by the new diff since the previous round: a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised, so omit it to keep that decision rather than fixing it again, and treat a repeat of a bug class already flagged on this run the same way.
+  After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted: send `--action fix` naming only those and list every other finding in `--ignore`, or send `--action approve` when none remain.
+  Record each finding you let through this way as a follow-up for the PR body, where the task opens one, and append `note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups: {finding id - one short clause each}` to the status file once, when you first apply the cap.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+EOF
+}
+
+# The merge-risk paragraph every PR-based ship writes into its PR body, written
+# once and rendered by fm_dod_block for direct-PR and every no-mistakes variant
+# that opens a PR. A reviewer deciding a merge needs to know whether a revert
+# undoes the change, what it can break, and what proves it works. The optional
+# argument adds the follow-ups heading review convergence feeds.
+fm_pr_merge_risk_paragraph() {  # [follow-ups] [indent]
+  local indent=${2:-}
+  {
+  cat <<'EOF'
+The PR body must carry a short `## Merge risk` section for whoever decides the merge: whether the change is reversible (a two-way door a revert fully undoes) or one-way (a revert does not undo it, such as a data migration, a deleted record, or a message already sent to an external partner); its blast radius, naming each schema or migration, auth or access, payments, external partner, or player save surface it touches, or stating that it touches none; and the verification evidence, meaning the tests, checks, or commands that show it works.
+EOF
+  if [ "${1:-}" = follow-ups ]; then
+    cat <<'EOF'
+When review convergence let findings through, list them under a `## Follow-ups` heading in the same body.
+EOF
+  fi
+  } | sed "s/^/$indent/"
 }
 
 # How a worker on a forge=gerrit project publishes, shared by both publishing
@@ -590,6 +626,7 @@ EOF
 
 When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
 1. Write the PR body to a file of your own under the scratch location rule 2 names, and verify it with \`head\` before using it. Match the title and body style of the project's recent merged PRs and its contribution guide, in plain English for a reviewer who lacks your context, with no direct address, and keep any issue reference the captain's intent names.
+$(fm_pr_merge_risk_paragraph follow-ups '   ')
 2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create\` from the branch the run pushed, ready for review, not a draft$pr_base.
 3. Never post a comment or review on the PR or on any other thread, and never rely on the pipeline for the PR text: it is yours on every push.
 4. Wait for the PR's checks with \`$forge_cli pr checks <number> --watch\`, under the ten-minute command limit as the driving block bounds its waits, and run the same command again whenever it returns with checks still pending. \`$forge_cli pr checks\` exits 1 when the project reports no checks at all: that is not a failed check and needs no fix. If a check fails, commit the fix, drive a new run with the same \`--skip pr,ci\`, and update the PR text if the change affects it.
@@ -603,7 +640,7 @@ EOF
 
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
   local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
-  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
+  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check body_read body_edit adapter
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
   fm_pr_text_valid "$pr" "$mode" "$forge" fm_dod_block || return 1
@@ -622,10 +659,14 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<p
     fi
     contract_consent=" upstream-consent=$consent"
   fi
+  body_read=" (\`gh-axi pr view <number> --full\`)"
+  body_edit=" (\`gh-axi pr edit <number> --body-file <path>\`)"
   draft_check="(\`gh-axi pr view <number>\` must print \`draft: no\`, where <number> is the PR number from your PR URL); if it is a draft, mark it ready with \`gh-axi pr ready <number>\`."
   if [ "$forge" = forgejo ]; then
     contract_forge=' forge=forgejo'
     forge_cli=tea
+    body_read=" with \`tea\`"
+    body_edit=" using \`tea\`"
     draft_check="(\`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>\` must show \`draft\` as false, where <owner>/<repo> and <number> come from your PR URL); Forgejo marks a draft by a work-in-progress title prefix such as \`WIP:\`, so if it is a draft, remove that prefix with \`tea pulls edit <number> --repo <owner>/<repo> --title '<title without the prefix>'\`."
   fi
   if [ -n "$base" ]; then
@@ -720,6 +761,7 @@ Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
+$(fm_pr_merge_risk_paragraph)
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
 Then append \`done [at=<epoch>]: PR {url}\` to the status file and stop.
@@ -763,6 +805,9 @@ EOF
 
 After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
+$(fm_pr_merge_risk_paragraph follow-ups)
+The pipeline writes that body, so read it back in full$body_read; when a section it needs is missing, write the complete body to a file of your own under the scratch location rule 2 names with that section added, and replace the PR body with it$body_edit.
+Editing the PR body is not a commit, so it leaves the pushed HEAD the CI-ready check tests unchanged.
 Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
