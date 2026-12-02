@@ -1366,7 +1366,7 @@ The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the exact base rule, and the
 ## Gate defaults (.no-mistakes.yaml)
 
 In each `no-mistakes` ship run, Firstmate's ship brief restricts which ordinary Review findings a worker can select for repair after three accepted Review fix responses.
-The [ship brief contract](../bin/fm-dod-lib.sh) applies the latest diff and settled decisions when workers choose dispositions on returned Review findings.
+The [ship brief contract](../bin/fm-dod-lib.sh) applies the latest diff when workers choose dispositions on returned Review findings, uses recorded decisions to account for current finding IDs, and bases approval on the active Review result.
 The external gate reviewer determines its own intake scope.
 
 The tracked [`.no-mistakes.yaml`](../.no-mistakes.yaml) sets `test.evidence.store_in_repo: true` and runs the canonical [shell/workflow lint](../bin/fm-lint.sh) followed by the [Pi production-consumer typecheck](../tests/fm-pi-primary-types.test.sh) in the compiler-owning lint phase.

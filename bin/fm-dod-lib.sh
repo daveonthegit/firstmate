@@ -553,13 +553,14 @@ fm_nm_review_convergence_rule() {
   cat <<'EOF'
 - Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
   Apply this cap only to the Review step. Follow the active gate help for every other step.
-  When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round and exclude settled defects from fix selection. The gate's reviewer determines its own intake scope.
+  When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round and avoid reselecting resolved defects. The gate's reviewer determines its own intake scope.
   A materially new failure remains eligible for a fix even when its bug class was flagged before.
-  Match prior decisions by finding content using `no-mistakes axi rounds --step review`. Omit a current finding from a fix response only if that finding's content already has a recorded Review disposition.
-  Use current gate IDs to put each selected undecided finding in `--findings` and every remaining undecided finding in `--ignore`, including fresh reports of the same settled defect whose content does not match the recorded finding.
+  Use recorded finding content from `no-mistakes axi rounds --step review` to account for current gate IDs. A prior fix selection records a decision to repair the defect. Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
   A new defect that reuses an old ID still needs a disposition.
   After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
-  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and no qualifying undecided findings remain.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
   Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
   The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
 EOF

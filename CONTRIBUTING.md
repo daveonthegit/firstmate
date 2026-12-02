@@ -108,7 +108,7 @@ Firstmate adds this skill's load line to firstmate-repo briefs by hand; the [cod
 A crewmate picking up such a brief should load the skill even if the brief predates this instruction.
 When supervising live crewmates, keep firstmate's own long validation or build commands in the background so watcher wakes can still be handled.
 Crewmate validation follows the installed no-mistakes version's SKILL.md and live `axi` help instead of duplicating gate mechanics in firstmate docs.
-The [ship brief contract](bin/fm-dod-lib.sh) defines the Review-only fix cap and how workers apply the latest diff and settled decisions to returned Review findings.
+The [ship brief contract](bin/fm-dod-lib.sh) defines the Review-only fix cap and uses the active Review result to determine which qualifying defects still need repair.
 Firstmate's wrapper still matters: crewmates route every `ask-user` finding to firstmate, which applies `ask-user-authority`, and crewmates never pass `--yes` or `-y` because either flag bypasses that check and any required captain escalation.
 [`docs/configuration.md`](docs/configuration.md#gate-defaults-no-mistakesyaml) owns the tracked `.no-mistakes.yaml` gate defaults.
 The `firstmate-coding-guidelines` skill owns the rule that local no-mistakes Test stays intent-targeted rather than configuring `commands.test`.

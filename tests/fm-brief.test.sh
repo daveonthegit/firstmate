@@ -498,8 +498,8 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
     assert_grep "When choosing dispositions for ordinary Review findings on re-review, assess the new diff since the previous round" "$brief" \
       "no-mistakes pr=$pr: the worker must scope its dispositions to the new diff"
-    assert_grep "exclude settled defects from fix selection" "$brief" \
-      "no-mistakes pr=$pr: the worker must not reselect a settled defect"
+    assert_grep "avoid reselecting resolved defects" "$brief" \
+      "no-mistakes pr=$pr: the worker must avoid repeating a resolved finding"
     assert_grep 'for the Review step as one fix round, using the recorded Review decisions and excluding refused responses' "$brief" \
       "no-mistakes pr=$pr: refused responses and responses to other steps cannot consume a Review fix round"
     assert_grep 'Apply this cap only to the Review step. Follow the active gate help for every other step.' "$brief" \
@@ -507,20 +507,22 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_grep "After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
       "no-mistakes pr=$pr: the Review cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions' "$brief" \
-      "no-mistakes pr=$pr: the cap cannot approve a validation exception"
+    assert_grep 'Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining' "$brief" \
+      "no-mistakes pr=$pr: selecting a data-loss fix in round three must not allow approval if re-review still reports it"
+    assert_grep 'Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged' "$brief" \
+      "no-mistakes pr=$pr: the same data-loss finding must remain selectable after an unsuccessful repair"
     assert_grep 'Follow the active Review gate help for incomplete coverage or open reviewer questions' "$brief" \
       "no-mistakes pr=$pr: the cap must preserve non-disposition Review gates"
     assert_grep 'Any validation override requires separate authorization' "$brief" \
       "no-mistakes pr=$pr: a failing validation verdict cannot be overridden by the cap"
     # shellcheck disable=SC2016
-    assert_grep 'Match prior decisions by finding content using `no-mistakes axi rounds --step review`' "$brief" \
+    assert_grep 'Use recorded finding content from `no-mistakes axi rounds --step review` to account for current gate IDs' "$brief" \
       "no-mistakes pr=$pr: the gate history contract matches content across rounds"
     assert_grep 'A new defect that reuses an old ID still needs a disposition' "$brief" \
       "no-mistakes pr=$pr: a new defect must not be omitted just because its ID was used before"
     # shellcheck disable=SC2016
-    assert_grep 'Use current gate IDs to put each selected undecided finding in `--findings` and every remaining undecided finding in `--ignore`' "$brief" \
-      "no-mistakes pr=$pr: a fix response must cover all current undecided findings"
+    assert_grep 'Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`' "$brief" \
+      "no-mistakes pr=$pr: a fix response must include reselected IDs and account for all undecided IDs"
     assert_grep 'A materially new failure remains eligible for a fix even when its bug class was flagged before' "$brief" \
       "no-mistakes pr=$pr: a new regression in a known bug class must remain eligible"
     assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
