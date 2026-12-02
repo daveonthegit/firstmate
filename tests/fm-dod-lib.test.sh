@@ -628,8 +628,9 @@ test_pr_based_dod_draft_check_uses_gh_axi() {
     assert_grep 'confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`' "$out" \
       "$mode: DoD must read the draft state through gh-axi"
     if [ "$mode" = no-mistakes ]; then
-      assert_grep 'After /no-mistakes reports CI green' "$out" \
-        "$mode: automatic delivery must wait for the pipeline's CI verdict"
+      # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+      assert_grep 'After /no-mistakes reports CI green or returns `passed-with-override` with a published PR' "$out" \
+        "$mode: automatic delivery must act on green CI or an approved override with a published PR"
       assert_grep 'preserving the rest of the fresh body, including its attestation and issue links' "$out" \
         "$mode: the merge-risk body edit must preserve current pipeline content"
     fi

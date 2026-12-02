@@ -796,13 +796,15 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
+After /no-mistakes reports CI green or returns \`passed-with-override\` with a published PR, read the PR back from the forge and confirm it is not a draft $draft_check
+If the run continues monitoring in the background, proceed at that return without waiting for merge.
 A draft cannot be merged, so a done report on one leaves the merge unasked.
-At that CI-ready return, use the forge CLI for the PR or MR to read its full current body fresh, following the brief's forge instructions. Add or update the Merge risk section for the current head in a private body file, preserving the rest of the fresh body, including its attestation and issue links.
+At either return, use the forge CLI for the PR or MR to read its full current body fresh, following the brief's forge instructions. Add or update the Merge risk section for the current head in a private body file, preserving the rest of the fresh body, including its attestation and issue links.
 $(fm_pr_merge_risk_paragraph)
+For \`passed-with-override\`, record the approved verification exception and its reason in the verification evidence alongside the checks that passed.
 Submit the private body file through the forge CLI in one PR body edit before reporting done. Use file or stdin input for the body.
-Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
-That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
+Before reporting done, make sure this copy's HEAD is a commit the /no-mistakes run pushed. Commit nothing after the run.
+Then append \`done [at=<epoch>]: PR {url} checks green\` for a green CI return or \`done [at=<epoch>]: PR {url}\` for \`passed-with-override\`, and stop.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
       ;;

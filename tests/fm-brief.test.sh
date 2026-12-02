@@ -275,6 +275,9 @@ test_forge_selection_renders_correct_cli() {
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
   assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state through tea"
+  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+  assert_grep 'or returns `passed-with-override` with a published PR' "$brief" \
+    "a no-mistakes --forge forgejo brief must cover published PRs with an approved override"
   assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
     "a no-mistakes --forge forgejo brief must require the merge-risk body edit"
   assert_no_grep 'gh-axi pr view' "$brief" \
@@ -573,12 +576,17 @@ test_pr_based_dod_requires_merge_risk() {
     esac
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  assert_grep 'At that CI-ready return, use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
-    "no-mistakes: the worker must read the current body at CI-ready"
+  assert_grep 'At either return, use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
+    "no-mistakes: the worker must read the current body after green CI or an approved override"
+  assert_grep 'record the approved verification exception and its reason in the verification evidence' "$brief" \
+    "no-mistakes: the worker must disclose an approved verification exception in merge risk"
   assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
     "no-mistakes: the worker must submit the merge-risk body edit before done"
   assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
     "no-mistakes: the standard CI-green report must remain the completion signal"
+  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
+  assert_grep '`done [at=<epoch>]: PR {url}` for `passed-with-override`' "$brief" \
+    "no-mistakes: the override report must identify the published PR without claiming green checks"
   assert_no_grep '[key=nm-merge-risk-' "$brief" \
     "no-mistakes: merge risk must require no special readiness report"
   pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
