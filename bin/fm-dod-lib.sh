@@ -490,15 +490,15 @@ EOF
 
 # The forge-independent middle of the no-mistakes contract: how a worker drives
 # the pipeline, what `--intent` may carry, and the three firstmate-specific rules.
-# Written once; only the two sentences about a green PR depend on the forge,
+# Written once; only the two sentences about PR readiness depend on the forge,
 # because on gerrit, and under pr=manual (the `no-ci` argument), the ci step is
 # skipped and the drive call never reports a green PR.
 fm_nm_driving_block() {  # <forge|no-ci>
   local pr_return_line='' pr_reattach_clause=';' drive_block wait_cfg
   if [ "$1" != gerrit ] && [ "$1" != no-ci ]; then
-    pr_return_line="Only a drive call's return reports the green PR: \`no-mistakes axi status\` shows progress but never reports \`checks-passed\` while the ci step is still monitoring the PR for merge, so never wait on a status poll for the next gate or outcome.
+    pr_return_line="Only a drive call's return reports PR readiness while the ci step is still monitoring for merge. \`no-mistakes axi status\` shows progress but never reports \`checks-passed\` during that wait, so never wait on a status poll for the next gate or outcome.
 "
-    pr_reattach_clause="; once checks are green it returns \`checks-passed\` immediately, and"
+    pr_reattach_clause="; once the pipeline has established PR readiness it returns the outcome immediately, and"
   fi
   # config/wait-no-turns selects the foreground drive. Absent, the text matches
   # the backgrounded drive a home had before that flag.
@@ -796,15 +796,16 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-After /no-mistakes reports CI green or returns \`passed-with-override\` with a published PR, read the PR back from the forge and confirm it is not a draft $draft_check
+After /no-mistakes returns \`checks-passed\` or \`passed-with-override\` with a published PR, read the PR back from the forge and confirm it is not a draft $draft_check
 If the run continues monitoring in the background, proceed at that return without waiting for merge.
 A draft cannot be merged, so a done report on one leaves the merge unasked.
 At either return, use the forge CLI for the PR or MR to read its full current body fresh, following the brief's forge instructions. Add or update the Merge risk section for the current head in a private body file, preserving the rest of the fresh body, including its attestation and issue links.
 $(fm_pr_merge_risk_paragraph)
-For \`passed-with-override\`, record the approved verification exception and its reason in the verification evidence alongside the checks that passed.
+Read the actual forge CI verdict for the PR head and record it in the verification evidence. If the forge reports zero checks in a \`no_ci: true\` repository, record that no forge checks ran.
+For an approved verification exception, name the affected check or Test step and record that an exception was approved. Keep the operator's approval reason private.
 Submit the private body file through the forge CLI in one PR body edit before reporting done. Use file or stdin input for the body.
 Before reporting done, make sure this copy's HEAD is a commit the /no-mistakes run pushed. Commit nothing after the run.
-Then append \`done [at=<epoch>]: PR {url} checks green\` for a green CI return or \`done [at=<epoch>]: PR {url}\` for \`passed-with-override\`, and stop.
+Then append \`done [at=<epoch>]: PR {url} checks green\` only when the forge reports at least one check for that head and all checks passed, even if the local Test step had an approved exception. Otherwise append \`done [at=<epoch>]: PR {url}\`. Stop after reporting.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
       ;;
