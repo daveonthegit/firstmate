@@ -457,11 +457,14 @@ fm_backlog_markdown_archive_path() {  # <data-dir>
   printf '%s\n' "$archive"
 }
 
-fm_backlog_markdown_archive_rows() {  # <archive> [id]
-  LC_ALL=C awk -v wanted="${2:-}" '
+fm_backlog_markdown_archive_rows() {  # <archive> [id] [count-output]
+  FM_BACKLOG_ARCHIVE_COUNTS="${3:-}" LC_ALL=C awk -v wanted="${2:-}" '
     /^- \[.\] / {
       id = $3
-      if (wanted == "" || id == wanted) block[id] = $0 "\n"
+      if (wanted == "" || id == wanted) {
+        block[id] = $0 "\n"
+        count[id]++
+      }
       else id = ""
       next
     }
@@ -469,7 +472,11 @@ fm_backlog_markdown_archive_rows() {  # <archive> [id]
     { id = "" }
     END {
       print "## Done"
-      for (id in block) printf "%s", block[id]
+      for (id in block) {
+        printf "%s", block[id]
+        if (ENVIRON["FM_BACKLOG_ARCHIVE_COUNTS"] != "")
+          print id, count[id] > ENVIRON["FM_BACKLOG_ARCHIVE_COUNTS"]
+      }
     }
   ' "$1"
 }
@@ -563,8 +570,64 @@ fm_backlog_mutate() {  # <data-dir> <verb> <id> [flag...]
   return "$command_status"
 }
 
+fm_backlog_read_body() {
+  local data=$1 id=$2 out status=0
+  out=$(fm_backlog_row_show "$data" "$id" --full) || status=$?
+  if [ "$status" -ne 0 ]; then
+    [ "$status" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
+    FM_BACKLOG_TRANSITION_ERROR=$(printf '%s\n' "$out" | sed -n '1p')
+    [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] ||
+      FM_BACKLOG_TRANSITION_ERROR="tasks-axi show $id failed with no output"
+    return "$status"
+  fi
+  # The leading quote selects a JSON-encoded bare string, which is exactly the
+  # value an older JSON::PP rejects unless allow_nonref is asked for, so the
+  # decoder below requests it rather than inheriting the local default. It then
+  # writes bytes, because printing the decoded characters to a stream with no
+  # :raw layer emits a codepoint at or below U+00FF as one latin-1 byte and
+  # silently corrupts the body this rewrites.
+  FM_BACKLOG_BODY=$(printf '%s\n' "$out" | sed -n 's/^  body: //p' | head -1 \
+    | LC_ALL=C perl -MJSON::PP -e '
+      local $/;
+      my $shown = <STDIN>;
+      $shown =~ s/\s+\z//;
+      exit 0 if $shown eq "" || $shown eq "-";
+      my $value = $shown =~ /\A"/
+        ? JSON::PP->new->utf8->allow_nonref->decode($shown) : $shown;
+      binmode STDOUT, ":raw";
+      utf8::encode($value) if utf8::is_utf8($value);
+      print $value unless $value eq "-";
+    ') || {
+    FM_BACKLOG_TRANSITION_ERROR="could not decode the task body of $id"
+    return 1
+  }
+}
+
+fm_backlog_write_body() {
+  local data=$1 id=$2 body=$3 tmp status=0
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-body.XXXXXX") || {
+    FM_BACKLOG_TRANSITION_ERROR="cannot stage the task body for $id"
+    return 1
+  }
+  if printf '%s\n' "$body" > "$tmp"; then
+    fm_backlog_mutate "$data" update "$id" --body-file "$tmp" || status=$?
+  else
+    FM_BACKLOG_TRANSITION_ERROR="cannot stage the task body for $id"
+    status=1
+  fi
+  rm -f -- "$tmp"
+  return "$status"
+}
+
 fm_backlog_start() {  # <data-dir> <id>
-  fm_backlog_mutate "$1" start "$2"
+  local data=$1 id=$2 body current_body
+  fm_backlog_read_body "$data" "$id" || return $?
+  body=$FM_BACKLOG_BODY
+  current_body=$(printf '%s\n' "$body" | sed -E '/^(Deliverable of the finished work: )?discarded$/d') || return 1
+  if [ "$body" != "$current_body" ]; then
+    fm_backlog_write_body "$data" "$id" "$current_body" || return 1
+  fi
+  fm_backlog_mutate "$data" start "$id"
 }
 
 # tasks-axi takes a --pr link only as a canonical GitHub or Forgejo pull request
@@ -614,8 +677,8 @@ fm_backlog_row_artifact_supported() {
 # bin/fm-fleet-snapshot.sh classifies that retained hold from its structured
 # fields; bin/fm-captain-hold.sh owns the allowed resolution paths.
 fm_backlog_retain() {  # <data-dir> <id> [flag...]
-  local data authorized_data=$1 id=$2 out command_status previous_arg=''
-  local arg deliverable='' line body new_body tmp
+  local data authorized_data=$1 id=$2 previous_arg=''
+  local arg deliverable='' line body new_body
   local -a row_args=()
   if ! data=$(fm_backlog_data_absolute "$1"); then
     FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $1"
@@ -644,56 +707,15 @@ fm_backlog_retain() {  # <data-dir> <id> [flag...]
     previous_arg=$arg
   done
   if [ -n "$deliverable" ]; then
-    out=$(fm_backlog_row_show "$data" "$id" --full)
-    command_status=$?
-    [ "$command_status" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-    if [ "$command_status" -ne 0 ]; then
-      FM_BACKLOG_TRANSITION_ERROR=$(printf '%s\n' "$out" | sed -n '1p')
-      [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] \
-        || FM_BACKLOG_TRANSITION_ERROR="tasks-axi show $id failed with no output"
-      return "$command_status"
-    fi
-    # The leading quote selects a JSON-encoded bare string, which is exactly the
-    # value an older JSON::PP rejects unless allow_nonref is asked for, so the
-    # decoder below requests it rather than inheriting the local default. It then
-    # writes bytes, because printing the decoded characters to a stream with no
-    # :raw layer emits a codepoint at or below U+00FF as one latin-1 byte and
-    # silently corrupts the body this rewrites.
-    body=$(printf '%s\n' "$out" | sed -n 's/^  body: //p' | head -1 \
-      | LC_ALL=C perl -MJSON::PP -e '
-        local $/;
-        my $shown = <STDIN>;
-        $shown =~ s/\s+\z//;
-        exit 0 if $shown eq "" || $shown eq "-";
-        my $value = $shown =~ /\A"/
-          ? JSON::PP->new->utf8->allow_nonref->decode($shown) : $shown;
-        binmode STDOUT, ":raw";
-        utf8::encode($value) if utf8::is_utf8($value);
-        print $value unless $value eq "-";
-      ') || {
-      FM_BACKLOG_TRANSITION_ERROR="could not decode the task body of $id"
-      return 1
-    }
+    fm_backlog_read_body "$data" "$id" || return $?
+    body=$FM_BACKLOG_BODY
     line="Deliverable of the finished work: $deliverable"
     case $'\n'"$body"$'\n' in
       *$'\n'"$line"$'\n'*) ;;
       *)
         new_body=$line
         [ -z "$body" ] || new_body=$(printf '%s\n\n%s' "$body" "$line")
-        tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-retain-body.XXXXXX") || {
-          FM_BACKLOG_TRANSITION_ERROR="cannot stage the deliverable for $id"
-          return 1
-        }
-        if ! printf '%s\n' "$new_body" > "$tmp"; then
-          rm -f -- "$tmp"
-          FM_BACKLOG_TRANSITION_ERROR="cannot stage the deliverable for $id"
-          return 1
-        fi
-        if ! fm_backlog_mutate "$authorized_data" update "$id" --body-file "$tmp"; then
-          rm -f -- "$tmp"
-          return 1
-        fi
-        rm -f -- "$tmp"
+        fm_backlog_write_body "$authorized_data" "$id" "$new_body" || return 1
         ;;
     esac
   fi

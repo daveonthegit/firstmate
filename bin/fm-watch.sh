@@ -3537,6 +3537,27 @@ procevent_surface_queued() {
   wake "$reason"
 }
 
+lessons_surface_after_output() {
+  [ "$1" -eq 0 ] || return 0
+  printf '%s\n' "$LESSONS_WAKE_SEQ" > "$STATE/.seen-lessons-wake"
+}
+
+lessons_surface_queued() {
+  local last seq reason
+  [ -s "$FM_WAKE_QUEUE" ] || return 0
+  last=$(cat "$STATE/.seen-lessons-wake" 2>/dev/null || true)
+  IFS=$'\t' read -r seq reason < <(awk -F '\t' -v last="$last" '
+    $3 == "check" && $4 == "lessons" && $2 ~ /^[0-9]+$/ &&
+      (length($2) > length(last) || (length($2) == length(last) && ("x" $2) > ("x" last))) {
+      row = $2 "\t" $5
+    }
+    END { if (row != "") print row }
+  ' "$FM_WAKE_QUEUE") || return 0
+  LESSONS_WAKE_SEQ=$seq
+  FM_WAKE_POST_OUTPUT_ACTION=lessons_surface_after_output
+  wake "$reason"
+}
+
 run_check_process() {
   local c=$1
   shift
@@ -4522,6 +4543,7 @@ while :; do
   # Then deliver any queued-but-unsurfaced result, including one a runner
   # published while this watcher was between cycles.
   procevent_surface_queued
+  lessons_surface_queued
 
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.
@@ -5244,7 +5266,7 @@ EOF
     # without exiting); the away-mode daemon, when present, owns triage and wants
     # every heartbeat.
     lessons_reason=
-    if FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due; then
+    if FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" run_check_capture "$SCRIPT_DIR/fm-lessons.sh" due; then
       case "$FM_CHECK_STATUS" in
         0) lessons_reason="check: lessons $FM_CHECK_RESULT" ;;
         1) ;;
@@ -5274,7 +5296,10 @@ EOF
     fi
 
     touch "$STATE/.last-heartbeat"
-    [ -z "$lessons_reason" ] || wake "$lessons_reason"
+    if [ -n "$heartbeat_reason" ] && [ -n "$lessons_reason" ] && ! afk_present && ! away_record_present; then
+      wake "$heartbeat_reason" "$heartbeat_cadence"
+    fi
+    [ -z "$lessons_reason" ] || lessons_surface_queued
     [ -z "$heartbeat_reason" ] || wake "$heartbeat_reason" "$heartbeat_cadence"
     echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak"
     triage_log "absorbed heartbeat (no captain-relevant change)"

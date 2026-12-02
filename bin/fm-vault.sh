@@ -675,10 +675,15 @@ write_journal() {
   narrative_state=missing
   if [ -f "$jfile" ]; then
     narrative=$(narrative_body "$jfile")
-    if [ -n "$narrative" ]; then
+    if printf '%s\n' "$narrative" | awk '
+      { sub(/\r$/, "") }
+      /^##?[ \t]/ { lessons = ($0 == "## Lessons"); next }
+      !lessons && /[^ \t]/ { found = 1 }
+      END { exit !found }
+    '; then
       narrative_state=captured
       # Template placeholders still present mean the worker left gaps.
-      print_template | grep -o '<[^>]*>' | sort -u > "$WORK/placeholders"
+      { print_template | grep -o '<[^>]*>'; printf '%s\n' '<one or two reusable lessons>'; } > "$WORK/placeholders"
       if printf '%s\n' "$narrative" | grep -Fqf "$WORK/placeholders"; then
         narrative_state=incomplete
       fi
@@ -716,12 +721,11 @@ write_journal() {
     printf 'review: draft\n'
     printf -- '---\n\n'
     printf '# %s\n\n' "$title"
-    if [ -n "$narrative" ]; then
-      printf '%s\n' "$narrative" | redact
-    else
+    if [ "$narrative_state" = missing ]; then
       printf '> [!note] No task narrative was captured.\n'
-      printf '> The worker did not leave `data/%s/journal.md`; the records below are all firstmate holds. Fill the STAR sections from `fm-vault.sh template` when this work matters for a resume.\n' "$id"
+      printf '> Use `fm-vault.sh template` to add a work narrative to `data/%s/journal.md`.\n' "$id"
     fi
+    [ -z "$narrative" ] || printf '%s\n' "$narrative" | redact
     printf '\n## Records\n'
     printf -- '- **Project:** [[Journal/Projects/%s|%s]]\n' "$project" "$project"
     printf -- '- **Kind:** %s' "$kind"

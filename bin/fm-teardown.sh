@@ -1442,7 +1442,7 @@ backlog_refresh_reminder() {
   elif [ "$FORCE" = --force ]; then
     printf '%s\n' "Backlog: $ID was discarded ($BACKLOG_SKIP_REASON). Update $backlog_display - record an exact line 'discarded' in the task body, move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   else
-    printf '%s\n' "Backlog: $ID just finished ($BACKLOG_SKIP_REASON). Update $backlog_display - move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
+    printf '%s\n' "Backlog: $ID just finished ($BACKLOG_SKIP_REASON). Update $backlog_display - remove any earlier exact discard outcome lines ('discarded' or 'Deliverable of the finished work: discarded'), move $ID to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due."
   fi
 }
 

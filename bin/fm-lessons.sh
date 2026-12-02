@@ -33,7 +33,7 @@
 # review date unchanged.
 #
 # Files: data/<task>/journal.md and data/lessons-reviewed.tsv. The ledger records
-# tab-separated epoch, theme, task, and parsed lesson SHA-256 rows. The latest
+# tab-separated epoch, theme, task, and completed-attempt/theme SHA-256 rows. The latest
 # recorded epoch is the last review. Acknowledgement does not approve or apply
 # a proposal.
 #
@@ -51,6 +51,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 LEDGER="$DATA/lessons-reviewed.tsv"
 TAG_PATTERN="[a-z0-9]+(-[a-z0-9]+)*"
+TASK_PATTERN="[A-Za-z0-9_-][A-Za-z0-9._-]*"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 export LC_ALL=C
 
 usage() {
@@ -82,7 +84,7 @@ now_epoch() {
   case "$now" in
     ''|*[!0-9]*|0*) fail 3 "invalid FM_LESSONS_NOW" ;;
   esac
-  [ "$now" -gt 0 ] 2>/dev/null || fail 3 "invalid FM_LESSONS_NOW"
+  [ "${#now}" -le 10 ] || fail 3 "invalid FM_LESSONS_NOW"
   printf '%s\n' "$now"
 }
 
@@ -131,7 +133,7 @@ function flush(   status, tags) {
   else if (tags == "") status = "bad-tags"
   else status = "ok"
   n++
-  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", task, n, status, values["Went wrong"], values["Prevention"], tags, values["Root cause"]
+  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", journal_task, n, status, values["Went wrong"], values["Prevention"], tags, values["Root cause"]
   split("", values)
   have = 0; last = ""
 }
@@ -151,9 +153,22 @@ function uncomment(line,   out, i) {
     incomment = 1
   }
 }
-function parse(line,   t, key, value) {
+function parse(line,   t, key, value, marker) {
   sub(/\r$/, "", line)
-  line = uncomment(line)
+  if (fence == "") line = uncomment(line)
+  if (match(line, /^ ? ? ?(```+|~~~+)/)) {
+    marker = trim(substr(line, 1, RLENGTH))
+    if (fence == "") {
+      flush()
+      if (insec) extra++
+      fence = marker
+      return
+    }
+    if (substr(fence, 1, 1) == substr(marker, 1, 1) &&
+        length(marker) >= length(fence) && trim(substr(line, RLENGTH + 1)) == "") fence = ""
+    return
+  }
+  if (fence != "") return
   if (line ~ /^##?[ \t]/) {
     flush()
     insec = (line == "## Lessons")
@@ -190,30 +205,37 @@ function parse(line,   t, key, value) {
   flush()
   extra++
 }
+function journal(file, task, attempt,   line, rc, state) {
+  sections = insec = incomment = none = extra = n = have = 0
+  fence = ""
+  journal_task = task
+  while ((rc = (getline line < file)) > 0) parse(line)
+  if (rc < 0) exit 1
+  close(file)
+  flush()
+  if (!sections) state = "missing"
+  else if (sections > 1 || extra || (none && (none != 1 || n))) state = "invalid"
+  else if (none) state = "none"
+  else if (n) state = "structured"
+  else state = "empty"
+  printf "S\t%s\t%s\t%s\n", task, state, attempt
+}
 BEGIN {
-  for (arg = 1; arg < ARGC; arg++) {
-    file = ARGV[arg]
-    task = file
-    sub(/\/journal\.md$/, "", task)
-    sub(/.*\//, "", task)
-    sections = insec = incomment = none = extra = n = have = 0
-    while ((rc = (getline line < file)) > 0) parse(line)
-    if (rc < 0) exit 1
-    close(file)
-    flush()
-    if (!sections) state = "missing"
-    else if (sections > 1 || extra || (none && (none != 1 || n))) state = "invalid"
-    else if (none) state = "none"
-    else if (n) state = "structured"
-    else state = "empty"
-    printf "S\t%s\t%s\n", task, state
+  if (CHECK) journal(ENVIRON["LESSONS_JOURNAL"], "-", "-")
+  else while ((input = getline) > 0) {
+    split($0, row, "\t")
+    journal(ENVIRON["LESSONS_DATA"] "/" row[1] "/journal.md", row[1], row[2])
   }
+  if (input < 0) exit 1
+  exit
 }
 '
 
 WORK=
+LEDGER_TEMP=
 LEDGER_LOCK=
 cleanup() {
+  [ -z "$LEDGER_TEMP" ] || rm -f -- "$LEDGER_TEMP"
   if [ -n "$LEDGER_LOCK" ]; then fm_lock_release "$LEDGER_LOCK"; fi
   [ -z "$WORK" ] || rm -rf "$WORK"
 }
@@ -221,6 +243,11 @@ trap cleanup EXIT
 
 make_work() {
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm-lessons.XXXXXX") || fail 3 "cannot create a temp directory"
+}
+
+markdown_rows() {
+  sed -E "s/^(- \[.\] )($TASK_PATTERN)( - )/\1L\2\3/" "$1" > "$WORK/scan.md" || return 1
+  (cd "$WORK" && TASKS_AXI_BACKEND=markdown fm_tasks_axi list --fields closed,body --file "$WORK/scan.md")
 }
 
 completed_tasks() {
@@ -232,82 +259,88 @@ completed_tasks() {
   local FM_TASKS_AXI_TIMEOUT=5
   fm_backlog_tasks_axi_addressing "$DATA" || return 1
   backlog_file=$FM_BACKLOG_AXI_FILE
+  : > "$WORK/archived-counts" || return 1
   : > "$rows" || return 1
-  if [ -z "$backlog_file" ] || [ -f "$backlog_file" ]; then
-    fm_backlog_row_list "$DATA" --fields body > "$rows" || { cat "$rows" >&2; return 1; }
-  fi
-  if [ -n "$backlog_file" ]; then
+  if [ -z "$backlog_file" ]; then
+    fm_backlog_row_list "$DATA" --fields closed,body > "$rows" || { cat "$rows" >&2; return 1; }
+  else
+    printf 'backend = "markdown"\n[markdown]\narchive = "archive.md"\n' > "$WORK/.tasks.toml" || return 1
+    if [ -f "$backlog_file" ]; then
+      markdown_rows "$backlog_file" > "$rows" || return 1
+    fi
     archive=$(fm_backlog_markdown_archive_path "$DATA") || return 1
     if [ -f "$archive" ]; then
-      fm_backlog_markdown_archive_rows "$archive" > "$WORK/backlog.md" || return 1
-      printf 'backend = "markdown"\n[markdown]\narchive = "archive.md"\n' > "$WORK/.tasks.toml" || return 1
-      (cd "$WORK" && TASKS_AXI_BACKEND=markdown fm_tasks_axi list --fields body --file "$WORK/backlog.md") \
-        >> "$rows" || return 1
+      fm_backlog_markdown_archive_rows "$archive" "" "$WORK/archived-counts" > "$WORK/backlog.md" || return 1
+      markdown_rows "$WORK/backlog.md" > "$WORK/archived-rows" || return 1
     fi
   fi
-  perl -MJSON::PP -ne '
-    my ($id, $state, $body) = /^  ([A-Za-z0-9][A-Za-z0-9._-]*),([^,]+),(?:(?:"(?:[^"\\]|\\.)*"|[^,]*),){3}(.*)$/;
+  [ -e "$WORK/archived-rows" ] || : > "$WORK/archived-rows" || return 1
+  LESSONS_DATA="$DATA" LESSONS_STATE="$STATE" LESSONS_TASK_PATTERN="$TASK_PATTERN" LESSONS_MARKDOWN="$backlog_file" perl -MJSON::PP -ne '
+    BEGIN { ($ARGV_counts, $ARGV_live) = @ARGV }
+    if ($ARGV eq $ARGV_counts) {
+      my ($id, $count) = split;
+      $archived{$id} = $count;
+      next;
+    }
+    my $field = qr/(?:"(?:[^"\\]|\\.)*"|[^,]*)/;
+    my $prefix = length($ENV{LESSONS_MARKDOWN}) ? "L" : "";
+    my ($id, $state, $closed, $body) = /^  $prefix($ENV{LESSONS_TASK_PATTERN}),([^,]+),(?:$field,){3}($field),(.*)$/;
     next unless defined($id);
     next if $seen{$id}++ || $state ne "done";
+    next if -e "$ENV{LESSONS_STATE}/$id.meta" || -l "$ENV{LESSONS_STATE}/$id.meta";
+    next unless -f "$ENV{LESSONS_DATA}/$id/journal.md";
     $body = JSON::PP->new->allow_nonref->decode($body) if $body =~ /^"/;
     next if $body =~ /^(?:Deliverable of the finished work: )?discarded$/m;
-    print "$id\n";
-  ' "$rows" | sort
+    my $attempt = ($archived{$id} // 0) + ($ARGV eq $ARGV_live);
+    print "$id\t$attempt:$closed\n";
+  ' "$WORK/archived-counts" "$rows" "$WORK/archived-rows" | sort
 }
 
 collect() {
-  local files=() file id
+  local file
   : > "$WORK/records.tsv" || fail 3 "cannot stage lessons"
   for file in "$DATA"/*/journal.md; do
     [ ! -f "$file" ] || break
   done
   [ -f "$file" ] || return 0
   completed_tasks > "$WORK/completed" || fail 3 "cannot read completed backlog tasks"
-  while IFS= read -r id; do
-    file="$DATA/$id/journal.md"
-    if [ -f "$file" ]; then files+=("$file"); fi
-  done < "$WORK/completed"
-  [ "${#files[@]}" -gt 0 ] || return 0
-  awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" "${files[@]}" |
-    perl -MDigest::SHA=sha256_hex -ne '
-      if (/^E\t/) {
-        $entries .= $_;
-        print;
-      } else {
-        chomp;
-        print "$_\t", sha256_hex($entries // ""), "\n";
-        $entries = "";
-      }
-    ' > "$WORK/records.tsv" || fail 3 "cannot read or hash lesson journals"
+  LESSONS_DATA="$DATA" awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" < "$WORK/completed" \
+    > "$WORK/records.tsv" || fail 3 "cannot read lesson journals"
+}
+
+valid_ledger() {
+  [ -e "$LEDGER" ] || return 0
+  LESSONS_TAG_PATTERN="$TAG_PATTERN" LESSONS_TASK_PATTERN="$TASK_PATTERN" perl -ne '
+    print if /\A[1-9][0-9]{0,9}\t(?=[^\t]{1,48}\t)$ENV{LESSONS_TAG_PATTERN}\t$ENV{LESSONS_TASK_PATTERN}\t[a-f0-9]{64}\n\z/;
+  ' "$LEDGER"
 }
 
 themes() {
-  local ledger="$LEDGER"
-  if [ ! -e "$ledger" ]; then
-    ledger="$WORK/empty-ledger"
-    : > "$ledger" || fail 3 "cannot stage the review ledger"
-  fi
-  awk -F '\t' '
-    FILENAME == ARGV[1] {
-      if (NF == 4 && $1 ~ /^[1-9][0-9]*$/ && $1 + 0 > rev[$2 SUBSEP $3 SUBSEP $4] + 0)
-        rev[$2 SUBSEP $3 SUBSEP $4] = $1
-      next
-    }
-    $1 == "E" && $4 == "ok" { entries[++n] = $0 }
-    $1 == "S" && $3 == "structured" { digest[$2] = $4 }
-    END {
-      for (j = 1; j <= n; j++) {
-        split(entries[j], e, "\t")
-        if (!(e[2] in digest)) continue
-        m = split(e[7], tags, " ")
-        for (i = 1; i <= m; i++) {
-          th = tags[i]
-          key = th SUBSEP e[2] SUBSEP digest[e[2]]
-          printf "%s\t%s\t%s\t%s\t%s\t%s\n", th, e[2], (key in rev ? rev[key] : 0), e[5], e[6], digest[e[2]]
+  valid_ledger > "$WORK/valid-ledger" || fail 3 "cannot read review ledger"
+  perl -MDigest::SHA=sha256_hex -ne '
+    BEGIN { $ledger = $ARGV[0] }
+    chomp;
+    my @fields = split /\t/;
+    if ($ARGV eq $ledger) {
+      my ($epoch, @key) = @fields;
+      my $key = join "\t", @key;
+      $reviewed{$key} = $epoch if $epoch > ($reviewed{$key} // 0);
+    } elsif ($fields[0] eq "E" && $fields[3] eq "ok") {
+      my ($symptom, $prevention, $tags, $cause) = @fields[4..7];
+      push @{$entries{$_}}, [$symptom, $prevention, $cause] for split / /, $tags;
+    } elsif ($fields[0] eq "S") {
+      my (undef, $task, $state, $attempt) = @fields;
+      if ($state eq "structured") {
+        for my $tag (sort keys %entries) {
+          my @evidence = map { join "\t", @$_ } @{$entries{$tag}};
+          my $digest = sha256_hex(join "\n", $attempt, @evidence);
+          my $key = join "\t", $tag, $task, $digest;
+          print join("\t", $tag, $task, $reviewed{$key} // 0, $_, $digest), "\n" for @evidence;
         }
       }
+      %entries = ();
     }
-  ' "$ledger" "$WORK/records.tsv" > "$WORK/pairs.tsv" || fail 3 "cannot collect lesson themes"
+  ' "$WORK/valid-ledger" "$WORK/records.tsv" > "$WORK/pairs.tsv" || fail 3 "cannot collect lesson themes"
   awk -F '\t' '
     {
       key = $1 SUBSEP $2
@@ -335,14 +368,13 @@ epoch_date() {
 }
 
 last_review() {
-  [ -e "$LEDGER" ] || { printf '0\n'; return; }
-  awk -F '\t' 'NF == 4 && $1 ~ /^[1-9][0-9]*$/ && $1 + 0 > m + 0 { m = $1 } END { print (m == "" ? 0 : m) }' "$LEDGER"
+  valid_ledger | awk -F '\t' '$1 + 0 > m + 0 { m = $1 } END { print (m == "" ? 0 : m) }'
 }
 
 cmd_check() {
   local file=$1 out
   [ -f "$file" ] || fail 1 "$file: no such journal file"
-  out=$(awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" "$file") || fail 1 "$file: cannot read journal"
+  out=$(LESSONS_JOURNAL="$file" awk -v TAG="^$TAG_PATTERN$" -v CHECK=1 "$PARSE_AWK" </dev/null) || fail 1 "$file: cannot read journal"
   printf '%s\n' "$out" | awk -F '\t' -v FILE="$file" '
     function issue(s) { print "fm-lessons: " FILE ": " s; bad++ }
     $1 == "E" {
@@ -395,9 +427,9 @@ cmd_digest() {
       th = $1
       key = th SUBSEP $2
       new_task = (NEW && $3 + 0 == 0)
-      evidence[th] = evidence[th] sprintf("   - %s%s: %s\n     prevention: %s\n",
-        $2, (new_task ? " (new)" : ""), short($4), short($5))
-      if (new_task && !shown[key]++) tokens[th] = tokens[th] " " th ":" $2 ":" $6
+      evidence[th] = evidence[th] sprintf("   - %s%s: %s\n     root cause: %s\n     prevention: %s\n",
+        $2, (new_task ? " (new)" : ""), short($4), short($6), short($5))
+      if (new_task && !shown[key]++) tokens[th] = tokens[th] " " th ":" $2 ":" $7
     }
     END {
       for (i = 1; i <= n; i++) {
@@ -452,10 +484,11 @@ cmd_due() {
 }
 
 cmd_mark_reviewed() {
-  local pair now counts marked theme_count
-  local token_pattern="^$TAG_PATTERN:[A-Za-z0-9][A-Za-z0-9._-]*:[a-f0-9]{64}$"
+  local pair tag now counts marked theme_count
+  local token_pattern="^$TAG_PATTERN:$TASK_PATTERN:[a-f0-9]{64}$"
   for pair in "$@"; do
-    if ! [[ "$pair" =~ $token_pattern ]]; then
+    tag=${pair%%:*}
+    if [ "${#tag}" -gt 48 ] || ! [[ "$pair" =~ $token_pattern ]]; then
       usage_error "expected theme:task:digest, got $pair"
     fi
   done
@@ -474,10 +507,10 @@ cmd_mark_reviewed() {
     FILENAME == ARGV[1] { wanted[$1] = 1; next }
     FILENAME == ARGV[2] { recurring[$1] = 1; next }
     $1 in recurring {
-      k = $1 ":" $2 ":" $6
+      k = $1 ":" $2 ":" $7
       if (!(k in wanted) || found[k]++) next
       if ($3 + 0 == 0) {
-        printf "%s\t%s\t%s\t%s\n", NOW, $1, $2, $6 > APPEND
+        printf "%s\t%s\t%s\t%s\n", NOW, $1, $2, $7 > APPEND
         marked++
         if (!themes[$1]++) count++
       }
@@ -488,12 +521,19 @@ cmd_mark_reviewed() {
         bad = 1
       }
       if (bad) exit 1
+      if (marked && close(APPEND) != 0) exit 3
       print marked + 0, count + 0
     }
-  ' "$WORK/requested" "$WORK/selected" "$WORK/pairs.tsv") || fail 1 "nothing was marked"
+  ' "$WORK/requested" "$WORK/selected" "$WORK/pairs.tsv") || {
+    [ "$?" = 1 ] && fail 1 "nothing was marked"
+    fail 3 "cannot stage review acknowledgements"
+  }
   read -r marked theme_count <<< "$counts"
   if [ "$marked" -gt 0 ]; then
-    cat "$WORK/append" >> "$LEDGER" || fail 3 "cannot append to $LEDGER"
+    LEDGER_TEMP=$(mktemp "$LEDGER.XXXXXX") || fail 3 "cannot stage $LEDGER"
+    cat "$WORK/valid-ledger" "$WORK/append" > "$LEDGER_TEMP" &&
+      mv -f -- "$LEDGER_TEMP" "$LEDGER" || fail 3 "cannot publish $LEDGER"
+    LEDGER_TEMP=''
   fi
   printf 'marked %d theme-task pair%s reviewed across %d theme%s\n' \
     "$marked" "$([ "$marked" = 1 ] || printf s)" \

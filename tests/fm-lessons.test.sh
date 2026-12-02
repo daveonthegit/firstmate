@@ -88,6 +88,16 @@ test_check_accepts_only_usable_blocks() {
     expect_code 1 "$?" "reject malformed Lessons block"
   done
 
+  {
+    printf '%s\n' '## Examples' '````md' '## Lessons' '- none' '```' '## Other' '````'
+    printf '%s\n' '## Lessons' '- none'
+  } > "$j"
+  out=$(lessons check "$j")
+  assert_equals "ok: none" "$out" "a fenced example leaves one real Lessons block"
+  printf '%s\n' '~~~md' '## Lessons' '- none' '## Outcome' '~~~' > "$j"
+  lessons check "$j" >/dev/null 2>&1
+  expect_code 1 "$?" "a fenced example cannot supply the Lessons block"
+
   for tags in '' '!!!' 'ci, !!!' 'ci, <tag>' 'ci lint' 'ci; lint' 'Lint' 'lint__check' 'lint--check' 'lint,ci,brief,deploy' "$(printf '%049d' 1)"; do
     journal example "$(entry 'ci broke' 'skipped lint' 'run lint' "$tags")"
     out=$(lessons check "$j" 2>&1)
@@ -171,7 +181,8 @@ test_only_completed_backlog_outcomes_count() {
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show retained)
   assert_contains "$out" "state: done" "an attended rejection closes the held task"
 
-  backlog add approved 'Approved lesson check' --kind ship
+  backlog add approved 'Approved lesson check' --kind ship \
+    --body $'Original work\n\nDeliverable of the finished work: discarded\n\nLater, unrelated note'
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" hold approved --reason "Build the proposed check?" \
     >/dev/null || fail "could not hold the implementation task"
   printf '%s\n' "Approve the proposed check." > "$HOME_DIR/decision.txt"
@@ -187,7 +198,19 @@ test_only_completed_backlog_outcomes_count() {
   for id in discarded retained inflight queued missing; do
     assert_not_contains "$out" "$id signal" "ineligible $id evidence remains excluded"
   done
-  read -r _ valid <<< "$(printf '%s\n' "$out" | sed -n 's/^   Review pairs: //p')"
+  (
+    export FM_HOME="$HOME_DIR"
+    . "$ROOT/bin/fm-tasks-axi-lib.sh"
+    . "$ROOT/bin/fm-backlog-transition-lib.sh"
+    fm_backlog_start "$HOME_DIR/data" approved
+  ) || fail "could not redispatch retained work"
+  journal approved "$(entry 'replacement signal' 'missed setup' 'check setup' 'setup')"
+  backlog done approved --note 'local main'
+  out=$(lessons digest --new)
+  assert_contains "$out" "approved (new): replacement signal" "a successful redispatch supersedes the old discard"
+  assert_not_contains "$out" "retained signal" "a retained discard still excludes its closed attempt"
+
+  read -r valid _ <<< "$(printf '%s\n' "$out" | sed -n 's/^   Review pairs: //p')"
   invalid="setup:inflight:${valid##*:}"
   lessons mark-reviewed "$valid" "$invalid" >/dev/null 2>&1
   expect_code 1 "$?" "a draft cannot be acknowledged alongside completed evidence"
@@ -209,6 +232,10 @@ test_review_ledger_acknowledges_only_displayed_evidence() {
   assert_equals "lint:b" "${b_pair%:*}" "the digest identifies the second reviewed task"
 
   finish c --note 'local main'
+  printf '%s\t%s\t%s\t%s' "$T0" lint a "${a_pair##*:}" > "$HOME_DIR/data/lessons-reviewed.tsv"
+  out=$(FM_LESSONS_NOW=$T0 lessons due)
+  expect_code 0 "$?" "an interrupted ledger row does not delay review"
+  assert_contains "$out" "never reviewed" "an unterminated row is ignored"
   out=$(FM_LESSONS_NOW=$T0 lessons mark-reviewed "$a_pair" "$b_pair")
   expect_code 0 "$?" "acknowledge the reviewed pair set"
   assert_equals "marked 2 theme-task pairs reviewed across 1 theme" "$out" "only reviewed sources are acknowledged"
@@ -238,9 +265,12 @@ test_review_ledger_acknowledges_only_displayed_evidence() {
 }
 
 test_reused_task_id_has_new_review_evidence() {
-  local old_a b_pair out new_a
+  local old_a b_pair out new_a lint_entry manual_tokens
   new_home reuse 1
-  journal a "$(entry 'lint failed' 'no hook' 'install hook' 'lint')"
+  lint_entry=$(entry 'lint failed' 'no hook' 'install hook' 'lint')
+  journal a "$lint_entry" "$(entry 'late release' 'missed review' 'review release notes' 'release')"
+  journal _manual "$(entry 'lint failed' 'missed check' 'run lint' 'lint')"
+  journal -manual "$(entry 'lint failed' 'missed check' 'run lint' 'lint')"
   journal b "$(entry 'lint failed' 'CI missed lint' 'require lint' 'lint')"
   finish a --note 'local main'
   finish b --note 'local main'
@@ -252,19 +282,40 @@ test_reused_task_id_has_new_review_evidence() {
   out=$(lessons digest --new)
   assert_contains "$out" "0 new recurring themes" "changing journal narrative preserves review identity"
 
-  journal a "$(entry 'lint failed' 'the hook ran from the wrong directory' 'install hook' 'lint')"
+  journal a "$(entry 'late release' 'missed test' 'run release smoke test' 'release')" "$lint_entry"
+  out=$(lessons digest --new)
+  assert_contains "$out" "0 new recurring themes" "editing and moving another theme preserves lint review identity"
+
+  printf '%s\n' 'spawn_gen=replacement' > "$HOME_DIR/state/a.meta"
+  out=$(lessons digest)
+  assert_contains "$out" "0 recurring themes" "a running manual replacement cannot join the archived completion"
+  rm "$HOME_DIR/state/a.meta"
   finish a --note 'local main'
   out=$(lessons digest --new)
-  assert_contains "$out" "1 new recurring theme" "a reused task with a changed root cause returns to review"
+  assert_contains "$out" "1 new recurring theme" "same-day reuse with identical lint evidence returns to review"
   new_a=$(printf '%s\n' "$out" | sed -n 's/^   Review pairs: //p')
   assert_equals "lint:a" "${new_a%:*}" "only the reused task needs review"
-  [ "$new_a" != "$old_a" ] || fail "changed lesson content reused its old review token"
+  [ "$new_a" != "$old_a" ] || fail "replacement attempt reused its old review token"
   lessons mark-reviewed "$old_a" >/dev/null 2>&1
   expect_code 1 "$?" "old review token cannot acknowledge replacement content"
   out=$(FM_LESSONS_NOW=$((T0 + 7 * DAY)) lessons due)
   assert_contains "$out" "due: 1 recurring lesson theme" "replacement evidence remains due"
   lessons mark-reviewed "$new_a" >/dev/null || fail "replacement evidence could not be acknowledged"
-  pass "review tokens are bound to parsed lesson content across task ID reuse"
+  journal a "$(entry 'lint failed' 'the hook ran from the wrong directory' 'install hook' 'lint')"
+  out=$(lessons digest --new)
+  assert_contains "$out" "root cause: the hook ran from the wrong directory" "the digest shows the evidence that reopened review"
+
+  printf '%s\n' '## Archived 2026-01-01' '- [x] _manual - Manual task (kind: ship) (done 2026-01-01)' \
+    >> "$HOME_DIR/data/archived-tasks.md"
+  printf '%s\n' '- [x] -manual - Another manual task (kind: ship) (done 2026-01-01)' >> "$HOME_DIR/data/backlog.md"
+  out=$(lessons digest --new)
+  manual_tokens=$(printf '%s\n' "$out" | awk '/^   Review pairs:/ { for (i = 3; i <= NF; i++) if ($i ~ /^lint:[_-]manual:/) print $i }')
+  assert_equals 2 "$(printf '%s\n' "$manual_tokens" | awk 'NF { count++ } END { print count + 0 }')" \
+    "both live and archived manual task ids produce review tokens"
+  while IFS= read -r new_a; do
+    lessons mark-reviewed "$new_a" >/dev/null || fail "manual task id could not be acknowledged"
+  done <<< "$manual_tokens"
+  pass "review tokens identify a completed attempt and usable evidence for its theme"
 }
 
 test_empty_home_and_usage() {
@@ -291,13 +342,11 @@ test_empty_home_and_usage() {
 }
 
 test_vault_template_embeds_a_fillable_lessons_block() {
-  local j out vault_tpl lessons_tpl
+  local j out vault_tpl
   new_home vault
   j="$HOME_DIR/data/vault/journal.md"
   mkdir -p "$(dirname "$j")"
   vault_tpl=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-vault.sh" template) || fail "vault template failed"
-  lessons_tpl=$(lessons template) || fail "lessons template failed"
-  assert_contains "$vault_tpl" "$lessons_tpl" "the vault embeds the standalone Lessons block verbatim"
   assert_contains "$vault_tpl" "## Role: captain vs AI workers" "the vault keeps the sections after Lessons"
   printf '%s\n' "$vault_tpl" | sed \
     -e 's/^\(- Went wrong: \)<[^>]*>$/\1Lint failed before review/' \
@@ -308,6 +357,31 @@ test_vault_template_embeds_a_fillable_lessons_block() {
   expect_code 0 "$?" "vault template filled using the published Lessons fields"
   assert_equals "ok: 1 lesson entry" "$out" "the generated vault journal supplies one usable entry"
   pass "the vault template includes a fillable, checkable Lessons block"
+}
+
+test_vault_classifies_work_narrative() {
+  local j out note
+  new_home vault-export
+  mkdir -p "$HOME_DIR/vault" "$HOME_DIR/data/example"
+  printf '%s\n' "$HOME_DIR/vault" > "$HOME_DIR/config/obsidian-vault"
+  j="$HOME_DIR/data/example/journal.md"
+  printf '%s\n' '## Lessons' '- none' > "$j"
+  out=$(FM_HOME="$HOME_DIR" FM_VAULT_TODAY=2026-10-02 "$ROOT/bin/fm-vault.sh" journal example) \
+    || fail "could not export a lessons-only journal"
+  note="$HOME_DIR/vault/${out##* -> }"
+  assert_grep 'narrative: missing' "$note" "a lessons-only journal supplies no work narrative"
+  assert_grep '## Lessons' "$note" "the generated note keeps the lessons"
+
+  printf '%s\n' '## Outcome' 'Shipped widget export.' '## Lessons' '- <one or two reusable lessons>' > "$j"
+  FM_HOME="$HOME_DIR" FM_VAULT_TODAY=2026-10-02 "$ROOT/bin/fm-vault.sh" journal example >/dev/null \
+    || fail "could not export a legacy narrative draft"
+  assert_grep 'narrative: incomplete' "$note" "an old draft placeholder still marks the narrative incomplete"
+
+  printf '%s\n' '## Outcome' 'Shipped widget export.' '## Lessons' '- none' > "$j"
+  FM_HOME="$HOME_DIR" FM_VAULT_TODAY=2026-10-02 "$ROOT/bin/fm-vault.sh" journal example >/dev/null \
+    || fail "could not export a filled narrative"
+  assert_grep 'narrative: captured' "$note" "a filled narrative is captured alongside the Lessons block"
+  pass "vault exports distinguish lesson-only journals, drafts, and captured narratives"
 }
 
 test_lessons_wake_preserves_fleet_heartbeat() {
@@ -342,6 +416,15 @@ test_lessons_wake_preserves_fleet_heartbeat() {
       FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
     pid=$!
     wait_for_exit "$pid" 100 || fail "$posture watcher did not surface a due lessons review"
+    case "$posture" in
+      attended|failure)
+        assert_equals heartbeat "$(cat "$out")" "$posture watcher gives fleet review its own heartbeat trigger"
+        PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
+          FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
+        pid=$!
+        wait_for_exit "$pid" 100 || fail "$posture successor did not deliver the queued lessons check"
+        ;;
+    esac
     assert_equals "$expected" "$(cat "$out")" "$posture watcher preserves the actionable lessons reason"
     awk -F '\t' '$3 == "check" && $4 == "lessons" { found=1 } END { exit !found }' \
       "$state/.wake-queue" || fail "$posture watcher did not enqueue the lessons check"
@@ -357,6 +440,7 @@ test_lessons_wake_preserves_fleet_heartbeat() {
 test_check_accepts_only_usable_blocks
 test_empty_home_and_usage
 test_vault_template_embeds_a_fillable_lessons_block
+test_vault_classifies_work_narrative
 if command -v tasks-axi >/dev/null 2>&1; then
   test_digest_ranks_separate_canonical_tags
   test_only_completed_backlog_outcomes_count
