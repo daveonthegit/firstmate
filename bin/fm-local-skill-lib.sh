@@ -161,15 +161,7 @@ fm_local_skill_rename() {
     fm_local_skill_err "$2 already exists"
     return 1
   fi
-  node -e '
-    const [source, destination] = process.argv.slice(1);
-    try {
-      require("fs").renameSync(source, destination);
-    } catch (error) {
-      console.error(error.message);
-      process.exitCode = 1;
-    }
-  ' -- "$1" "$2"
+  mv -- "$1" "$2"
 }
 
 # fm_local_skill_exclude_remove <exclude-file> <line>: drop exact matches.

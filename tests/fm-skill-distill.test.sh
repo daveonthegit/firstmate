@@ -317,22 +317,23 @@ BASH
   pass "writers recover interrupted locks and preserve concurrent exclusions through rollback"
 }
 
-test_offload_works_without_ruby() {
+test_offload_works_without_ruby_or_node() {
   local home shim file out
   home=$(new_home ruby-free)
   shim="$TMP_ROOT/no-ruby"
   mkdir "$shim"
   printf '#!/usr/bin/env bash\nexit 127\n' > "$shim/ruby"
-  chmod +x "$shim/ruby"
+  cp "$shim/ruby" "$shim/node"
+  chmod +x "$shim/ruby" "$shim/node"
   file="$TMP_ROOT/ruby-free-skill.md"
   printf -- '---\nname: ruby-free\ndescription: Offload fixture.\n---\n\nProcedure bytes.\n' > "$file"
   PATH="$shim:$PATH" distill "$home" offload ruby-free "$file" >/dev/null
-  cmp "$file" "$home/.agents/skills/ruby-free/SKILL.md" || fail "offload lost skill bytes without Ruby"
+  cmp "$file" "$home/.agents/skills/ruby-free/SKILL.md" || fail "offload lost skill bytes without Ruby or Node"
   if out=$(PATH="$shim:$PATH" draft "$home" another-skill 2>&1); then
     fail "draft unexpectedly worked without a YAML parser"
   fi
   assert_contains "$out" "require Ruby with Psych and Digest" "missing YAML prerequisite was not reported"
-  pass "offload needs no Ruby and drafting names its YAML prerequisite"
+  pass "offload needs neither Ruby nor Node and drafting names its YAML prerequisite"
 }
 
 test_home_updates_refuse_private_skill_collisions() (
@@ -396,5 +397,5 @@ fm_test_run \
   test_failed_rollback_filter_preserves_exclude_rules \
   test_body_path_is_literal \
   test_stow_and_linked_exclusions_share_the_rollback_boundary \
-  test_offload_works_without_ruby \
+  test_offload_works_without_ruby_or_node \
   test_home_updates_refuse_private_skill_collisions
