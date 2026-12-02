@@ -1390,12 +1390,12 @@ Shared captain preferences that apply across secondmate domains live only in the
 
 The optional local, gitignored `data/projects/<project>/standing.md` holds the captain's standing directions for one project: the designs and assets the captain approved, each with its source files and whether it is wired into the product yet, and the captain's standing rules for that project.
 `<project>` is the project's registry name in `data/projects.md`, the same name `bin/fm-brief.sh` is given.
-Every entry carries its date and a quote of the captain's own words, and entries are written only from those words, never from firstmate's inference.
+Every entry quotes the captain's own words.
 This is a captain-private firstmate-home surface, not project memory: a project's committed `AGENTS.md` stays human-extended only.
 
-Every ship and scout brief for that project embeds the file whole, in its own bounded `# Project standing knowledge` section after the task, so workers never search for it and it never becomes part of the captain's intent.
-A file over the byte cap, or one that would break the brief's structure, stops the scaffold rather than being truncated.
-A cited source whose file changed or vanished since it was recorded is shown as needing rechecking, and the brief asks the worker to report a `Sources used:` line naming the entries and files it relied on.
+Every ship and scout receives the complete current set in its own `# Project standing knowledge` section, separate from the task and the captain’s intent. The initiating home refreshes the set at launch and relaunch, including launches on worker hosts. Only a newer explicit captain instruction can override a standing direction.
+A file that would break the brief’s structure stops briefing.
+A cited source that changed, vanished, or became unreadable is flagged for rechecking. The worker declares the standing entries and source files it relied on in a `Sources used:` line.
 
 Firstmate records entries through `bin/fm-standing.sh`:
 
@@ -1404,14 +1404,13 @@ Firstmate records entries through `bin/fm-standing.sh`:
 - Record a standing rule the captain states for one project with `bin/fm-standing.sh rule`; preferences that are not project-scoped stay in `data/captain.md`.
 - After any change to the file, run `bin/fm-standing.sh resend <project>`, which steers every live worker of that project still holding an older copy; after a worker reports a context compaction or restart, resend to that one task with `--force`.
 
-No worker signal reports a compaction yet, so that resend stays a manual step.
-A worker running on another machine through a [worker host](#worker-hosts-dataworker-hostsmd) does not receive the section in its brief, because only the task text crosses to that host, so `check` lists it as stale until `resend` delivers the section through the ordinary steer path.
+Firstmate resends manually after a known compaction. Removing the last entry sends an empty replacement to previous recipients.
 
 Each secondmate home keeps its own files under its own `data/projects/`, and nothing propagates them between homes.
-To adopt this in a home that already keeps an approved-canon ledger, such as a table of approved sets plus a list of design rules read before every brief, enter each approved set with `approve` (its source files, the captain's approval words, and its current wired status through `--wired`) and each design rule the captain stated with `rule`, then retire the ledger and any captain-preference rule telling firstmate to read it.
+To adopt this in a home that already keeps an approved-canon ledger, such as a table of approved sets plus a list of design rules read before every brief, record each approved set with `approve` using its sources and the captain’s words, set its current status with `wired`, and record each rule the captain stated with `rule`, then retire the ledger and any captain-preference rule telling firstmate to read it.
 A ledger row or rule whose captain words cannot be found stays out until the captain confirms it.
 
-The script header owns the file format, digests, render refusals, the byte cap, and the resend mechanics.
+The script header owns the file format, digests, render refusals, and the resend mechanics.
 
 ## Operational learnings (data/learnings.md)
 

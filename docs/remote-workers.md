@@ -28,7 +28,7 @@ The worker host runs a headless Firstmate home with its own project clones, work
 A host at capacity defers the placement exactly as a local spawn defers, and the backlog item stays queued.
 The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the forwarded flags, local checks, recorded keys, and placement recovery, including a re-run after a failed mirror arm.
 
-Of the brief itself, only its `# Task` section crosses the machine boundary.
+The initiating home sends the `# Task` body and current project standing section in the same remote job input. The remote job rejects input above its transport limit without launching the worker.
 For a continuation, the [`fm-spawn.sh` header](../bin/fm-spawn.sh) also owns the carried documents and preservation metadata sent to the host.
 The host re-renders the rest of the brief itself, so every path a worker is told - its status file, steering inbox, report, and journal - is a path in the host's home.
 The primary forwards the facts that shape the scaffold as explicit flags; the [controller header](../bin/fm-remote-worker-control.sh) owns that flag set and the route block it prints.

@@ -144,7 +144,12 @@ new_windows() {
 test_successful_placement() {
   local out rc=0 brief
   make_case place
+  primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Scaffold rule' --quote 'scaffold-era direction' >/dev/null \
+    || fail "could not record the scaffold-era direction"
   make_brief t1 --mode local-only --journal
+  rm "$PARENT/data/projects/sample/standing.md"
+  primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Launch rule' --quote 'current launch direction' >/dev/null \
+    || fail "could not record the launch-time direction"
   add_item t1
   out=$(primary "$SPAWN" t1 "$PARENT/projects/sample" --host mbp --mode local-only --yolo off \
     --harness claude 2>&1) || rc=$?
@@ -179,6 +184,9 @@ test_successful_placement() {
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
+  assert_grep 'current launch direction' "$HOST_HOME/data/t1/launch-brief.md" "the current set did not reach the worker"
+  assert_no_grep 'scaffold-era direction' "$HOST_HOME/data/t1/launch-brief.md" "an obsolete set reached the worker"
+  assert_present "$PARENT/data/t1/standing.delivered" "the primary did not record the delivered set"
   assert_equals 1 "$(new_windows)" "the host did not launch exactly one worker"
 
   out=$(primary "$ROOT/bin/fm-procevent.sh" list 2>&1) || fail "procevent list failed: $out"

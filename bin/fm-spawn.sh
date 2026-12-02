@@ -90,8 +90,8 @@
 #   plants the copy at the carried commit (bin/fm-remote-worker-control.sh).
 #   --host <worker-host-id> places a fresh ship or scout on a worker host named
 #   in data/worker-hosts.md instead of launching it here (docs/remote-workers.md).
-#   Only the brief's `# Task` body crosses over, with the flags that shape the
-#   host's scaffold: the delivery flags above, the brief's recorded forge,
+#   The Task body and current project standing section cross over on stdin.
+#   Flags shape the host's scaffold: the delivery flags above, the recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
 #   isolation contract, --journal when it has a Work journal section, and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
@@ -1088,6 +1088,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
@@ -2002,7 +2004,7 @@ spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
   local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
-  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp
+  local route_model route_effort route_branch route_base route_standing standing value key commit_rc placement_marker placement_tmp
   local -a host_args
   [ "${#POS[@]}" -ge 2 ] && [ "${#POS[@]}" -le 3 ] || {
     echo "error: --host takes <task-id> <project> [harness]" >&2
@@ -2010,12 +2012,10 @@ spawn_worker_host() {
   }
   proj_name=${POS[1]%/}
   proj_name=${proj_name##*/}
-  case "$proj_name" in
-  '' | -* | .* | *[!A-Za-z0-9._-]*)
+  if ! fm_standing_project_valid "$proj_name"; then
     echo "error: --host needs a project named by its registered clone directory (got '${POS[1]}')" >&2
     exit 1
-    ;;
-  esac
+  fi
   harness=${HARNESS_ARG:-${POS[2]:-}}
   if [ -z "$harness" ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
     echo "error: config/crew-dispatch.json is active - pass an explicit harness resolved from the dispatch rules (the consultation backstop, so the rules are never silently skipped)." >&2
@@ -2206,19 +2206,21 @@ spawn_worker_host() {
     [ "$KIND" != scout ] || spawn_worker_host_stage report "$DATA/$CONTINUE_FROM/report.md"
   fi
 
+  standing=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+    "$SCRIPT_DIR/fm-standing.sh" render "$proj_name" --kind "$KIND") || exit 1
   body_file=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-host-task.XXXXXX") || exit 1
   err_file=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-host-err.XXXXXX") || {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! fm_brief_heading_body "$brief" "# Task" > "$body_file"; then
+  if ! { printf '%s\0' "$standing" && fm_brief_heading_body "$brief" "# Task"; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
   fi
   rc=0
   out=$("$SCRIPT_DIR/fm-on.sh" --stdin "$HOST_ARG" fm-remote-worker-control.sh spawn "$ID" "$proj_name" \
-    "${host_args[@]}" < "$body_file" 2> "$err_file") || rc=$?
+    "${host_args[@]}" --standing-stdin < "$body_file" 2> "$err_file") || rc=$?
   [ ! -s "$err_file" ] || cat "$err_file" >&2
   rm -f -- "$body_file" "$err_file"
   if [ "$rc" -eq "$FM_PROJECT_CAPACITY_DEFER_EXIT" ]; then
@@ -2246,10 +2248,13 @@ spawn_worker_host() {
   route_effort=$(worker_host_route_value "$out" effort)
   route_branch=$(worker_host_route_value "$out" branch)
   route_base=$(worker_host_route_value "$out" base_branch)
+  route_standing=$(worker_host_route_value "$out" standing_digest)
   value=ok
   [ "$(worker_host_route_value "$out" schema)" = fm-remote-worker-control.v1 ] || value="schema"
   [ "$(worker_host_route_value "$out" task)" = "$ID" ] || value="task"
   [ "$route_kind" = "$KIND" ] || value="kind"
+  [ "${route_project##*/}" = "$proj_name" ] || value="project"
+  [ -z "$route_standing" ] || [[ $route_standing =~ ^[0-9a-f]{64}$ ]] || value="standing digest"
   [ -n "$route_backend" ] && [ -n "$route_target" ] && [ -n "$route_worktree" ] || value="endpoint"
   [ "$BACKEND_SET" -eq 0 ] || [ "$route_backend" = "$BACKEND_ARG" ] || value="backend"
   [ -z "$harness" ] || [ "$route_harness" = "$harness" ] || value="harness"
@@ -2300,6 +2305,8 @@ spawn_worker_host() {
       echo "error: worker host $HOST_ARG launched $ID, but its task record could not be published here ($FM_BACKLOG_TRANSITION_ERROR); re-run this same spawn to record the existing worker" >&2
       exit 1
     fi
+    fm_standing_receipt "$DATA/$ID" "$route_standing" || \
+      echo "warning: could not record standing knowledge delivered to $ID" >&2
   fi
   if [ "$BACKLOG_TRANSITION" = 1 ]; then
     commit_rc=0
@@ -5378,11 +5385,24 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # pre-scope briefs and relaunches. Charters never enter this worker path.
   SOURCE_BRIEF=$BRIEF
   BRIEF="$DATA/$ID/launch-brief.md"
-  BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  if [ -n "${FM_PLACED_STANDING_FILE:-}" ]; then
+    STANDING_SECTION=$(cat "$FM_PLACED_STANDING_FILE") || exit 1
+  else
+    STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+      "$SCRIPT_DIR/fm-standing.sh" render "${PROJ_ABS##*/}" --kind "$KIND") || exit 1
+  fi
+  if [ -z "$STANDING_SECTION" ] && [ "$RELAUNCH" -eq 1 ] && [ -s "$DATA/$ID/standing.delivered" ]; then
+    STANDING_SECTION=$FM_STANDING_EMPTY_SECTION
+    STANDING_DIGEST=empty
+  else
+    STANDING_DIGEST=$(fm_standing_section_digest <<< "$STANDING_SECTION") || exit 1
+  fi
+  BRIEF_TMP=$(mktemp "$DATA/$ID/.launch-brief.md.XXXXXX") || exit 1
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
-      cat "$SOURCE_BRIEF" &&
+      { [ -z "$STANDING_SECTION" ] || printf '%s\n\n' "$STANDING_SECTION"; } &&
+      fm_brief_heading_parse "$SOURCE_BRIEF" "$FM_STANDING_HEADING" without &&
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
       fi
@@ -9456,6 +9476,10 @@ if [ -n "$SPAWN_DEFERRED_SIGNAL" ]; then
   trap - HUP INT TERM
   echo "error: spawn of $ID was interrupted after launch delivery began; $SPAWN_PRESERVED_CLAIM" >&2
   exit "$SPAWN_DEFERRED_SIGNAL_STATUS"
+fi
+if [ "$KIND" != secondmate ] && [ "$T3CODE_LAUNCH_UNCONFIRMED" = 0 ]; then
+  fm_standing_receipt "$DATA/$ID" "$STANDING_DIGEST" || \
+    echo "warning: could not record standing knowledge delivered to $ID" >&2
 fi
 fm_lock_release "$SPAWN_META_LOCK"
 SPAWN_META_LOCK_HELD=0

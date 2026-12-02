@@ -3,6 +3,7 @@
 #
 # Usage (reached through bin/fm-on.sh <worker-host-id> on the primary):
 #   fm-remote-worker-control.sh spawn <task-id> <project> [--scout] [flags...]  # # Task body on stdin
+#   --standing-stdin prefixes the Task body with the standing section and a NUL byte.
 #   fm-remote-worker-control.sh route <task-id>
 #   fm-remote-worker-control.sh state <task-id>
 #   fm-remote-worker-control.sh send <task-id> <delivery-id> <message>
@@ -39,8 +40,8 @@
 # spawn re-renders the brief HERE with this host's bin/fm-brief.sh, so every
 # path a worker is told (status file, steering inbox, report, journal) is this
 # home's, then replaces the scaffold's `# Task` section with the primary's
-# `# Task` body read from stdin. Only that section crosses the machine
-# boundary; the primary forwards the scaffold-shaping facts as flags:
+# `# Task` body read from stdin. The initiating home also carries its current
+# project standing section. Other scaffold-shaping facts are flags:
 #   --scout                      scout instead of ship
 #   --mode <m> --yolo <on|off>   ship delivery contract (both required on a ship)
 #   --branch-prefix <p>          ship branch prefix
@@ -153,6 +154,8 @@ validate_id() {
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 
 validate_home() {
   [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "worker host home is unavailable or unsafe: $TARGET_HOME"
@@ -195,6 +198,9 @@ print_route() { # <id>
     [ -n "$value" ] || continue
     printf '%s=%s\n' "$key" "$value"
   done
+  if [ -f "$DATA/$id/standing.delivered" ]; then
+    printf 'standing_digest=%s\n' "$(head -n 1 "$DATA/$id/standing.delivered")"
+  fi
 }
 
 # Replace the scaffold's `# Task` section (its heading through the line before
@@ -226,11 +232,12 @@ replace_task_section() { # <brief> <body-file>
 
 cmd_spawn() {
   local id=$1 project=$2 kind=ship flag value proj_dir meta claim brief body out rc=0 lock
+  local standing_stdin=0 standing_section standing_file=
   local cont_from='' cont_remote='' cont_branch='' cont_head='' rescue_url='' source_brief='' auto_placement=0 closes=''
   local -a brief_args spawn_args
   shift 2
   validate_id "$id"
-  case "$project" in ''|-*|.*|*[!A-Za-z0-9._-]*) die "invalid project name: $project" ;; esac
+  fm_standing_project_valid "$project" || die "invalid project name: $project"
   brief_args=()
   spawn_args=()
   while [ "$#" -gt 0 ]; do
@@ -241,6 +248,7 @@ cmd_spawn() {
       --auto-placement) auto_placement=1; continue ;;
       --herdr-lab) brief_args+=(--herdr-lab); continue ;;
       --journal) brief_args+=(--journal); continue ;;
+      --standing-stdin) standing_stdin=1; continue ;;
     esac
     [ "$#" -gt 0 ] || die "$flag requires a value"
     value=$1
@@ -311,14 +319,19 @@ cmd_spawn() {
 
   body=$(mktemp "${TMPDIR:-/tmp}/fm-remote-worker-task.XXXXXX") || die "cannot stage the task body"
   # shellcheck disable=SC2064 # both paths are fixed for this invocation.
-  trap "rm -f -- '$body'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
+  trap "rm -f -- '$body' '$body.standing'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
+  if [ "$standing_stdin" -eq 1 ]; then
+    IFS= read -r -d '' standing_section || die "the primary sent an incomplete standing section for $id"
+    standing_file="$body.standing"
+    (umask 077; printf '%s' "$standing_section" > "$standing_file")
+  fi
   cat > "$body"
   [ -n "$(tr -d '[:space:]' < "$body")" ] || die "the primary sent an empty # Task body for $id"
   if [ -n "$cont_from" ]; then
     # The carried Task comes from the primary's body, not a brief of this home.
     source_brief=$(mktemp "${TMPDIR:-/tmp}/fm-remote-worker-source.XXXXXX") || die "cannot stage the carried Task"
     # shellcheck disable=SC2064 # every path is fixed for this invocation.
-    trap "rm -f -- '$body' '$source_brief'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
+    trap "rm -f -- '$body' '$body.standing' '$source_brief'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
     { printf '# Task\n'; cat "$body"; } > "$source_brief"
     [ -z "$rescue_url" ] || add_rescue_remote "$proj_dir" "$rescue_url" "project $project"
     fm_continuation_write "$DATA" "$id" "$cont_from" "$kind" "$cont_remote" "$cont_branch" "$cont_head" local \
@@ -333,7 +346,7 @@ cmd_spawn() {
     rm -f -- "$claim" "$brief" "$DATA/$id/launch-brief.md"
     rmdir -- "$DATA/$id" 2>/dev/null || true
   }
-  if ! out=$("$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
+  if ! out=$(FM_PLACED_STANDING_FILE="$standing_file" "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
     printf '%s\n' "$out" >&2
     spawn_abandon
     die "could not render the brief for $id on this worker host"
@@ -342,7 +355,7 @@ cmd_spawn() {
     spawn_abandon
     die "the rendered brief for $id has no # Task section to fill"
   fi
-  if out=$(FM_SPAWN_AUTO_PLACEMENT=$auto_placement "$SCRIPT_DIR/fm-spawn.sh" "$id" "$proj_dir" "${spawn_args[@]}" 2>&1); then
+  if out=$(FM_PLACED_STANDING_FILE="$standing_file" FM_SPAWN_AUTO_PLACEMENT=$auto_placement "$SCRIPT_DIR/fm-spawn.sh" "$id" "$proj_dir" "${spawn_args[@]}" 2>&1); then
     rc=0
   else
     rc=$?
@@ -364,8 +377,9 @@ cmd_send() {
   esac
   [ -n "${message//[[:space:]]/}" ] || die "remote steer message must be nonempty"
   require_task "$id"
-  message="[remote-worker delivery: $delivery_id]"$'\n'"$message"
-  FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "$id" "$message"
+  FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "$id" --stdin < <(
+    printf '[remote-worker delivery: %s]\n%s' "$delivery_id" "$message"
+  )
 }
 
 cmd_send_stdin() {
@@ -482,7 +496,7 @@ require_free_id() { # <id>
 
 cmd_admit() {
   local id=$1 project=$2 rc=0
-  case "$project" in ''|-*|.*|*[!A-Za-z0-9._-]*) die "invalid project name: $project" ;; esac
+  fm_standing_project_valid "$project" || die "invalid project name: $project"
   validate_home
   if [ ! -d "$TARGET_HOME/projects/$project" ] || [ -L "$TARGET_HOME/projects/$project" ] \
      || ! git -C "$TARGET_HOME/projects/$project" rev-parse --git-dir >/dev/null 2>&1; then
@@ -496,7 +510,7 @@ cmd_admit() {
 
 cmd_headroom() {
   local project=$1 cloned=no report
-  case "$project" in ''|-*|.*|*[!A-Za-z0-9._-]*) die "invalid project name: $project" ;; esac
+  fm_standing_project_valid "$project" || die "invalid project name: $project"
   validate_home
   if [ -d "$TARGET_HOME/projects/$project" ] && [ ! -L "$TARGET_HOME/projects/$project" ] \
      && git -C "$TARGET_HOME/projects/$project" rev-parse --git-dir >/dev/null 2>&1; then

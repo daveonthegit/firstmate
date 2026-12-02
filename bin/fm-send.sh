@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring a constant doorbell through its backend endpoint, best-effort.
-# Usage: fm-send.sh <target> [--resolve-key <key>]... [--fire-and-forget <delivery-id>] <text...>
+# Usage: fm-send.sh <target> [--resolve-key <key>]... [--fire-and-forget <delivery-id>] {<text...>|--stdin}
 #   <target> may be an exact task id, a legacy fm-<id> task label resolved
 #   through this home's state/<id>.meta, or an explicit well-formed backend
 #   target. fm-send refuses unresolved guesses rather than falling back to a
@@ -623,6 +623,14 @@ while :; do
   esac
 done
 
+STDIN_MESSAGE=0
+if [ "$#" -eq 1 ] && [ "$1" = --stdin ]; then
+  STDIN_MESSAGE=1
+  IFS= read -r -d '' stdin_message || :
+  FM_SEND_ORIGINAL_ARGS[${#FM_SEND_ORIGINAL_ARGS[@]}-1]=$stdin_message
+  set -- "$stdin_message"
+fi
+
 case "$TARGET_BACKEND" in
 remote | worker-host) ;;
 *) fm_backend_validate "$TARGET_BACKEND" || exit 1 ;;
@@ -777,7 +785,7 @@ if [ -n "$RESOLVE_KEYS" ]; then
     echo "error: --resolve-key needs a task selector resolved through this home's metadata; an explicit backend target has no decision ledger here" >&2
     exit 1
   fi
-  if [ "${1:-}" = "--key" ]; then
+  if [ "$STDIN_MESSAGE" = 0 ] && [ "${1:-}" = "--key" ]; then
     echo "error: --resolve-key cannot accompany --key; answering a decision requires a text answer" >&2
     exit 1
   fi
@@ -954,7 +962,7 @@ fm_send_feed_resolved_holds() { # <answer-text>
 # send implementation. A failed backend send is still surfaced below as a hard
 # error with the attempted resolution attached.
 
-if [ "${1:-}" = "--key" ]; then
+if [ "$STDIN_MESSAGE" = 0 ] && [ "${1:-}" = "--key" ]; then
   [ -z "$FIRE_AND_FORGET_ID" ] ||
     {
       echo "error: --fire-and-forget cannot accompany --key" >&2

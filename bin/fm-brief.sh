@@ -186,6 +186,7 @@
 # scout briefs also request data/<task-id>/journal.md from its template.
 # Refuses to overwrite an existing brief.
 set -eu
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -532,8 +533,12 @@ append_brief_include() {
 # partial brief or a truncated copy (bin/fm-standing.sh owns the section).
 STANDING_SECTION=
 if [ "$KIND" != secondmate ]; then
-  STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" \
-    "$SCRIPT_DIR/fm-standing.sh" render "${POS[1]:-}" --task "$ID") || exit 1
+  if [ -n "${FM_PLACED_STANDING_FILE:-}" ]; then
+    STANDING_SECTION=$(cat "$FM_PLACED_STANDING_FILE") || exit 1
+  else
+    STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+      "$SCRIPT_DIR/fm-standing.sh" render "${POS[1]:-}" --kind "$KIND") || exit 1
+  fi
   [ -z "$STANDING_SECTION" ] || STANDING_SECTION+=$'\n\n'
 fi
 

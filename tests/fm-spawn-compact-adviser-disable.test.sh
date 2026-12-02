@@ -342,6 +342,15 @@ test_relaunch_rebuilds_the_switch() {
     make_relaunch_stub "$dir"
     fm_git_worktree "$proj" "$wt" "wt-relaunch-$setting"
     fm_test_spawn_brief "$home" "$id"
+    FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule proj --name 'Earlier rule' --quote 'earlier project direction' >/dev/null \
+      || fail "could not record the earlier direction"
+    FM_HOME="$home" "$ROOT/bin/fm-standing.sh" render proj --kind ship >> "$home/data/$id/brief.md"
+    printf '%064d\n' 1 > "$home/data/$id/standing.delivered"
+    rm "$home/data/projects/proj/standing.md"
+    if [ "$setting" = enabled ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule proj --name 'Current rule' --quote 'current project direction' >/dev/null \
+        || fail "could not record the current direction"
+    fi
     : > "$dir/fake/literal"
     : > "$dir/fake/keys"
     printf 'codex' > "$dir/fake/command"
@@ -368,6 +377,15 @@ test_relaunch_rebuilds_the_switch() {
       "$CONTROL" "$id" relaunch --note 'replacement continues the same task' 2>&1)
     status=$?
     expect_code 0 "$status" "relaunch with allowlist=$setting should succeed: $out"
+
+    assert_no_grep 'earlier project direction' "$home/data/$id/launch-brief.md" "relaunch repeated a withdrawn direction"
+    if [ "$setting" = enabled ]; then
+      assert_grep 'current project direction' "$home/data/$id/launch-brief.md" "relaunch did not deliver the current direction"
+    else
+      assert_grep 'There are no standing entries for this project now.' "$home/data/$id/launch-brief.md" \
+        "relaunch did not replace the withdrawn set"
+      assert_equals empty "$(cat "$home/data/$id/standing.delivered")" "relaunch left the receipt for the withdrawn set"
+    fi
 
     grep -qx 'export COMPACT_ADVISER_DISABLE=1' "$dir/fake/keys" \
       || fail "relaunch with allowlist=$setting did not re-export the compact-adviser switch into the pane"

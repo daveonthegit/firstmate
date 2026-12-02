@@ -68,6 +68,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
@@ -362,9 +364,14 @@ EOF
   printf '\n'
   fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES"
 }
+STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+  "$SCRIPT_DIR/fm-standing.sh" render "${PROMOTE_PROJECT##*/}" --kind ship) || exit 1
+if [ -z "$STANDING_SECTION" ] && [ -s "$DATA/$ID/standing.delivered" ]; then
+  STANDING_SECTION=$FM_STANDING_EMPTY_SECTION
+fi
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }
-TMP="$DATA/$ID/.ship-instructions.md.${BASHPID:-$$}"
+TMP=$(mktemp "$DATA/$ID/.ship-instructions.md.XXXXXX") || exit 1
 {
   cat <<EOF
 Your scout task has been promoted to a ship task, mode=$MODE. Your window, worktree, and context stay as they are; only the contract below changes.
@@ -379,6 +386,7 @@ EOF
 $PROMOTION_SHIP_SPEC
 
 EOF
+  [ -z "$STANDING_SECTION" ] || printf '%s\n\n' "$STANDING_SECTION"
   promote_delivery_contract
 } > "$TMP" || { echo "error: could not render ship instructions for mode=$MODE" >&2; exit 1; }
 mv "$TMP" "$INSTRUCTIONS"
@@ -392,12 +400,13 @@ BRIEF_FENCE_CLOSE=$(fm_brief_heading_parse "$SCOUT_BRIEF" '' fence-close) || {
   echo "error: could not read the scout brief for promotion: $SCOUT_BRIEF" >&2
   exit 1
 }
-BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
+BRIEF_REPLACEMENT=$(mktemp "$DATA/$ID/.brief.md.promote.XXXXXX") || exit 1
 {
-  cat "$SCOUT_BRIEF"
+  fm_brief_heading_parse "$SCOUT_BRIEF" "$FM_STANDING_HEADING" without
   [ -z "$BRIEF_FENCE_CLOSE" ] || printf '\n%s\n' "$BRIEF_FENCE_CLOSE"
   printf '\n\n'
   printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"
+  [ -z "$STANDING_SECTION" ] || printf '%s\n\n' "$STANDING_SECTION"
   promote_delivery_contract
 } > "$BRIEF_REPLACEMENT" || {
   echo "error: could not render the promoted brief for mode=$MODE" >&2
@@ -439,11 +448,9 @@ BRIEF_ORIGINAL=
 fm_lock_release "$META_LOCK"
 META_LOCK_HELD=0
 
-HOME_Q=$(printf '%q' "$FM_HOME")
-INSTRUCTIONS_Q=$(printf '%q' "$INSTRUCTIONS")
 echo "promoted $ID to ship mode=$MODE yolo=$YOLO$PROMOTE_FORGE_WORDS$PROMOTE_PR_WORDS (teardown protection restored)"
 echo "wrote ship instructions for mode=$MODE$PROMOTE_FORGE_WORDS$PROMOTE_PR_WORDS: $INSTRUCTIONS"
-echo "next: FM_HOME=$HOME_Q bin/fm-send.sh fm-$ID \"\$(cat $INSTRUCTIONS_Q)\""
+printf 'next: FM_HOME=%q bin/fm-send.sh %q --stdin < %q\n' "$FM_HOME" "$ID" "$INSTRUCTIONS"
 
 promote_print_rechain_hint() {
   local consent_home=$1 work_home=$2 task_id=$3 id prefix

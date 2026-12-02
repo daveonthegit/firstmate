@@ -375,14 +375,17 @@ test_promotion_delivers_the_real_definition_of_done() {
   cat > "$sendroot/bin/fm-send.sh" <<'STUB'
 #!/usr/bin/env bash
 # Capture the message a promoted worker would receive, instead of steering one.
-printf '%s' "$2" > "$FM_TEST_CAPTURE"
+[ "$2" = --stdin ] || exit 1
+cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
+  FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule fixture-project --name 'Terrain' --quote 'use the approved terrain' >/dev/null \
+    || fail "could not record the project's standing rule"
 
   for mode in no-mistakes direct-PR local-only; do
     id="promote-dod-$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
     meta="$home/state/$id.meta"
-    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s/projects/fixture-project\n' "$id" "$home" > "$meta"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
       || fail "$mode: scout brief generation should succeed"
     fill_brief_subsections "$home/data/$id/brief.md" \
@@ -418,6 +421,9 @@ STUB
 
     # Both the delivered prompt and persisted relaunch brief are public outputs.
     for contract in "$payload" "$home/data/$id/brief.md"; do
+      assert_grep 'use the approved terrain' "$contract" "$mode: promoted worker lost the standing rule"
+      assert_grep 'sources-used.md' "$contract" "$mode: promoted worker was not given the ship declaration"
+      assert_no_grep 'End your scout report with it.' "$contract" "$mode: promotion retained the scout declaration"
       assert_grep "This replaces the scout rule limiting outside-worktree writes to the report and status file." "$contract" \
         "$mode: $contract retained the scout-only write restriction"
       assert_grep "Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$home/data/$id/\` or a temporary directory." "$contract" \

@@ -83,9 +83,15 @@ Ship the remote sample change.
 Edit README only."
 
 test_spawn_renders_host_brief_and_reports_route() {
-  local out brief launch
+  local out brief launch primary standing
   make_host spawn t1
-  out=$(printf '%s\n' "$TASK_BODY" | on_host "$CONTROL" spawn t1 sample \
+  primary="$TMP_ROOT/primary"
+  FM_HOME="$primary" "$ROOT/bin/fm-standing.sh" rule sample --name 'Map kit' --quote 'use only the primary kit' >/dev/null \
+    || fail "could not record primary standing knowledge"
+  on_host "$ROOT/bin/fm-standing.sh" rule sample --name 'Host kit' --quote 'use the host kit' >/dev/null \
+    || fail "could not record host standing knowledge"
+  standing=$(FM_HOME="$primary" "$ROOT/bin/fm-standing.sh" render sample --kind ship)
+  out=$(printf '%s\0%s\n' "$standing" "$TASK_BODY" | on_host "$CONTROL" spawn t1 sample --standing-stdin \
     --mode local-only --yolo off --harness claude 2>"$TMP_ROOT/spawn.err") \
     || fail "remote worker spawn failed: $(cat "$TMP_ROOT/spawn.err")"
   assert_contains "$out" "schema=fm-remote-worker-control.v1" "the route block has no schema line"
@@ -103,6 +109,9 @@ test_spawn_renders_host_brief_and_reports_route() {
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   launch=$(cat "$HOST_HOME/data/t1/launch-brief.md")
   assert_contains "$launch" "$HOST_HOME/state/t1.inbox" "the launch brief does not name the host's steering inbox"
+  assert_contains "$launch" "$standing" "the host launch did not receive the initiating home's standing set whole"
+  assert_not_contains "$launch" 'use the host kit' "the host substituted its own standing knowledge"
+  assert_contains "$out" "standing_digest=$(cat "$HOST_HOME/data/t1/standing.delivered")" "the route did not report the delivered digest"
   pass "spawn renders the brief on the host, fills the primary's # Task, launches, and reports the route"
 
   out=$(printf '%s\n' "$TASK_BODY" | on_host "$CONTROL" spawn t1 sample \
@@ -203,11 +212,14 @@ test_spawn_renders_host_brief_and_reports_route() {
 test_scout_spawn_and_journal_flag() {
   local out brief
   make_host scout s1
-  out=$(printf '%s\n' "$TASK_BODY" | on_host "$CONTROL" spawn s1 sample --scout --journal --harness claude 2>&1) \
+  on_host "$ROOT/bin/fm-standing.sh" rule sample --name 'Host kit' --quote 'host-only direction' >/dev/null \
+    || fail "could not record the host-only rule"
+  out=$(printf '\0%s\n' "$TASK_BODY" | on_host "$CONTROL" spawn s1 sample --standing-stdin --scout --journal --harness claude 2>&1) \
     || fail "remote scout spawn failed: $out"
   assert_contains "$out" "kind=scout" "the scout route block does not name its kind"
   brief=$(cat "$HOST_HOME/data/s1/brief.md")
   assert_contains "$brief" "$HOST_HOME/data/s1/report.md" "the scout brief does not name the host's report path"
+  assert_not_contains "$brief" "host-only direction" "an empty primary standing set was replaced with the host ledger"
   assert_contains "$brief" "# Work journal" "--journal did not add the work-journal section"
   assert_contains "$brief" "$HOST_HOME/data/s1/journal.md" "the journal section does not name the host's journal path"
   pass "a scout spawn renders the host's report path and the forwarded journal section"

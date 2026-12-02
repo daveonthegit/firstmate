@@ -4,86 +4,45 @@
 # project) at data/projects/<project>/standing.md, and delivered WHOLE to every
 # ship and scout worker on that project.
 # Usage:
-#   fm-standing.sh path <project>
-#   fm-standing.sh digest <path>
-#   fm-standing.sh approve <project> --name <title> --quote <captain words> --source <path> [--source <path>]... [--date YYYY-MM-DD] [--wired <status>]
-#   fm-standing.sh rule <project> --name <title> --quote <captain words> [--source <path>]... [--date YYYY-MM-DD]
+#   fm-standing.sh approve <project> --name <title> --quote <captain words> --source <path> [--source <path>]...
+#   fm-standing.sh rule <project> --name <title> --quote <captain words> [--source <path>]...
 #   fm-standing.sh wired <project> --name <title> --status <status>
-#   fm-standing.sh render <project> [--task <task-id>]
-#   fm-standing.sh check <project>
+#   fm-standing.sh render <project> [--kind ship|scout]
 #   fm-standing.sh resend <project> [--force] [<task-id>...]
 #
-# <project> is the project's registry name, the same name bin/fm-brief.sh is
-# given and the basename of its clone under projects/. A name that cannot key a
-# file (empty, a path, or starting with '.') has no standing file: render
-# prints nothing for it and every writing subcommand refuses it.
-#
-# File format. The file holds two level-2 sections, "## Approved designs and
-# assets" and "## Standing rules". Each entry is a level-3 "### <title>"
-# heading followed by field lines:
-#   - date: YYYY-MM-DD
+# <project> is the project's registered clone directory name.
+# The ledger has two level-2 sections, "Approved designs and assets" and
+# "Standing rules", with level-3 entry titles and these field lines:
 #   - captain: "<the captain's own words>"
 #   - source: <path> @sha256:<hex>      (zero or more; approvals need one)
-#   - wired: <status>                   (approvals only; "not yet" until it is in the game or product)
-# Entries are written only from the captain's actual words: approve and rule
-# require --quote, and the file is for directions the captain gave, never for
-# firstmate's inferences. A source path is absolute or relative to FM_HOME; its
-# digest is sha256 of a file's bytes, or for a directory of the sorted
-# "<sha256>  <relative path>" lines of every regular file under it (skipping
-# .git). Hand edits are allowed as long as the structure rules below hold.
+#   - wired: <status>                   (approvals only, initially "not yet")
+# Source paths are absolute or relative to FM_HOME. Directory digests hash
+# the sorted "<sha256>  <relative path>" lines of regular files, skipping .git.
+# Hand edits may include fenced examples. A top-level heading, delivery
+# contract line, standing marker, or unclosed fence prevents embedding.
 #
-# approve / rule append one entry to the end of their section, creating the
-# file and section when absent, and record each --source with its current
-# digest. They refuse a duplicate title, a missing source, a date that is not
-# YYYY-MM-DD, and a result that render would refuse, so the file never grows
-# past the cap. approve defaults --wired to "not yet". wired rewrites one
-# approval's wired line. Every write is atomic (temp file plus rename) and ends
-# by naming the live tasks still holding an older copy (see check).
+# render prints the whole section with recheck flags, or nothing for an empty
+# ledger. Its marker encodes the project name as hex and hashes the rendered
+# entries, including recheck flags. The receiving worker's role determines
+# where it declares its sources.
 #
-# render prints the bounded "# Project standing knowledge" brief section, or
-# nothing when the file is absent or blank. bin/fm-brief.sh embeds it in every
-# ship and scout brief, and resend sends it. The section opens with a
-#   <!-- fm-standing project=<project> digest=sha256:<hex> -->
-# marker whose digest covers the rendered entries (recheck flags included),
-# then the worker instructions - follow the entries, work from their sources,
-# recheck flagged ones, and write a "Sources used:" line (a scout ends its
-# report with it; a ship writes it to data/<task-id>/sources-used.md) - then
-# the file between <!-- fm-standing:begin --> and <!-- fm-standing:end -->.
-# Each source line whose file changed or vanished since its digest was
-# recorded, or that carries no digest, gains a "**needs rechecking**" note,
-# and the instructions list those entries by title. render refuses, rather than
-# truncating or corrupting the brief: a file over the byte cap
-# (FM_STANDING_MAX_BYTES, default 16384), a level-1 heading (it would end the
-# section early), a "Delivery contract: mode=" line, an unclosed code fence,
-# or a line carrying the fm-standing markers.
-#
-# check lists every live ship or scout task of the project recorded in this
-# home's state/<id>.meta (project= or remote_project= basename) as
-# "current <id>" or "stale <id>", comparing the digest last delivered to it -
-# data/<id>/standing.delivered, else the marker in data/<id>/brief.md - with
-# the current render. A task placed on a worker host (remote_project=) never
-# counts its brief marker, because the host re-renders the brief with only the
-# Task carried over, so it stays stale until resend reaches it. An absent file
-# lists nothing.
-# resend steers each stale task (or each named task; --force sends even when
-# current) the current section through bin/fm-send.sh and records the
-# delivered digest in data/<id>/standing.delivered. It prints "sent <id>" or
-# "failed <id>" and exits 1 when any send failed. Run it after every change to
-# the file, and for one task with --force after that worker reports a context
-# compaction or restart.
-set -eu
+# resend sends one snapshot to the project's stale ship and scout tasks.
+# It sends an empty replacement after withdrawal to previous recipients.
+# --force also sends to current recipients, such as after known compaction.
+# Successful delivery updates data/<id>/standing.delivered.
+set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
-MAX_BYTES="${FM_STANDING_MAX_BYTES:-16384}"
 APPROVALS_HEADING='## Approved designs and assets'
 RULES_HEADING='## Standing rules'
 
-# shellcheck source=bin/fm-brief-heading-lib.sh
-. "$SCRIPT_DIR/fm-brief-heading-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 
 usage() {
   awk '
@@ -96,17 +55,6 @@ usage() {
 die() {
   echo "error: $*" >&2
   exit 1
-}
-
-case "$MAX_BYTES" in
-  '' | *[!0-9]*) die "FM_STANDING_MAX_BYTES must be a positive integer (got '$MAX_BYTES')" ;;
-esac
-
-valid_project() {
-  case "$1" in
-    '' | .* | */* | *[!A-Za-z0-9._-]*) return 1 ;;
-  esac
-  return 0
 }
 
 standing_file() {
@@ -136,9 +84,11 @@ digest_path() {
     sha256_stdin < "$p"
   elif [ -d "$p" ]; then
     (
-      cd "$p" || exit 1
-      find . -name .git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do
-        printf '%s  %s\n' "$(sha256_stdin < "$f")" "$f"
+      cd -- "$p" || exit 1
+      local digest
+      find . -name .git -prune -o -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do
+        digest=$(sha256_stdin < "$f") || exit 1
+        printf '%s  %s\n' "$digest" "$f"
       done
     ) | sha256_stdin
   else
@@ -148,15 +98,9 @@ digest_path() {
 
 # Refuse a file that cannot be embedded intact. Prints the reason.
 validate_file() {
-  local file=$1 bytes
-  bytes=$(wc -c < "$file" | tr -d ' ')
-  if [ "$bytes" -gt "$MAX_BYTES" ]; then
-    echo "$file is $bytes bytes, over the $MAX_BYTES-byte cap for standing knowledge; trim or retire entries (the whole file is delivered to every worker, so it is never truncated)"
-    return 1
-  fi
-  if awk '
-    /^ *(```|~~~)/ { fenced = !fenced; next }
-    !fenced && /^ ? ? ?#([[:space:]]|$)/ { found = 1 }
+  local file=$1
+  if awk "$FM_BRIEF_AWK_SCAN"'
+    { scan_brief_line(); if (!is_fence && !was_fenced && level == 1) found = 1 }
     END { exit !found }
   ' "$file"; then
     echo "$file has a level-1 heading, which would end its brief section early; use ## sections and ### entries"
@@ -188,15 +132,19 @@ flag_title() {
 }
 
 flagged_body() {
-  local file=$1 line title='(untitled)' path recorded current
+  local file=$1 indexed line title='' path recorded current records
   local re_digest='^- source: (.+) @sha256:([0-9a-f]{64})[[:space:]]*$'
   local re_source='^- source:[[:space:]]'
   FLAGGED=()
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      '### '*) title=${line#'### '} ;;
+  records=$(fm_brief_heading_parse "$file" "" indexed) || return 1
+  while IFS= read -r indexed; do
+    line=${indexed#*$'\t'}
+    case "${indexed%%$'\t'*}" in
+      -1) printf '%s\n' "$line"; continue ;;
+      2) title='' ;;
+      3) title=${line#*'### '} ;;
     esac
-    if [[ $line =~ $re_digest ]]; then
+    if [[ -n $title && $line =~ $re_digest ]]; then
       path=${BASH_REMATCH[1]}
       recorded=${BASH_REMATCH[2]}
       if current=$(digest_path "$(resolve_source "$path")"); then
@@ -205,164 +153,152 @@ flagged_body() {
           flag_title "$title"
         fi
       else
-        line+=" - **needs rechecking**: this source is missing"
+        line+=" - **needs rechecking**: this source is missing or unreadable"
         flag_title "$title"
       fi
-    elif [[ $line =~ $re_source ]]; then
+    elif [[ -n $title && $line =~ $re_source ]]; then
       line+=" - **needs rechecking**: no digest was recorded for this source"
       flag_title "$title"
     fi
     printf '%s\n' "$line"
-  done < "$file"
+  done <<< "$records"
 }
 
-has_content() {
-  [ -f "$1" ] && [ -n "$(tr -d '[:space:]' < "$1")" ]
-}
-
-# Current digest of a project's rendered entries; empty when no file.
-current_digest() {
-  local file
-  file=$(standing_file "$1")
-  has_content "$file" || return 0
-  validate_file "$file" >/dev/null || return 1
-  flagged_body "$file" | sha256_stdin
-}
-
-cmd_render() {
-  local project=${1:-} task='' file body body_file digest sources_dest reason t list=''
+cmd_render() (
+  local project=${1:-} kind='' file snapshot body_file digest reason t list='' declaration project_hex
   shift || true
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --task) [ "$#" -ge 2 ] || die "--task requires a value"; task=$2; shift 2 ;;
-      *) die "render: unknown argument '$1'" ;;
-    esac
-  done
-  valid_project "$project" || return 0
-  file=$(standing_file "$project")
-  has_content "$file" || return 0
-  reason=$(validate_file "$file") || die "$reason"
-  # Run in this shell, not a command substitution, so FLAGGED survives.
-  body_file=$(mktemp "${TMPDIR:-/tmp}/fm-standing.XXXXXX")
-  flagged_body "$file" > "$body_file"
-  body=$(cat "$body_file")
-  digest=$(sha256_stdin < "$body_file")
-  rm -f "$body_file"
-  if [ -n "$task" ]; then
-    sources_dest="\`$DATA/$task/sources-used.md\`"
-  else
-    sources_dest="\`$DATA/<task-id>/sources-used.md\`"
+  if [ "$#" -ne 0 ]; then
+    [ "$#" -eq 2 ] && [ "$1" = --kind ] || die "render expects --kind ship or scout"
+    kind=$2
   fi
+  case "$kind" in
+    ship) declaration='Write it to `sources-used.md` beside this task’s `brief.md` in your Firstmate home.' ;;
+    scout) declaration='End your scout report with it.' ;;
+    '') declaration='End your scout report with it, or for a ship write it to `sources-used.md` beside this task’s `brief.md` in your Firstmate home.' ;;
+    *) die "unknown worker kind '$kind'" ;;
+  esac
+  fm_standing_project_valid "$project" || return 0
+  file=$(standing_file "$project")
+  [ -e "$file" ] || return 0
+  snapshot=$(mktemp "${TMPDIR:-/tmp}/fm-standing.XXXXXX") || return 1
+  body_file="$snapshot.body"
+  trap 'rm -f -- "$snapshot" "$body_file"' EXIT
+  cat "$file" > "$snapshot" || die "could not read $file"
+  grep -qxvE '[[:space:]]*|## (Approved designs and assets|Standing rules)' "$snapshot" || return 0
+  reason=$(validate_file "$snapshot") || die "${reason/$snapshot/$file}"
+  flagged_body "$snapshot" > "$body_file" || return 1
+  digest=$(sha256_stdin < "$body_file") || return 1
+  project_hex=$(printf '%s' "$project" | od -An -v -tx1 | tr -d '[:space:]') || return 1
   printf '%s\n' \
-    '# Project standing knowledge' \
-    "<!-- fm-standing project=$project digest=sha256:$digest -->" \
-    "These are the captain's standing directions for $project, recorded in firstmate's home from the captain's own words and delivered whole to every worker on this project: approved designs and assets, with their sources and whether each is wired in yet, and standing rules." \
-    "Follow them as the captain's instructions; where the \`# Task\` above says otherwise, its newer words win, and say so in your report." \
+    "$FM_STANDING_HEADING" \
+    "<!-- fm-standing digest=sha256:$digest project=$project_hex -->" \
+    "These are the captain's standing directions for $project, recorded in firstmate's home from the captain's own words and delivered whole to every worker on this project." \
+    "This section replaces any earlier copy of the project standing knowledge." \
+    "Follow these directions unless the captain gives a newer explicit instruction that overrides them within its scope." \
     "Work from each entry's cited source files themselves, never from a summary of them." \
-    "An entry marked **needs rechecking** cites a source that changed or vanished after it was recorded: read the current source and report the difference before relying on it." \
+    "An entry marked **needs rechecking** cites a missing, unreadable, changed, or undigested source. Check the current source and report the difference before relying on it." \
     "Never edit the standing file yourself; report anything wrong or missing in it to firstmate." \
-    "Before your first \`done:\` line, record one \`Sources used:\` line naming the standing entries (by title) and the source files you relied on, or \`Sources used: none\`: a scout ends its report with it, and a ship writes it to $sources_dest."
+    "Before your first \`done:\` line, record one \`Sources used:\` line naming the standing entries (by title) and the source files you relied on, or \`Sources used: none\`. $declaration"
   if [ "${#FLAGGED[@]}" -gt 0 ]; then
     for t in "${FLAGGED[@]}"; do
       list+="${list:+; }$t"
     done
     printf 'Needs rechecking now: %s.\n' "$list"
   fi
-  printf '\n%s\n%s\n%s\n' '<!-- fm-standing:begin -->' "$body" '<!-- fm-standing:end -->'
-}
+  printf '\n%s\n' '<!-- fm-standing:begin -->'
+  cat "$body_file" || return 1
+  printf '%s\n' '<!-- fm-standing:end -->'
+)
 
 one_line() {
   # Collapse newlines so a quote or title stays on its field line.
   printf '%s' "$1" | tr '\n\r' '  '
 }
 
-valid_date() {
-  [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
-}
-
-# Append an entry to a section and install the result atomically.
-write_entry() {  # <project> <section-heading> <entry-text>
-  local project=$1 heading=$2 entry=$3 file dir tmp reason
+write_entry() {  # <project> <section-heading> <title> <entry-text>
+  local project=$1 heading=$2 name=$3 entry=$4 file dir tmp input=/dev/null reason rc=0
   file=$(standing_file "$project")
   dir=$(dirname "$file")
   mkdir -p "$dir"
   tmp=$(mktemp "$dir/.standing.XXXXXX")
-  if [ -f "$file" ]; then
-    cat "$file" > "$tmp"
-  else
-    printf '%s\n\n%s\n' "$APPROVALS_HEADING" "$RULES_HEADING" > "$tmp"
-  fi
-  if ! grep -qxF -- "$heading" "$tmp"; then
-    printf '\n%s\n' "$heading" >> "$tmp"
-  fi
-  ENTRY="$entry" awk -v heading="$heading" '
-    function emit() {
-      print ""
-      printf "%s\n", ENVIRON["ENTRY"]
-      done = 1
-    }
+  [ ! -e "$file" ] || input=$file
+  HEADING="$heading" NAME="### $name" ENTRY="$entry" APPROVALS="$APPROVALS_HEADING" RULES="$RULES_HEADING" awk "$FM_BRIEF_AWK_SCAN"'
+    function emit() { printf "\n%s\n\n", ENVIRON["ENTRY"]; done = 1 }
     {
-      if (in_section && !done && $0 ~ /^## /) { emit(); print ""; in_section = 0 }
-      if ($0 == heading) in_section = 1
+      scan_brief_line()
+      if (!is_fence && !was_fenced) {
+        if (line == ENVIRON["NAME"]) duplicate = 1
+        if (level == 2) {
+          if (in_section && !done) emit()
+          in_section = line == ENVIRON["HEADING"]
+        }
+      }
       print
     }
-    END { if (!done) { print ""; printf "%s\n", ENVIRON["ENTRY"] } }
-  ' "$tmp" | awk '
-    # Squeeze runs of blank lines to one so repeated appends stay tidy.
-    /^[[:space:]]*$/ { if (blank) next; blank = 1; print; next }
-    { blank = 0; print }
-  ' > "$tmp.new"
-  mv "$tmp.new" "$tmp"
+    END {
+      if (duplicate) exit 2
+      if (!NR) {
+        print ENVIRON["APPROVALS"]
+        if (ENVIRON["HEADING"] == ENVIRON["APPROVALS"]) emit()
+        print ENVIRON["RULES"]
+        if (!done) emit()
+      } else if (!done) {
+        if (!in_section) printf "\n%s\n", ENVIRON["HEADING"]
+        emit()
+      }
+    }
+  ' "$input" > "$tmp" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f -- "$tmp"
+    [ "$rc" -ne 2 ] || die "an entry titled '$name' already exists in $file"
+    die "could not update $file"
+  fi
   if ! reason=$(validate_file "$tmp"); then
-    rm -f "$tmp"
+    rm -f -- "$tmp"
     die "refusing the write: ${reason/$tmp/$file}"
   fi
-  mv "$tmp" "$file"
+  mv -f -- "$tmp" "$file"
 }
 
 report_live() {
-  local project=$1 stale
-  stale=$(cmd_check "$project" | awk '$1 == "stale" {print $2}' | tr '\n' ' ')
+  local project=$1 stale section digest
+  section=$(cmd_render "$project") || return 1
+  digest=$(fm_standing_section_digest <<< "$section") || return 1
+  stale=$(stale_tasks "$project" "${digest:-empty}" | paste -sd ' ' -)
   if [ -n "$stale" ]; then
-    echo "live tasks holding an older copy: ${stale% } - run: bin/fm-standing.sh resend $project"
+    printf 'live tasks holding an older copy: %s - run: bin/fm-standing.sh resend %q\n' "$stale" "$project"
   fi
 }
 
 cmd_add() {  # <approve|rule> <project> args...
-  local kind=$1 project=${2:-} name='' quote='' date wired='not yet' entry src abs digest sources=()
+  local kind=$1 project=${2:-} name='' quote='' entry src abs digest sources=()
   shift 2 || die "$kind requires a project"
-  valid_project "$project" || die "'$project' is not a project registry name"
-  date=$(date +%Y-%m-%d)
+  fm_standing_project_valid "$project" || die "'$project' is not a project registry name"
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die "$1 requires a value"
     case "$1" in
       --name) name=$(one_line "$2") ;;
       --quote) quote=$(one_line "$2") ;;
       --source) sources+=("$2") ;;
-      --date) date=$2 ;;
-      --wired) [ "$kind" = approve ] || die "--wired applies only to approve"; wired=$(one_line "$2") ;;
       *) die "$kind: unknown argument '$1'" ;;
     esac
     shift 2
   done
   [ -n "${name//[[:space:]]/}" ] || die "$kind requires --name <title>"
   [ -n "${quote//[[:space:]]/}" ] || die "$kind requires --quote with the captain's own words; standing entries are written only from what the captain said"
-  valid_date "$date" || die "--date must be YYYY-MM-DD (got '$date')"
   [ "$kind" = rule ] || [ "${#sources[@]}" -gt 0 ] || die "approve requires at least one --source naming the approved design or asset files"
-  if [ -f "$(standing_file "$project")" ] && grep -qxF -- "### $name" "$(standing_file "$project")"; then
-    die "an entry titled '$name' already exists in $(standing_file "$project")"
-  fi
-  entry="### $name"$'\n'"- date: $date"$'\n'"- captain: \"$quote\""
+  entry="### $name"$'\n'"- captain: \"$quote\""
   for src in "${sources[@]+"${sources[@]}"}"; do
+    case "$src" in *[[:cntrl:]]*) die "a source path must fit on one line" ;; esac
     abs=$(resolve_source "$src")
-    digest=$(digest_path "$abs") || die "source not found: $abs"
+    digest=$(digest_path "$abs") || die "source missing or unreadable: $abs"
     entry+=$'\n'"- source: $src @sha256:$digest"
   done
   if [ "$kind" = approve ]; then
-    entry+=$'\n'"- wired: $wired"
-    write_entry "$project" "$APPROVALS_HEADING" "$entry"
+    entry+=$'\n''- wired: not yet'
+    write_entry "$project" "$APPROVALS_HEADING" "$name" "$entry"
   else
-    write_entry "$project" "$RULES_HEADING" "$entry"
+    write_entry "$project" "$RULES_HEADING" "$name" "$entry"
   fi
   echo "recorded: $name in $(standing_file "$project")"
   report_live "$project"
@@ -371,7 +307,7 @@ cmd_add() {  # <approve|rule> <project> args...
 cmd_wired() {
   local project=${1:-} name='' status='' file tmp reason
   shift || die "wired requires a project"
-  valid_project "$project" || die "'$project' is not a project registry name"
+  fm_standing_project_valid "$project" || die "'$project' is not a project registry name"
   while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || die "$1 requires a value"
     case "$1" in
@@ -383,17 +319,33 @@ cmd_wired() {
   done
   [ -n "$name" ] && [ -n "${status//[[:space:]]/}" ] || die "wired requires --name <title> and --status <status>"
   file=$(standing_file "$project")
-  { [ -f "$file" ] && grep -qxF -- "### $name" "$file"; } || die "no entry titled '$name' in $file"
+  [ -f "$file" ] || die "no approval titled '$name' in $file"
   tmp=$(mktemp "$(dirname "$file")/.standing.XXXXXX")
-  NAME="### $name" STATUS="- wired: $status" awk '
+  if ! NAME="### $name" STATUS="- wired: $status" APPROVALS="$APPROVALS_HEADING" awk "$FM_BRIEF_AWK_SCAN"'
     function finish() { if (in_entry && !written) print ENVIRON["STATUS"]; in_entry = 0 }
-    /^#+ / { finish() }
-    $0 == ENVIRON["NAME"] { print; in_entry = 1; written = 0; next }
-    in_entry && /^- wired:/ { if (!written) print ENVIRON["STATUS"]; written = 1; next }
-    in_entry && /^[[:space:]]*$/ { finish() }
-    { print }
-    END { finish() }
-  ' "$file" > "$tmp"
+    {
+      scan_brief_line()
+      if (!is_fence && !was_fenced) {
+        if (level && level <= 3) finish()
+        if (level == 2) in_approvals = line == ENVIRON["APPROVALS"]
+        if (in_approvals && line == ENVIRON["NAME"]) {
+          found++
+          in_entry = 1
+          written = 0
+        }
+        if (in_entry && /^- wired:/) {
+          if (!written) print ENVIRON["STATUS"]
+          written = 1
+          next
+        }
+      }
+      print
+    }
+    END { finish(); if (found != 1) exit 1 }
+  ' "$file" > "$tmp"; then
+    rm -f -- "$tmp"
+    die "expected one approval titled '$name' in $file"
+  fi
   if ! reason=$(validate_file "$tmp"); then
     rm -f "$tmp"
     die "refusing the write: ${reason/$tmp/$file}"
@@ -403,56 +355,48 @@ cmd_wired() {
   report_live "$project"
 }
 
-meta_value() {  # <meta> <key>
-  sed -n "s/^$2=//p" "$1" | tail -n 1
+recipient() { # <project> <task-id>
+  local meta="$STATE/$2.meta"
+  case "$2" in '' | [-.]* | *[!A-Za-z0-9._-]*) return 1 ;; esac
+  [ -f "$meta" ] && [ ! -L "$meta" ] || return 1
+  PROJECT="$1" awk '
+    /^kind=/ { kind = substr($0, 6) }
+    /^project=/ { project = substr($0, 9) }
+    /^remote_project=/ { remote = substr($0, 16) }
+    /^spawn_gen=/ { generation = substr($0, 11) }
+    END {
+      if (remote != "") project = remote
+      sub(/^.*\//, "", project)
+      if ((kind != "ship" && kind != "scout") || project != ENVIRON["PROJECT"]) exit 1
+      print generation
+    }
+  ' "$meta"
 }
 
-delivered_digest() {  # <task-id>
-  local id=$1
-  if [ -f "$DATA/$id/standing.delivered" ]; then
-    head -n 1 "$DATA/$id/standing.delivered"
-  elif grep -q '^remote_project=' "$STATE/$id.meta" 2>/dev/null; then
-    # A worker-host brief is re-rendered there with only the Task carried
-    # over, so this home's brief marker proves nothing was delivered.
-    return 0
-  elif [ -f "$DATA/$id/brief.md" ]; then
-    sed -n 's/^<!-- fm-standing project=[^ ]* digest=sha256:\([0-9a-f]*\) -->$/\1/p' "$DATA/$id/brief.md" | tail -n 1
+delivered_digest() {
+  if [ -f "$DATA/$1/standing.delivered" ]; then
+    head -n 1 "$DATA/$1/standing.delivered"
   fi
 }
 
-project_tasks() {  # <project>: live ship/scout task ids
-  local meta id kind proj
+stale_tasks() {
+  local project=$1 digest=$2 meta id delivered
   for meta in "$STATE"/*.meta; do
-    [ -f "$meta" ] || continue
-    id=$(basename "$meta" .meta)
-    kind=$(meta_value "$meta" kind)
-    case "$kind" in ship | scout | '') ;; *) continue ;; esac
-    proj=$(meta_value "$meta" project)
-    [ -n "$proj" ] || proj=$(meta_value "$meta" remote_project)
-    [ -n "$proj" ] && [ "$(basename "$proj")" = "$1" ] || continue
-    printf '%s\n' "$id"
-  done
-}
-
-cmd_check() {
-  local project=${1:-} current id
-  valid_project "$project" || die "'$project' is not a project registry name"
-  current=$(current_digest "$project") || die "$(validate_file "$(standing_file "$project")")"
-  [ -n "$current" ] || return 0
-  while IFS= read -r id; do
-    [ -n "$id" ] || continue
-    if [ "$(delivered_digest "$id")" = "$current" ]; then
-      echo "current $id"
-    else
-      echo "stale $id"
+    id=${meta##*/}
+    id=${id%.meta}
+    recipient "$project" "$id" >/dev/null || continue
+    delivered=$(delivered_digest "$id")
+    if [ "$delivered" != "$digest" ] && { [ "$digest" != empty ] || [ -n "$delivered" ]; }; then
+      printf '%s\n' "$id"
     fi
-  done < <(project_tasks "$project")
+  done
+  return 0
 }
 
 cmd_resend() {
-  local project=${1:-} force=0 ids=() id section digest failed=0
+  local project=${1:-} force=0 ids=() meta id section digest='' delivered generation failed=0
   shift || die "resend requires a project"
-  valid_project "$project" || die "'$project' is not a project registry name"
+  fm_standing_project_valid "$project" || die "'$project' is not a project registry name"
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --force) force=1 ;;
@@ -461,24 +405,42 @@ cmd_resend() {
     esac
     shift
   done
-  digest=$(current_digest "$project") || die "$(validate_file "$(standing_file "$project")")"
-  [ -n "$digest" ] || die "no standing knowledge recorded for $project at $(standing_file "$project")"
   if [ "${#ids[@]}" -eq 0 ]; then
-    while IFS= read -r id; do
-      [ -n "$id" ] && ids+=("$id")
-    done < <(cmd_check "$project" | awk '$1 == "stale" || f {print $2}' f="$force")
+    for meta in "$STATE"/*.meta; do
+      id=${meta##*/}
+      id=${id%.meta}
+      if recipient "$project" "$id" >/dev/null; then ids+=("$id"); fi
+    done
   fi
   for id in "${ids[@]+"${ids[@]}"}"; do
-    [ -f "$STATE/$id.meta" ] || { echo "failed $id (no task record in $STATE)"; failed=1; continue; }
-    if [ "$force" -eq 0 ] && [ "$(delivered_digest "$id")" = "$digest" ]; then
-      echo "current $id"
+    if ! generation=$(recipient "$project" "$id"); then
+      echo "failed $id (not a ship or scout on $project)"
+      failed=1
       continue
     fi
-    section=$(cmd_render "$project" --task "$id")
-    if FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-send.sh" "$id" \
-      "Firstmate re-sent the project standing knowledge for $project. It replaces the \`# Project standing knowledge\` section of your brief; follow this copy from now on."$'\n\n'"$section" >/dev/null; then
+    if [ -z "$digest" ]; then
+      section=$(cmd_render "$project") || return 1
+      if [ -n "$section" ]; then
+        digest=$(fm_standing_section_digest <<< "$section") || return 1
+      else
+        digest=empty
+        section=$FM_STANDING_EMPTY_SECTION
+      fi
+    fi
+    delivered=$(delivered_digest "$id")
+    if { [ "$digest" = empty ] && [ -z "$delivered" ]; } ||
+      { [ "$force" -eq 0 ] && [ "$delivered" = "$digest" ]; }; then
+      [ "$digest" = empty ] && [ -z "$delivered" ] || echo "current $id"
+      continue
+    fi
+    if FM_HOME="$FM_HOME" FM_SEND_EXPECTED_SPAWN_GEN="$generation" "$SCRIPT_DIR/fm-send.sh" "$id" --stdin >/dev/null <<EOF_SEND
+Firstmate re-sent the project standing knowledge for $project. It replaces the project standing section of your brief. Follow this copy from now on.
+
+$section
+EOF_SEND
+    then
       mkdir -p "$DATA/$id"
-      printf '%s\n' "$digest" > "$DATA/$id/standing.delivered"
+      fm_standing_receipt "$DATA/$id" "$digest"
       echo "sent $id"
     else
       echo "failed $id"
@@ -492,19 +454,9 @@ cmd=${1:-}
 shift || true
 case "$cmd" in
   -h | --help | help) usage ;;
-  path)
-    valid_project "${1:-}" || die "'${1:-}' is not a project registry name"
-    standing_file "$1"
-    ;;
-  digest)
-    [ -n "${1:-}" ] || die "digest requires a path"
-    d=$(digest_path "$(resolve_source "$1")") || die "not a file or directory: $(resolve_source "$1")"
-    printf 'sha256:%s\n' "$d"
-    ;;
   approve | rule) cmd_add "$cmd" "$@" ;;
   wired) cmd_wired "$@" ;;
   render) cmd_render "$@" ;;
-  check) cmd_check "$@" ;;
   resend) cmd_resend "$@" ;;
   *) usage >&2; exit 2 ;;
 esac
