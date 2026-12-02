@@ -54,9 +54,7 @@ fm_local_skill_lock() {
 }
 
 fm_local_skill_exclude_line() {
-  local name
-  name=$(printf '%s\n' "$1" | sed 's/[][?*\\]/\\&/g') || return 1
-  printf '/.agents/skills/%s/\n' "$name"
+  printf '/.agents/skills/%s/\n' "$1"
 }
 
 fm_local_skill_private_state() {
@@ -204,14 +202,11 @@ fm_local_skill_install() (
     placement="$tmp/skill"
     mkdir -m 700 "$placement" || return 1
     (umask 077 && cat < "$src" > "$placement/SKILL.md") || return 1
-    if [ "$event" = installed ]; then
-      fm_local_skill_review "$placement/SKILL.md" "$name" "$digest" || return 1
-    fi
+    fm_local_skill_review "$placement/SKILL.md" "$name" "$digest" || return 1
   fi
   added=$(fm_git_exclude_append "$exclude" "$line") || return 1
   fm_local_skill_ignored_dir "$ROOT_DIR" "$rel" || return 1
   fm_local_skill_rename "$placement" "$dest" || return 1
-  [ -n "$event" ] || return 0
   if ! fm_local_skill_record "$event" "$name"; then
     if ! fm_local_skill_rename "$dest" "$placement"; then
       fm_local_skill_err "'$name' remains installed but $event could not be recorded"

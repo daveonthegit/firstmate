@@ -177,10 +177,10 @@ case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
 esac
 
-fm_local_skill_private_state || exit 1
 case "${1:-}" in
   used|pin|unpin|archive|restore) fm_local_skill_lock || exit 1 ;;
 esac
+fm_local_skill_private_state || exit 1
 if [ -L "$PINS" ] || { [ -e "$PINS" ] && { [ ! -f "$PINS" ] || [ ! -r "$PINS" ]; }; }; then
   fm_local_skill_err "cannot read private pin records"
   exit 1

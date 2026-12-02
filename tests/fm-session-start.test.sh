@@ -851,6 +851,35 @@ EOF
   pass "context digest distinguishes ABSENT, empty-but-present, and populated files"
 }
 
+test_context_digest_reports_stale_local_skills() {
+  local rec root home fakebin out name old
+  rec=$(new_world context-local-skills)
+  IFS='|' read -r root home fakebin <<< "$rec"
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+
+  fm_git_init_commit "$home" >/dev/null
+  printf '/state/\n/data/\n/config/\n/.agents/skills/\n' > "$home/.gitignore"
+  old=$(($(date +%s) - 45 * 86400))
+  for name in stale-skill pinned-skill fresh-skill; do
+    mkdir -p "$home/.agents/skills/$name"
+    printf 'Private procedure.\n' > "$home/.agents/skills/$name/SKILL.md"
+  done
+  for name in stale-skill pinned-skill; do
+    fm_touch_epoch "$old" "$home/.agents/skills/$name/SKILL.md"
+  done
+  FM_HOME="$home" bash "$ROOT/bin/fm-skill-curator.sh" pin pinned-skill >/dev/null
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "STALE LOCAL SKILL stale-skill " "digest omitted the 45-day-old local skill"
+  assert_contains "$out" "idle_days=45" "digest omitted how long the skill was idle"
+  assert_not_contains "$out" "STALE LOCAL SKILL pinned-skill " "digest recommended archiving a pinned skill"
+  assert_not_contains "$out" "STALE LOCAL SKILL fresh-skill " "digest recommended archiving a recent skill"
+  assert_present "$home/.agents/skills/stale-skill/SKILL.md" "startup moved the stale skill"
+  assert_absent "$home/state/local-skills/archive" "startup created an archive"
+  pass "session start reports stale local skills without archiving them"
+}
+
 # --- lock refusal: read-only path --------------------------------------------
 
 test_lock_refusal_read_only_path() {
@@ -3368,6 +3397,7 @@ EOF
 
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
+test_context_digest_reports_stale_local_skills
 test_lock_refusal_read_only_path
 test_supervisor_lease_refusal_never_takes_the_lock
 test_supervisor_lease_is_acquired_before_the_lock

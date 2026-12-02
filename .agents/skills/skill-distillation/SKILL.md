@@ -1,7 +1,7 @@
 ---
 name: skill-distillation
 description: >-
-  Load when a finished ship or scout's report or journal shows a reusable, multi-step domain procedure that workers will need again, when the captain asks to distill, approve, reject, list, pin, or archive local skills, or when reviewing local skills for staleness.
+  Load when a finished ship or scout's report or journal shows a reusable, multi-step domain procedure that workers will need again, when the captain asks to distill, approve, reject, list, pin, or archive local skills, or when reviewing local skills for staleness, including a STALE LOCAL SKILL notice in the session-start digest.
 user-invocable: false
 metadata:
   internal: true
@@ -40,6 +40,7 @@ The `/stow` pass itself still never writes a skill; when a stow sweep notices a 
 ## Staleness and archival
 
 `stale` is read-only: it lists unpinned local skills idle at least the threshold, counting the skill file's edits and recorded usage.
+The session-start digest reports these candidates as STALE LOCAL SKILL notices.
 Record `used <name>` when you put a local skill to work, so an actively used skill does not look idle.
 Report stale skills to the captain as a list with their idle days, and run `archive --stale` only on the captain's request.
 Archival moves the full skill into private local state, and `restore` moves it back.

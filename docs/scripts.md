@@ -198,7 +198,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-gh-shim.sh`          | Repository-aware gh wrapper for shared processes and worker calls |
 | `fm-install-gh-shim.sh`  | Install, inspect, or remove only the Firstmate-owned gh wrapper |
 | `fm-endpoint-rebind.sh`  | Prove or release a legacy Herdr task endpoint from its recorded live identity |
-| [`fm-skill-distill.sh`](../bin/fm-skill-distill.sh) | Stage and review local skill drafts, install approved drafts, or offload an existing skill from an approved stow proposal |
+| [`fm-skill-distill.sh`](../bin/fm-skill-distill.sh) | Stage and review local skill drafts and install approved drafts |
 | [`fm-skill-curator.sh`](../bin/fm-skill-curator.sh) | Record local-skill use, manage pins, list stale skills, archive the stale set on request, or restore a named skill |
 | `fm-local-skill-lib.sh`  | Shared local-skill name rules, private record layout, YAML validation and checked installation |
 | `fm-vault.sh`            | Export opt-in work journals and recorded captain decisions under the vault's Journal/ folder |

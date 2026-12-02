@@ -8,7 +8,6 @@
 #   fm-skill-distill.sh show <name>
 #   fm-skill-distill.sh approve <name> <sha256>
 #   fm-skill-distill.sh reject <name>
-#   fm-skill-distill.sh offload <name> <skill-file>
 #   fm-skill-distill.sh --help
 #
 # draft requires report.md or journal.md under the task directory in
@@ -22,8 +21,6 @@
 #   SKILL.md alone as an ignored local skill. It clears the staged draft
 #   after installation and usage recording succeed.
 # reject clears a draft without installing it.
-# offload installs a complete SKILL.md from an approved stow proposal.
-#   It requires neither Ruby nor Node.js.
 #
 # bin/fm-local-skill-lib.sh owns the private record layout and dependencies.
 # bin/fm-skill-curator.sh owns usage, staleness, and archival.
@@ -142,20 +139,6 @@ cmd_approve() {
   printf 'installed skill=.agents/skills/%s/SKILL.md exclude=%s\n' "$name" "$(fm_local_skill_exclude_line "$name")"
 }
 
-cmd_offload() {
-  local name=$1 file=$2
-  case "$name" in
-    ''|.|..|*/*|*$'\r'*|*$'\n'*)
-      fm_local_skill_err "offload name must be a single directory name"; return 2 ;;
-  esac
-  if [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
-    fm_local_skill_err "offload requires a readable, non-empty SKILL.md"
-    return 2
-  fi
-  fm_local_skill_install "$file" "$name" '' || return 1
-  printf 'installed skill=.agents/skills/%s/SKILL.md\n' "$name"
-}
-
 case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
 esac
@@ -163,17 +146,16 @@ esac
 case "${1:-}" in
   draft|show|approve) fm_local_skill_require_yaml || exit 1 ;;
 esac
-fm_local_skill_private_state || exit 1
 case "${1:-}" in
-  draft|approve|reject|offload) fm_local_skill_lock || exit 1 ;;
+  draft|approve|reject) fm_local_skill_lock || exit 1 ;;
 esac
+fm_local_skill_private_state || exit 1
 
 case "${1:-}" in
   draft) shift; cmd_draft "$@" ;;
   list) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_list ;;
   show) [ "$#" -eq 2 ] || { usage >&2; exit 2; }; need_name "$2"; need_draft "$2"; fm_local_skill_review "$DRAFTS/$2/SKILL.md" "$2" ;;
   approve) [ "$#" -eq 3 ] || { usage >&2; exit 2; }; cmd_approve "$2" "$3" ;;
-  offload) [ "$#" -eq 3 ] || { usage >&2; exit 2; }; cmd_offload "$2" "$3" ;;
   reject)
     [ "$#" -eq 2 ] || { usage >&2; exit 2; }
     need_name "$2"

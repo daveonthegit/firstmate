@@ -226,8 +226,8 @@ test_body_path_is_literal() {
   pass "a literal dash body filename supplies procedure bytes"
 }
 
-test_stow_and_linked_exclusions_share_the_rollback_boundary() {
-  local home linked file shim digest actual_grep abandoned_pid rollback_pid hook_pid offload_pid attempt
+test_linked_exclusions_share_the_rollback_boundary() {
+  local home linked shim digest actual_grep abandoned_pid rollback_pid hook_pid attempt
   home=$(new_home shared-exclude)
   linked="$TMP_ROOT/linked"
   git -C "$home" worktree add -q -b linked "$linked"
@@ -235,8 +235,6 @@ test_stow_and_linked_exclusions_share_the_rollback_boundary() {
   printf '!/.agents/skills/neg-skill/\n' >> "$home/.gitignore"
   draft "$home" neg-skill >/dev/null
   digest=$(review_digest "$home" neg-skill)
-  file="$TMP_ROOT/stow.md"
-  printf -- '---\nname: Legacy\ndescription: Stow fixture.\n---\n\nApproved stow bytes.\n' > "$file"
   actual_grep=$(command -v grep)
   shim="$TMP_ROOT/shared-shim"
   mkdir "$shim"
@@ -295,8 +293,6 @@ BASH
     fm_git_exclude_append "$exclude" '.fm-test-hook' >/dev/null
   ) &
   hook_pid=$!
-  distill "$home" offload 'Legacy[stow]' "$file" > "$shim/stow.log" 2>&1 &
-  offload_pid=$!
   for ((attempt=0; attempt<100; attempt++)); do
     [ ! -f "$shim/hook-ready" ] || break
     sleep 0.05
@@ -305,39 +301,28 @@ BASH
   assert_present "$shim/hook-ready" "linked hook writer did not reach the shared boundary"
   if wait "$rollback_pid"; then fail "approval succeeded in a re-included directory"; fi
   wait "$hook_pid" || fail "linked hook exclusion failed"
-  wait "$offload_pid" || fail "$(cat "$shim/stow.log")"
   assert_absent "$home/.git/info/exclude.fm-local-skills.lock.d" "finished writers left the exclusion lock behind"
   assert_not_contains "$(cat "$shim/approve.log")" "could not remove" "rollback failed to remove its own rule"
   git -C "$linked" check-ignore -q -- .fm-test-hook || fail "rollback lost the linked hook exclusion"
-  git -C "$home" check-ignore -q -- '.agents/skills/Legacy[stow]/SKILL.md' || fail "stow skill is stageable"
-  cmp "$file" "$home/.agents/skills/Legacy[stow]/SKILL.md" || fail "stow altered the approved bytes"
-  if distill "$home" offload 'Legacy[stow]' "$TMP_ROOT/body.md" >/dev/null 2>&1; then
-    fail "stow overwrote a published skill"
-  fi
   pass "writers recover interrupted locks and preserve concurrent exclusions through rollback"
 }
 
-test_offload_works_without_ruby_or_node() {
-  local home shim file out
+test_draft_reports_missing_yaml_prerequisite() {
+  local home shim out
   home=$(new_home ruby-free)
   shim="$TMP_ROOT/no-ruby"
   mkdir "$shim"
   printf '#!/usr/bin/env bash\nexit 127\n' > "$shim/ruby"
-  cp "$shim/ruby" "$shim/node"
-  chmod +x "$shim/ruby" "$shim/node"
-  file="$TMP_ROOT/ruby-free-skill.md"
-  printf -- '---\nname: ruby-free\ndescription: Offload fixture.\n---\n\nProcedure bytes.\n' > "$file"
-  PATH="$shim:$PATH" distill "$home" offload ruby-free "$file" >/dev/null
-  cmp "$file" "$home/.agents/skills/ruby-free/SKILL.md" || fail "offload lost skill bytes without Ruby or Node"
+  chmod +x "$shim/ruby"
   if out=$(PATH="$shim:$PATH" draft "$home" another-skill 2>&1); then
     fail "draft unexpectedly worked without a YAML parser"
   fi
   assert_contains "$out" "require Ruby with Psych and Digest" "missing YAML prerequisite was not reported"
-  pass "offload needs neither Ruby nor Node and drafting names its YAML prerequisite"
+  pass "drafting names its YAML prerequisite"
 }
 
 test_home_updates_refuse_private_skill_collisions() (
-  local primary incoming secondmate sidecar_target target revision home before out rel sidecar file
+  local primary incoming secondmate sidecar_target target revision home before out rel sidecar reviewed
   # shellcheck source=bin/fm-ff-lib.sh
   . "$ROOT/bin/fm-ff-lib.sh"
   primary=$(new_home update-collision)
@@ -345,8 +330,7 @@ test_home_updates_refuse_private_skill_collisions() (
   secondmate="$TMP_ROOT/diverged"
   rel=".agents/skills/deploy-check/SKILL.md"
   sidecar="${rel%/*}/references/reference.md"
-  file="$TMP_ROOT/private-skill.md"
-  printf -- '---\nname: deploy-check\ndescription: Private fixture.\n---\n\nSole approved private copy.\n' > "$file"
+  reviewed="$TMP_ROOT/private-skill.md"
 
   git -C "$primary" add .gitignore
   git -C "$primary" -c user.name=Test -c user.email=test@example.com commit -qm 'Ignore local state'
@@ -368,12 +352,16 @@ test_home_updates_refuse_private_skill_collisions() (
     if [ "$home" = "$secondmate" ]; then
       set -- yes yes secondmate "$primary/state"
     fi
-    distill "$home" offload deploy-check "$file" >/dev/null
+    mkdir -p "$home/data/task-a"
+    printf 'report\n' > "$home/data/task-a/report.md"
+    draft "$home" deploy-check >/dev/null
+    cp "$home/state/local-skills/drafts/deploy-check/SKILL.md" "$reviewed"
+    distill "$home" approve deploy-check "$(review_digest "$home" deploy-check)" >/dev/null
     before=$(git -C "$home" rev-parse HEAD)
     for revision in "$sidecar_target" "$target"; do
       out=$(ff_target "$home" test-home "$revision" "$@")
       assert_equals "$before" "$(git -C "$home" rev-parse HEAD)" "refused update moved HEAD"
-      cmp "$file" "$home/$rel" || fail "refused update changed the private skill"
+      cmp "$reviewed" "$home/$rel" || fail "refused update changed the private skill"
       assert_absent "$home/$sidecar" "refused update installed a tracked reference"
       assert_contains "$out" "conflicts with private local skill" "update did not explain the private skill collision"
     done
@@ -386,6 +374,58 @@ test_home_updates_refuse_private_skill_collisions() (
   pass "both home update transitions preserve private collisions and advance without them"
 )
 
+test_home_updates_preserve_effective_private_exclusions() (
+  local home upstream safe nested root state revision before out
+  local skill=.agents/skills/deploy-check archive=state/local-skills/archive/archived
+  # shellcheck source=bin/fm-ff-lib.sh
+  . "$ROOT/bin/fm-ff-lib.sh"
+  home=$(new_home update-ignore)
+  git -C "$home" add .gitignore
+  git -C "$home" -c user.name=Test -c user.email=test@example.com commit -qm 'Ignore local state'
+  upstream="$TMP_ROOT/ignore-upstream"
+  git -C "$home" worktree add -q -b ignore-upstream "$upstream"
+
+  printf '# Keep the existing exclusions.\n' >> "$upstream/.gitignore"
+  git -C "$upstream" -c user.name=Test -c user.email=test@example.com commit -qam 'Revise ignore comments'
+  safe=$(git -C "$upstream" rev-parse HEAD)
+  mkdir -p "$upstream/.agents/skills"
+  printf '!/deploy-check/\n' > "$upstream/.agents/skills/.gitignore"
+  git -C "$upstream" add .agents/skills/.gitignore
+  git -C "$upstream" -c user.name=Test -c user.email=test@example.com commit -qm 'Reinclude skill in nested rules'
+  nested=$(git -C "$upstream" rev-parse HEAD)
+  git -C "$upstream" reset -q --hard "$safe"
+  printf '!/%s/\n' "$skill" >> "$upstream/.gitignore"
+  git -C "$upstream" -c user.name=Test -c user.email=test@example.com commit -qam 'Reinclude skill in root rules'
+  root=$(git -C "$upstream" rev-parse HEAD)
+  git -C "$upstream" reset -q --hard "$safe"
+  printf '!/state/\n' >> "$upstream/.gitignore"
+  git -C "$upstream" -c user.name=Test -c user.email=test@example.com commit -qam 'Reinclude private state'
+  state=$(git -C "$upstream" rev-parse HEAD)
+
+  draft "$home" deploy-check >/dev/null
+  distill "$home" approve deploy-check "$(review_digest "$home" deploy-check)" >/dev/null
+  draft "$home" pending-skill >/dev/null
+  mkdir -p "$home/$archive"
+  printf 'private archive\n' > "$home/$archive/SKILL.md"
+
+  ff_target "$home" test-home "$safe" >/dev/null
+  assert_equals "$safe" "$(git -C "$home" rev-parse HEAD)" "harmless ignore edit blocked the update"
+  for revision in "$nested" "$root" "$state"; do
+    out=$(ff_target "$home" test-home "$revision")
+    assert_contains "$out" "incoming ignore rules do not exclude private local skill content" "missing privacy refusal"
+    assert_equals "$safe" "$(git -C "$home" rev-parse HEAD)" "unsafe ignore edit moved HEAD"
+  done
+
+  git -C "$home" -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m 'Redundant local commit'
+  before=$(git -C "$home" rev-parse HEAD)
+  out=$(ff_target "$home" test-home "$root" no no secondmate "$home/state")
+  assert_contains "$out" "incoming ignore rules do not exclude private local skill content" "divergence reconciliation missed the privacy refusal"
+  assert_equals "$before" "$(git -C "$home" rev-parse HEAD)" "unsafe reconciliation moved HEAD"
+  git -C "$home" add -A
+  assert_equals "" "$(git -C "$home" diff --cached --name-only)" "private skill content became stageable"
+  pass "home updates preserve exclusions for installed skills, drafts, and archives"
+)
+
 set -e
 umask 022
 write_body "$TMP_ROOT/body.md"
@@ -396,6 +436,7 @@ fm_test_run \
   test_approval_refuses_git_collisions_and_rejection_clears_queue \
   test_failed_rollback_filter_preserves_exclude_rules \
   test_body_path_is_literal \
-  test_stow_and_linked_exclusions_share_the_rollback_boundary \
-  test_offload_works_without_ruby_or_node \
-  test_home_updates_refuse_private_skill_collisions
+  test_linked_exclusions_share_the_rollback_boundary \
+  test_draft_reports_missing_yaml_prerequisite \
+  test_home_updates_refuse_private_skill_collisions \
+  test_home_updates_preserve_effective_private_exclusions

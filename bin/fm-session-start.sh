@@ -82,7 +82,8 @@
 #                       data/captain-shared.md, data/learnings.md: read-only,
 #                       always safe, always runs. With config/pr-follow
 #                       present, one line then points to the follow rules
-#                       in docs/configuration.md.
+#                       in docs/configuration.md. Includes stale local skill
+#                       notices from the read-only curator.
 #   9. closing reminder - prints the context-specific watcher next step; this
 #                       script points back to the emitted harness supervision
 #                       block and deliberately never arms the watcher itself.
@@ -1157,6 +1158,10 @@ print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
 print_file_or_absent "$DATA/captain.md" "data/captain.md"
 print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)"
 print_file_or_absent "$DATA/learnings.md" "data/learnings.md"
+if [ -d "$FM_HOME/.agents/skills" ] &&
+  SKILL_NOTICES=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-skill-curator.sh" stale 2>&1); then
+  printf '%s\n' "$SKILL_NOTICES" | sed -n 's/^stale skill=/STALE LOCAL SKILL /p'
+fi
 if [ -e "$CONFIG/pr-follow" ]; then
   printf 'PR following is enabled: for follow or unfollow requests, read %s/docs/configuration.md (Explicit PR follows).\n' "$FM_ROOT"
 fi

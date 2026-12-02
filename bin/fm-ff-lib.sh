@@ -366,11 +366,55 @@ live_secondmate_meta_records() {
   done
 }
 
+ff_check_private_exclusions() (
+  local dir=$1 target=$2 exclude=$3 git_dir tmp rule path status
+  shift 3
+  local -a rules=(.gitignore .agents/.gitignore .agents/skills/.gitignore state/.gitignore)
+  local -a git_target changed_rules=()
+
+  if git -C "$dir" diff --quiet HEAD "$target" -- "${rules[@]/#/:(icase)}"; then
+    return 0
+  else
+    status=$?
+    [ "$status" -eq 1 ] || return "$status"
+  fi
+
+  git_dir=$(git -C "$dir" rev-parse --absolute-git-dir) || return 1
+  tmp=$(mktemp -d "${exclude%/*}/.fm-ignore-check.XXXXXX") || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/tree" || return 1
+  git_target=(git -C "$tmp/tree" --git-dir="$git_dir" --work-tree="$tmp/tree")
+  export GIT_INDEX_FILE="$tmp/index"
+  "${git_target[@]}" read-tree "$target" || return 1
+  for rule in "${rules[@]}"; do
+    if git -C "$dir" diff --quiet HEAD "$target" -- ":(icase)$rule"; then
+      if [ -f "$dir/$rule" ] && [ ! -L "$dir/$rule" ]; then
+        mkdir -p "$tmp/tree/$(dirname "$rule")" || return 1
+        cp -- "$dir/$rule" "$tmp/tree/$rule" || return 1
+      fi
+    else
+      status=$?
+      [ "$status" -eq 1 ] || return "$status"
+      changed_rules+=(":(icase)$rule")
+    fi
+  done
+  "${git_target[@]}" ls-files -z -- "${changed_rules[@]}" |
+    "${git_target[@]}" checkout-index -z --stdin || return 1
+  for path in "$@"; do
+    if ! "${git_target[@]}" check-ignore -q --no-index -- "$path/"; then
+      printf 'incoming ignore rules do not exclude private local skill content at %s/\n' "$path"
+      return 1
+    fi
+  done
+)
+
 ff_checkout() (
   set -o pipefail
-  local dir=$1 target=$2 exclude path skill incoming
-  local -a private_skills=()
+  local dir=$1 target=$2 exclude path private incoming
+  local private_state=state/local-skills
+  local -a private_paths=()
   shift 2
+  dir=$(cd "$dir" && pwd -P) || return 1
 
   # shellcheck source=bin/fm-git-exclude-lib.sh
   . "$FM_FF_LIB_DIR/fm-git-exclude-lib.sh"
@@ -381,26 +425,28 @@ ff_checkout() (
 
   for path in "$dir"/.agents/skills/* "$dir"/.agents/skills/.[!.]* "$dir"/.agents/skills/..?*; do
     if fm_local_skill_is_local "$dir" "${path##*/}"; then
-      private_skills+=("${path#"$dir"/}")
+      private_paths+=("${path#"$dir"/}")
     fi
   done
-  if [ -n "${private_skills[0]:-}" ]; then
+  if [ -e "$dir/$private_state" ] || [ -L "$dir/$private_state" ]; then
+    private_paths+=("$private_state")
+  fi
+  if [ -n "${private_paths[0]:-}" ]; then
     if [ "$(git -C "$dir" config --bool core.ignorecase)" = true ]; then
       shopt -s nocasematch
     fi
-    if ! git -C "$dir" diff --no-renames --diff-filter=AMT --name-only -z HEAD "$target" -- ':(icase).agents' \
+    if ! git -C "$dir" diff --no-renames --diff-filter=AMT --name-only -z HEAD "$target" -- ':(icase).agents' ':(icase)state' \
       | while IFS= read -r -d '' incoming; do
-          for skill in "${private_skills[@]}"; do
-            case "$incoming" in
-              .agents|.agents/skills|"$skill"|"$skill"/*)
-                printf 'incoming tracked path %s conflicts with private local skill %s\n' "$incoming" "$skill"
-                exit 1
-                ;;
-            esac
+          for private in "${private_paths[@]}"; do
+            if [[ "$incoming/" = "$private/"* || "$private/" = "$incoming/"* ]]; then
+              printf 'incoming tracked path %s conflicts with private local skill path %s\n' "$incoming" "$private"
+              exit 1
+            fi
           done
         done; then
       return 1
     fi
+    ff_check_private_exclusions "$dir" "$target" "$exclude" "${private_paths[@]}" || return 1
   fi
   git -C "$dir" "$@" "$target"
 )
