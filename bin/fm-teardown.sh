@@ -1376,10 +1376,6 @@ BACKLOG_DONE_ARGS=()
 backlog_done_args() {
   local data_relative
   BACKLOG_DONE_ARGS=()
-  if [ "$FORCE" = --force ]; then
-    BACKLOG_DONE_ARGS=(--note discarded)
-    return
-  fi
   case "$KIND" in
     scout)
       if [ "$BACKLOG_TRANSITION" = retain ]; then
@@ -1387,6 +1383,8 @@ backlog_done_args() {
           data_relative=$(fm_backlog_data_relative "$DATA") || return 1
           BACKLOG_DONE_ARGS=(--report "$data_relative/$ID/report.md")
         fi
+      elif [ "$FORCE" = "--force" ]; then
+        BACKLOG_DONE_ARGS=(--note "discarded")
       else
         data_relative=$(fm_backlog_data_relative "$DATA") || return 1
         BACKLOG_DONE_ARGS=(--report "$data_relative/$ID/report.md")
@@ -1400,6 +1398,9 @@ backlog_done_args() {
       fi
       ;;
   esac
+  if [ "$FORCE" = --force ]; then
+    BACKLOG_DONE_ARGS=(--lessons-discarded "${BACKLOG_DONE_ARGS[@]+"${BACKLOG_DONE_ARGS[@]}"}")
+  fi
 }
 
 # Closing the backlog item is this script's own last act on the record, not a
@@ -1424,7 +1425,7 @@ teardown_records_sync() {
 manual_backlog_retire() {
   if [ "$KIND" != secondmate ]; then
     if [ "$FORCE" = --force ]; then
-      fm_backlog_lesson_outcome "$STATE" "$ID" --note discarded || return 1
+      fm_backlog_lesson_outcome "$STATE" "$ID" --lessons-discarded || return 1
     else
       fm_backlog_lesson_outcome "$STATE" "$ID" || return 1
     fi

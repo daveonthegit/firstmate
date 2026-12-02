@@ -186,9 +186,10 @@ test_only_completed_backlog_outcomes_count() {
     journal "$id" "$(entry "$id signal" 'missed setup' 'check setup' 'setup')"
   done
   finish archived --note 'local main'
-  backlog add discarded 'Discarded attempt' --kind ship
+  backlog add discarded 'Discarded attempt' --kind scout
   backlog_transition dispatch discarded || fail "could not dispatch the discarded attempt"
-  backlog_transition close discarded --note discarded || fail "could not close the discarded attempt"
+  backlog_transition close discarded --lessons-discarded --note discarded || fail "could not close the discarded attempt"
+  assert_contains "$(backlog_body discarded)" discarded "forced scout cleanup keeps its backlog disposition"
   backlog add inflight 'In flight task' --kind ship
   backlog start inflight
   backlog add queued 'Queued task' --kind scout
@@ -199,16 +200,19 @@ test_only_completed_backlog_outcomes_count() {
   lessons due >/dev/null 2>&1
   expect_code 1 "$?" "draft and discarded journals do not make review due"
 
-  backlog add retained 'Held work, later closed' --kind ship
+  backlog add retained 'Held work, later closed' --kind scout
   backlog_transition dispatch retained || fail "could not dispatch the retained attempt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" hold retained --reason "Keep the discarded work?" \
     >/dev/null || fail "could not hold the retained task"
-  backlog_transition retain retained --note discarded || fail "could not retire the retained discard"
+  printf '%s\n' 'A retained report' > "$HOME_DIR/data/retained/report.md"
+  backlog_transition retain retained --lessons-discarded --report data/retained/report.md \
+    || fail "could not retire the retained discard"
   printf '%s\n' "Reject the discarded work." > "$HOME_DIR/decision.txt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" answer retained --decision-file "$HOME_DIR/decision.txt" \
     >/dev/null || fail "could not close the retained hold"
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" show retained)
   assert_contains "$out" "state: done" "an attended rejection closes the held task"
+  assert_contains "$out" "report:data/retained/report.md" "the retained report survives settlement"
 
   backlog add approved 'Approved lesson check' --kind ship --body $'Example output:\n\n```text\ndiscarded\n```'
   body=$(backlog_body approved)
@@ -218,7 +222,7 @@ test_only_completed_backlog_outcomes_count() {
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" hold approved --reason "Build the proposed check?" \
     >/dev/null || fail "could not hold the implementation task"
   body=$(backlog_body approved)
-  backlog_transition retain approved --note discarded || fail "could not retire the first attempt"
+  backlog_transition retain approved --lessons-discarded || fail "could not retire the first attempt"
   assert_equals "$body" "$(backlog_body approved)" "retaining a discarded attempt preserves the task body"
   printf '%s\n' "Approve the proposed check." > "$HOME_DIR/decision.txt"
   FM_HOME="$HOME_DIR" "$ROOT/bin/fm-captain-hold.sh" answer approved --decision-file "$HOME_DIR/decision.txt" --release \

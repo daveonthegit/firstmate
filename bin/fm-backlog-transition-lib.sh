@@ -918,7 +918,7 @@ fm_backlog_lesson_outcome() {
   local state=$1 id=$2 marker tmp
   fm_task_id_path_safe "$id" || return 1
   marker="$state/$id.lessons-discarded"
-  if [ "${3:-}" != --note ] || [ "${4:-}" != discarded ]; then
+  if [ "${3:-}" != --lessons-discarded ] && { [ "${3:-}" != --note ] || [ "${4:-}" != discarded ]; }; then
     [ -e "$marker" ] || [ -L "$marker" ] || return 0
     fm_backlog_record_remove "$marker" "discarded lesson outcome" "$state"
     return $?
@@ -937,7 +937,7 @@ fm_backlog_close_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
   fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
-  if [ "${1:-}" = --note ] && [ "${2:-}" = discarded ]; then shift 2; fi
+  if [ "${1:-}" = --lessons-discarded ]; then shift; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_done "$data" "$id" "$@" || return 1
   fm_backlog_record_remove "$marker" "pending-close record" "$state"
@@ -949,7 +949,7 @@ fm_backlog_retain_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
   fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
-  if [ "${1:-}" = --note ] && [ "${2:-}" = discarded ]; then shift 2; fi
+  if [ "${1:-}" = --lessons-discarded ]; then shift; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_retain "$data" "$id" "$@" || return 1
   fm_backlog_record_remove "$marker" "pending-close record" "$state"
@@ -976,7 +976,7 @@ fm_backlog_close_marker_path() {  # <state-dir> <id>
 fm_backlog_close_marker_validate() {  # <marker-path> <authorized-data-dir> <expected-id> <state-dir>
   local marker=$1 authorized_data data_resolved expected_id=$3 state=$4
   local id='' data='' marker_spawn_gen='' cleanup_incomplete=0 mode=close line raw_bytes arg_value
-  local url_tail url_authority url_path url_host url_port host_rest host_label host_valid
+  local url_tail url_authority url_path url_host url_port host_rest host_label host_valid lessons_flag=
   local percent_tail percent_valid
   local id_count=0 data_count=0 spawn_gen_count=0 cleanup_incomplete_count=0 mode_count=0
   local args=()
@@ -985,6 +985,7 @@ fm_backlog_close_marker_validate() {  # <marker-path> <authorized-data-dir> <exp
   FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN=
   FM_BACKLOG_CLOSE_VALIDATED_CLEANUP_INCOMPLETE=0
   FM_BACKLOG_CLOSE_VALIDATED_MODE=close
+  FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG=
   FM_BACKLOG_CLOSE_VALIDATED_ARGS=()
   fm_backlog_record_present "$marker" "pending-close record" "$state" || return 1
   raw_bytes=$(fm_backlog_bytes_of_file "$marker" 2>/dev/null) || {
@@ -1068,6 +1069,10 @@ fm_backlog_close_marker_validate() {  # <marker-path> <authorized-data-dir> <exp
     FM_BACKLOG_TRANSITION_ERROR="foreign data directory in pending-close record $marker"
     return 1
   fi
+  if [ "${args[0]-}" = --lessons-discarded ]; then
+    lessons_flag=${args[0]}
+    args=("${args[@]:1}")
+  fi
   case "${#args[@]}" in
     0) ;;
     2)
@@ -1145,6 +1150,7 @@ fm_backlog_close_marker_validate() {  # <marker-path> <authorized-data-dir> <exp
   FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN=$marker_spawn_gen
   FM_BACKLOG_CLOSE_VALIDATED_CLEANUP_INCOMPLETE=$cleanup_incomplete
   FM_BACKLOG_CLOSE_VALIDATED_MODE=$mode
+  FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG=$lessons_flag
   FM_BACKLOG_CLOSE_VALIDATED_ARGS=("${args[@]+"${args[@]}"}")
 }
 
@@ -1231,7 +1237,7 @@ fm_backlog_close_marker_clear() {  # <state-dir> <id>
 # any meta or backlog mutation.
 fm_backlog_close_marker_replay() {  # <state-dir> <marker-path> <authorized-data-dir>
   local state=$1 marker=$2 marker_name expected_id
-  local id data marker_spawn_gen meta meta_spawn_gen row_state cleanup_incomplete mode
+  local id data marker_spawn_gen meta meta_spawn_gen row_state cleanup_incomplete mode lessons_flag
   local args=() mode_flags=()
   FM_BACKLOG_CLOSE_REPLAY_RESULT=noop
   fm_backlog_directory_present "$state" "state directory" || return 1
@@ -1247,11 +1253,13 @@ fm_backlog_close_marker_replay() {  # <state-dir> <marker-path> <authorized-data
   marker_spawn_gen=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN
   cleanup_incomplete=$FM_BACKLOG_CLOSE_VALIDATED_CLEANUP_INCOMPLETE
   mode=$FM_BACKLOG_CLOSE_VALIDATED_MODE
+  lessons_flag=$FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG
   [ "$mode" = close ] || mode_flags=(--retain)
   args=("${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]+"${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}"}")
   if [ "${args[0]-}" = --note ] && [ "${args[1]-}" = "local%20main" ]; then
     args[1]="local main"
   fi
+  args=(${lessons_flag:+"$lessons_flag"} "${args[@]+"${args[@]}"}")
   meta="$state/$id.meta"
   if [ -e "$meta" ] || [ -L "$meta" ]; then
     if ! fm_backlog_record_present "$meta" "task record" "$state"; then
