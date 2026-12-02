@@ -552,7 +552,8 @@ EOF
 fm_nm_review_convergence_rule() {
   cat <<'EOF'
 - Review convergence: count each accepted `no-mistakes axi respond --action fix` across the run as one fix round, using the recorded decisions and excluding refused responses.
-  Judge every re-review round by the new diff since the previous round: a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised.
+  When choosing dispositions for ordinary findings returned on re-review, assess the new diff since the previous round and exclude defects already decided - fixed, ignored, or kept - from fix selection.
+  The gate's reviewer determines its own intake scope.
   For ordinary findings, treat a fresh report as a duplicate only if it describes the same defect. A materially new failure remains eligible for a fix even when its bug class was flagged before.
   For any fix response, start from the current gate IDs and the same step's recorded dispositions (`no-mistakes axi rounds --step <step>`): omit IDs that step already decided, list each selected undecided ID in `--findings`, and list every remaining undecided ID in `--ignore`, including fresh IDs that duplicate an already reported defect.
   After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
@@ -636,7 +637,7 @@ EOF
 
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
   local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
-  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
+  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check nm_draft_check adapter
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
   fm_pr_text_valid "$pr" "$mode" "$forge" fm_dod_block || return 1
@@ -783,6 +784,15 @@ EOF
         fm_dod_manual_pr_block "$branch" "$forge_cli" "$draft_check" "$contract_forge$contract_consent$contract_closes" "$nm_base$nm_closes_manual" "$pr_base"
         return
       fi
+      if [ "$forge" = forgejo ]; then
+        nm_draft_check='For Forgejo, select the `tea` login matching the URL host and pass it with `--login <login>` and the URL repository with `--repo <owner>/<repo>` to `tea api /repos/{owner}/{repo}/pulls/<number>`.
+If needed, remove the work-in-progress title prefix with `tea pulls edit <number> --title "<title without WIP prefix>"` using the same login and repository, then read back `draft: false` from the API.'
+      else
+        nm_draft_check='For a GitLab `/-/merge_requests/<number>` URL, read `GITLAB_HOST=<host> glab mr view <number> -R https://<host>/<full-project-path> -F json` and confirm `draft` is false.
+If needed, run `GITLAB_HOST=<host> glab mr update <number> -R https://<host>/<full-project-path> --ready` and read back with the same view command.
+For a GitHub PR, use `gh-axi pr view <number> --hostname <host> --repo <owner>/<repo>` to confirm `draft: no`.
+If needed, use `gh-axi pr ready <number>` and read back, passing the same hostname and repository to both commands.'
+      fi
       cat <<EOF
 # Definition of done
 Delivery contract: mode=no-mistakes$contract_forge$contract_consent$contract_closes
@@ -791,20 +801,24 @@ The task is complete only when committed on your branch.
 When you believe it is complete, append \`done [at=<epoch>]: {summary}\` to the status file and stop.
 Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
 That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
-${nm_base}${nm_closes}
+${nm_base}${nm_closes}Before starting each new run, write the public PR description to a private scratch file and pass it with \`--pr-body-file <path>\` so the pipeline's PR step publishes it with its own evidence and issue links.
+$(fm_pr_merge_risk_paragraph)
+For verification, identify any evidence you already have and the head it covers, and point readers to the pipeline appendix and live forge checks for the published head.
+Keep private approval reasons out of the description and record missing verification as such.
+Use a no-mistakes CLI and daemon that support \`--pr-body-file\`; if the installed version cannot accept it, report the capability blocker before launching.
+Omit the body flag when reattaching; the pipeline retains the risk section and refreshes its own head-bound evidence.
 EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-When /no-mistakes returns its outcome and the run published a PR, whatever the outcome name, read the PR back from the forge and confirm it is not a draft $draft_check
-If the run continues monitoring in the background, proceed at that return without waiting for merge.
-A draft cannot be merged, so a done report on one leaves the merge unasked.
-Use the forge CLI for the PR or MR to read its full current body fresh, following the brief's forge instructions. Add or update the Merge risk section for the current head in a private body file, preserving the rest of the fresh body, including its attestation and issue links.
-$(fm_pr_merge_risk_paragraph)
-Record the actual verification state for the PR head: the forge CI verdict when available, whether green, failed, or still pending; any approved Test or CI verification exception, naming the affected check only when one was identified; and a skipped CI step as missing verification. If the forge reports zero checks in a \`no_ci: true\` repository, record that no forge checks ran. Keep the operator's approval reason private.
-Submit the private body file through the forge CLI in one PR body edit before reporting done. Use file or stdin input for the body.
-Before reporting done, make sure this copy's HEAD is a commit the /no-mistakes run pushed. Commit nothing after the run.
-Then append \`done [at=<epoch>]: PR {url} checks green\` only when the forge reports at least one check for that head and all checks passed, even if the local Test step had an approved exception. Otherwise append \`done [at=<epoch>]: PR {url}\`. Stop after reporting.
+Report PR completion only at the pipeline's successful \`checks-passed\` PR-ready return, without waiting for background merge monitoring.
+A failed, cancelled, or otherwise unsuccessful run never yields a done or PR completion report, even if the run opened a PR.
+At the PR-ready return, read the PR back from the forge and confirm it is not a draft, using the provider, host, full project path, and number from its published URL.
+$nm_draft_check
+Before reporting done, make sure this copy's HEAD is a commit the /no-mistakes run pushed.
+Commit nothing after the run.
+Append \`done [at=<epoch>]: PR {url} checks green\` only when the forge reports at least one check for the current PR head and all checks passed, even if the local Test step had an approved exception.
+Use \`done [at=<epoch>]: PR {url}\` only if the pipeline's PR-ready return explicitly confirms the trusted \`no_ci: true\` declaration and the forge reports zero checks for that head.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
       ;;

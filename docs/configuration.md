@@ -1366,7 +1366,8 @@ The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the exact base rule, and the
 ## Gate defaults (.no-mistakes.yaml)
 
 In each `no-mistakes` ship run, Firstmate's ship brief restricts which ordinary findings a worker can select for repair after three accepted fix responses.
-The [ship brief contract](../bin/fm-dod-lib.sh) owns the limits, how workers assess findings against the latest diff, and how they preserve gate decisions and escalations.
+The [ship brief contract](../bin/fm-dod-lib.sh) applies the latest diff and settled decisions when workers choose dispositions on returned findings.
+The external gate reviewer determines its own intake scope.
 
 The tracked [`.no-mistakes.yaml`](../.no-mistakes.yaml) sets `test.evidence.store_in_repo: true` and runs the canonical [shell/workflow lint](../bin/fm-lint.sh) followed by the [Pi production-consumer typecheck](../tests/fm-pi-primary-types.test.sh) in the compiler-owning lint phase.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
@@ -2713,11 +2714,11 @@ A project whose reviews are created by a review tool that uploads its own snapsh
 
 ## PR text selection (data/projects.md pr= token)
 
-For automatic `no-mistakes` PR delivery, the pipeline's `pr` step writes the title and body and refreshes them on every validated push.
-Once the pipeline returns its outcome and the run published a PR, whatever the outcome name, the ship brief directs the worker to add or refresh `Merge risk` for the current head before reporting done, preserving the attestation, issue links, and the rest of the current body.
-The verification evidence records the actual verification state: the forge CI verdict when available, whether green, failed, or still pending; approved Test or CI verification exceptions, naming the affected check when one was identified; skipped CI as missing verification; and zero checks in a declared no-CI repository.
-The operator's approval reason stays private.
-The done report uses `checks green` only when the forge reports at least one check for that head and all checks passed, including when the local Test step had an approved exception.
+For automatic `no-mistakes` PR delivery, the worker supplies the description with `Merge risk` at launch through [`--pr-body-file`](https://kunchenguid.github.io/no-mistakes/reference/cli/#supplied-pr-title-and-description), which requires support in the CLI, daemon, and forge provider.
+The `pr` step publishes the supplied description and keeps it through validated refreshes while updating the generated evidence and attestation for the head.
+The risk section identifies any verification already performed and points to the pipeline appendix and the forge's checks for the published head.
+The worker reports PR completion only at the pipeline's successful PR-ready return and uses `checks green` only when the current head has at least one forge check and all passed.
+A successful return under a trusted `no_ci: true` declaration with zero forge checks uses the bare PR report.
 For `no-mistakes pr=manual`, the worker includes `Merge risk` when opening or updating the PR through the manual publication flow.
 For `direct-PR` delivery that opens a PR, the worker includes it in the opening body.
 The [ship brief contract](../bin/fm-dod-lib.sh) defines the section's requirements for reversibility, blast radius, and verification evidence.

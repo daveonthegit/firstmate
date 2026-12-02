@@ -26,7 +26,7 @@ Send the same worker one exact decision naming the decision key, step, action, a
 Require the matching `resolved` event, forbid `--yes`, and require the worker to process every synchronous return until completion or a genuinely new escalation.
 Resume fleet supervision immediately after the decision lands.
 
-`fm_nm_review_convergence_rule` in [`bin/fm-dod-lib.sh`](../../../bin/fm-dod-lib.sh) owns the run-wide count of accepted fix rounds and the cap on ordinary finding dispositions.
+`fm_nm_review_convergence_rule` in [`bin/fm-dod-lib.sh`](../../../bin/fm-dod-lib.sh) owns the run-wide fix count and applies the diff-only scope and exclusion of settled defects when workers choose dispositions on returned findings.
 
 Judge validation by the resolved state line from [`bin/fm-crew-state.sh`](../../../bin/fm-crew-state.sh), whose header owns outcome mappings and CI-monitor/daemon exceptions, never by shell liveness, the last status event, or a raw run record.
 Workers parked at approval or fix-review must follow the active gate help.

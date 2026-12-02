@@ -272,14 +272,11 @@ test_forge_selection_renders_correct_cli() {
     "a no-mistakes --forge forgejo brief must render the tea Rule 3 line"
   grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
     || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
-  # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
-    "a no-mistakes --forge forgejo DOD must read the draft state through tea"
   # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'When /no-mistakes returns its outcome and the run published a PR, whatever the outcome name' "$brief" \
-    "a no-mistakes --forge forgejo brief must key the merge-risk edit on a published PR, not on a list of outcome names"
-  assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
-    "a no-mistakes --forge forgejo brief must require the merge-risk body edit"
+  assert_grep 'select the `tea` login matching the URL host' "$brief" \
+    "a no-mistakes --forge forgejo DOD must find the login for the published PR host"
+  assert_grep 'tea api /repos/{owner}/{repo}/pulls/<number>' "$brief" \
+    "a no-mistakes --forge forgejo DOD must read the draft state through tea"
   assert_no_grep 'gh-axi pr view' "$brief" \
     "a no-mistakes --forge forgejo DOD must not send the worker to gh-axi for the draft read-back"
   assert_no_grep 'gh-axi pr ready' "$brief" \
@@ -499,10 +496,10 @@ test_no_mistakes_dod_caps_review_rounds() {
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes --pr "$pr" >/dev/null 2>&1
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
-    assert_grep "Judge every re-review round by the new diff since the previous round" "$brief" \
-      "no-mistakes pr=$pr: re-review must target the new diff"
-    assert_grep "a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised" "$brief" \
-      "no-mistakes pr=$pr: a decided finding must not be re-raised"
+    assert_grep "When choosing dispositions for ordinary findings returned on re-review, assess the new diff since the previous round" "$brief" \
+      "no-mistakes pr=$pr: the worker must scope its dispositions to the new diff"
+    assert_grep "exclude defects already decided - fixed, ignored, or kept - from fix selection" "$brief" \
+      "no-mistakes pr=$pr: the worker must not reselect a settled defect"
     assert_grep 'using the recorded decisions and excluding refused responses' "$brief" \
       "no-mistakes pr=$pr: a refused response cannot consume a fix round"
     assert_grep "After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
@@ -576,24 +573,24 @@ test_pr_based_dod_requires_merge_risk() {
     esac
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  assert_grep 'Use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
-    "no-mistakes: the worker must read the current body after publication"
-  assert_grep 'any approved Test or CI verification exception, naming the affected check only when one was identified' "$brief" \
-    "no-mistakes: merge risk must record an approved exception even without a named check"
-  assert_grep "Keep the operator's approval reason private" "$brief" \
+  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+  assert_grep 'Before starting each new run, write the public PR description to a private scratch file and pass it with `--pr-body-file <path>`' "$brief" \
+    "no-mistakes: supply the merge-risk description to the writer before publication"
+  assert_grep 'point readers to the pipeline appendix and live forge checks for the published head' "$brief" \
+    "no-mistakes: verification must follow the published head"
+  assert_grep 'Keep private approval reasons out of the description' "$brief" \
     "no-mistakes: merge risk must keep the local approval reason private"
-  assert_grep 'and a skipped CI step as missing verification' "$brief" \
-    "no-mistakes: merge risk must disclose a skipped CI step"
-  assert_grep 'record that no forge checks ran' "$brief" \
-    "no-mistakes: merge risk must distinguish empty forge CI from passing checks"
-  assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
-    "no-mistakes: the worker must submit the merge-risk body edit before done"
+  assert_no_grep 'through the forge CLI in one PR body edit' "$brief" \
+    "no-mistakes: the launch input must replace the post-publication body edit"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep '`done [at=<epoch>]: PR {url} checks green` only when the forge reports at least one check for that head and all checks passed, even if the local Test step had an approved exception' "$brief" \
+  assert_grep '`done [at=<epoch>]: PR {url} checks green` only when the forge reports at least one check for the current PR head and all checks passed, even if the local Test step had an approved exception' "$brief" \
     "no-mistakes: the green report must follow forge CI even after a local Test exception"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep 'Otherwise append `done [at=<epoch>]: PR {url}`' "$brief" \
-    "no-mistakes: a published PR without green forge checks must use the bare completion form"
+  assert_grep 'Use `done [at=<epoch>]: PR {url}` only if the pipeline' "$brief" \
+    "no-mistakes: publication alone must not authorize a bare completion report"
+  # shellcheck disable=SC2016 # Backticks are literal generated brief text.
+  assert_grep 'explicitly confirms the trusted `no_ci: true` declaration and the forge reports zero checks' "$brief" \
+    "no-mistakes: a bare completion report requires the trusted no-CI declaration"
   assert_no_grep '[key=nm-merge-risk-' "$brief" \
     "no-mistakes: merge risk must require no special readiness report"
   pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
