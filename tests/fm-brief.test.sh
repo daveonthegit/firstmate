@@ -272,6 +272,10 @@ test_forge_selection_renders_correct_cli() {
     "a no-mistakes --forge forgejo brief must render the tea Rule 3 line"
   grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
     || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
+  assert_grep "find the sole login whose bare hostname matches the URL host" "$brief" \
+    "a no-mistakes --forge forgejo brief must require a unique host match"
+  assert_grep "If zero or multiple logins match, stop" "$brief" \
+    "a no-mistakes --forge forgejo brief must stop on ambiguous credentials"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
   assert_grep 'Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state from the URL's host and repository"
@@ -498,18 +502,22 @@ test_no_mistakes_dod_caps_review_rounds() {
       "no-mistakes pr=$pr: re-review must target the new diff"
     assert_grep "a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised" "$brief" \
       "no-mistakes pr=$pr: a decided finding must not be re-raised"
-    assert_grep "After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
+    assert_grep 'using the recorded decisions and excluding refused responses' "$brief" \
+      "no-mistakes pr=$pr: a refused response cannot consume a fix round"
+    assert_grep "After 3 fix rounds on a run, select ordinary findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
       "no-mistakes pr=$pr: the 3-round cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'or send `--action approve` when no such undecided findings remain' "$brief" \
-      "no-mistakes pr=$pr: the capped worker must approve the gate"
+    assert_grep 'Send `--action approve` under the cap only when the gate requires only ordinary finding dispositions' "$brief" \
+      "no-mistakes pr=$pr: the cap cannot approve a validation exception"
+    assert_grep 'Follow the active gate help for incomplete coverage, open reviewer questions, and failed Test or CI verdicts' "$brief" \
+      "no-mistakes pr=$pr: the cap must preserve the separate gate rules"
+    assert_grep 'Any validation override requires separate authorization' "$brief" \
+      "no-mistakes pr=$pr: a failing validation verdict cannot be overridden by the cap"
     assert_grep "omit IDs that step already decided" "$brief" \
       "no-mistakes pr=$pr: a fix response must preserve decided IDs"
     # shellcheck disable=SC2016
     assert_grep 'list every remaining undecided ID in `--ignore`, including any fresh ID that repeats a previously flagged bug class' "$brief" \
       "no-mistakes pr=$pr: a fresh same-class ID still needs a disposition"
-    assert_grep "note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups:" "$brief" \
-      "no-mistakes pr=$pr: the capped worker must tell firstmate"
     assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
       "no-mistakes pr=$pr: the cap must leave ask-user escalation intact"
   done
@@ -575,10 +583,12 @@ test_pr_based_dod_requires_merge_risk() {
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
   assert_grep 'gh-axi pr edit <number> --body-file <path>' "$brief" \
     "no-mistakes: the worker must update the pipeline-written GitHub PR body"
-  assert_grep 'glab mr update <number> --description-file <path>' "$brief" \
+  assert_grep "glab mr update <number> --description \"\$(cat \"\$body_file\")\"" "$brief" \
     "no-mistakes: the worker must update the pipeline-written GitLab MR description"
-  assert_grep 'As soon as the pipeline exposes the PR or MR URL after creating or refreshing it' "$brief" \
-    "no-mistakes: the worker must use the URL as soon as the pipeline exposes it"
+  assert_grep 'When the drive call returns at the CI-ready point' "$brief" \
+    "no-mistakes: PR body work must begin at the CI-ready return"
+  assert_grep 'Read the full body fresh at that return' "$brief" \
+    "no-mistakes: the worker must use the body after any CI repair"
   assert_grep 'in one body edit before reporting done' "$brief" \
     "no-mistakes: the body guidance must call for a single edit before done"
   assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
