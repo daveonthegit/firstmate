@@ -7,8 +7,11 @@
 #
 # query incrementally updates the private SQLite FTS5 index at
 #   state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
-#     <absolute-path>:<line>  [<kind>]  <section heading>
+#     <absolute-path>:<line>  [<kind>]
 #         <snippet with matched terms in [brackets]>
+#   The locator line ends with the section heading or task title when available.
+#   It points to the first body match, or to the heading for a heading-only hit.
+#   The ranked snippet can show a different passage in the same chunk.
 #   Beads hits use beads:<id>:<line>, counting from line 1 of the decoded
 #   body returned by `fm-tasks-axi.sh show <id> --full`.
 #   Every word must match in the same indexed chunk (Porter-stemmed, case-insensitive).
@@ -18,10 +21,13 @@
 #   <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
 #   learnings.md, captain.md, captain-shared.md         kinds learnings, captain
 #   memory-archive.md (the stow cold tier)              kind memory-archive
-#   Settled captain resolutions from the active        kind backlog-done
-#     backlog (Markdown or Beads) and retained in-home Markdown archives
+#   Settled captain resolutions from the active         kind backlog-done
+#     backlog (Markdown or Beads) and the retained Markdown Done archive
 #   <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
 #     resolves a configured Obsidian vault
+# Recall reads the configured Markdown Done archive or defaults to
+# data/done-archive.md, including after a Beads migration. The archive must
+# resolve inside the selected home.
 # Only the newest resolution in each task record is eligible. Release resolutions
 # become searchable once the task leaves its captain hold. Other resolutions
 # require a done task. Decision hits display the task title and match only
