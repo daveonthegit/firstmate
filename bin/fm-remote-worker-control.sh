@@ -198,27 +198,10 @@ print_route() { # <id>
   done
 }
 
-# Replace the scaffold's `# Task` section (its heading through the line before
-# the next top-level heading) with `# Task` plus the supplied body.
 replace_task_section() { # <brief> <body-file>
   local brief=$1 body=$2 tmp
   tmp=$(mktemp "$brief.task.XXXXXX") || return 1
-  if ! perl -e '
-    my ($brief, $body_path) = @ARGV;
-    open(my $b, "<", $body_path) or exit 1;
-    local $/; my $body = <$b>; close $b;
-    $body =~ s/\n+\z//;
-    open(my $f, "<", $brief) or exit 1;
-    my @lines = split(/(?<=\n)/, <$f>); close $f;
-    my ($out, $state) = ("", 0);
-    for my $line (@lines) {
-      if ($state == 0 && $line =~ /^# Task\s*$/) { $out .= "# Task\n$body\n\n"; $state = 1; next }
-      if ($state == 1) { next unless $line =~ /^# \S/; $state = 2 }
-      $out .= $line;
-    }
-    exit 2 if $state == 0;
-    print $out;
-  ' "$brief" "$body" > "$tmp"; then
+  if ! fm_brief_heading_parse "$brief" '# Task' replace "$body" > "$tmp"; then
     rm -f -- "$tmp"
     return 1
   fi

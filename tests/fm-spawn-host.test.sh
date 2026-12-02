@@ -149,10 +149,25 @@ new_windows() {
 }
 
 test_successful_placement() {
-  local out rc=0 brief
+  local out rc=0 brief spec
   make_case place
   make_brief t1 --mode local-only --journal --gate 'echo "gate one" | grep -q one'
-  perl -0pi -e 's/Edit README only\./```git status``` prints the current state./' "$PARENT/data/t1/brief.md"
+  IFS= read -r -d '' spec <<'MD' || true
+```git status``` prints the current state.
+
+````markdown
+# Setup
+You are in a disposable git worktree of sample.
+
+# Completion gates
+Before your first `done:` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command.
+```sh
+example-command
+```
+A gate passes only when it exits 0.
+````
+MD
+  FM_TEST_SPEC="$spec" perl -0pi -e 's/Edit README only\./$ENV{FM_TEST_SPEC}/' "$PARENT/data/t1/brief.md"
   mkdir -p "$HOST_HOME/config/brief-gates"
   printf '%s\n' 'host-preset-gate' > "$HOST_HOME/config/brief-gates/sample"
   add_item t1
@@ -187,10 +202,14 @@ test_successful_placement() {
   brief=$(cat "$HOST_HOME/data/t1/brief.md")
   assert_contains "$brief" "Ship the placed sample change." "the primary's captain intent did not reach the host"
   assert_contains "$brief" '```git status``` prints the current state.' "the inline code in the spec did not reach the host"
+  assert_contains "$brief" "$spec" "the closed scaffold example did not reach the host intact"
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
   assert_contains "$brief" 'echo "gate one" | grep -q one' "the brief's completion gate was not forwarded"
+  assert_equals 'echo "gate one" | grep -q one' \
+    "$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$HOST_HOME/data/t1/brief.md")" \
+    "the closed scaffold example was mistaken for a gate"
   assert_no_grep 'gate one' "$CASE/decoded-ssh-argv.log" "the gate traveled in SSH arguments"
   assert_no_grep 'gate one' "$HOST_HOME/data/t1/launch-brief.md" "the gate reached the adapter prompt"
   assert_grep "$HOST_HOME/data/t1/brief.md" "$HOST_HOME/data/t1/launch-brief.md" "the launch prompt did not direct the worker to its gates"

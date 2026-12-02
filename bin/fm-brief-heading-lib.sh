@@ -16,18 +16,19 @@
 # contract supersede a scout's earlier contract while ignoring fenced examples.
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit> [prefix] [stop-heading]
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit|replace> [prefix|replacement-file] [stop-heading]
   local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} stop=${5:-} rc=0
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
-    [ -f "$file" ] || { [ "$mode" != present ]; return; }
+    [ -f "$file" ] || { [ "$mode" != present ] && [ "$mode" != replace ]; return; }
   fi
-  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" -v stop="$stop" '
+  FM_BRIEF_HEADING_ARG="$prefix" awk -v heading="$heading" -v mode="$mode" -v stop="$stop" '
     BEGIN {
+      prefix = ENVIRON["FM_BRIEF_HEADING_ARG"]
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
-      task_body = mode == "body" && heading == "# Task"
+      task_body = (mode == "body" || mode == "replace") && heading == "# Task"
       marked = mode == "omit" || (mode == "body" && prefix != "")
     }
     {
@@ -61,17 +62,16 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       level = 0
       while (substr(scan, level + 1, 1) == "#") level++
       boundary = !was_fenced && level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/
-      if (task_body && grab && was_fenced) {
-        if ((hidden == "# Setup" && line ~ /^You are in a disposable git worktree of /) ||
-            (hidden == "# Continuation" && line ~ /^This task continues task /) ||
-            (hidden == "# Completion gates" && line ~ /^Before your first `done:` line, run every gate below /) ||
-            (hidden == "# Herdr lifecycle declaration - NOT ENABLED" && line ~ /^\*\*HARD SAFETY GATE:\*\* this scaffold/) ||
-            (hidden == "# Herdr isolation - HARD SAFETY CONTRACT" && line ~ /^This brief was explicitly scaffolded with /)) exit 3
-        hidden = line
+      if ((task_body && grab) || (marked && !found)) {
+        if (was_fenced) {
+          if (hidden_heading && line ~ /^Before your first `done:` line, run every gate below /) hidden_gate = 1
+          hidden_heading = line == "# Completion gates"
+        } else {
+          if (hidden_gate && line == "A gate passes only when it exits 0.") exit 3
+          hidden_gate = hidden_heading = 0
+        }
       }
       if (marked) {
-        if (!found && hidden && line == prefix) exit 3
-        hidden = was_fenced && line == heading
         if (pending) {
           pending = 0
           if (line == prefix) {
@@ -96,7 +96,21 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
+        if (mode == "replace") {
+          while ((read_status = (getline replacement_line < prefix)) > 0) {
+            replacement = replacement replacement_line "\n"
+          }
+          if (read_status < 0) exit 2
+          close(prefix)
+          sub(/\n+$/, "", replacement)
+          print line "\n" replacement "\n"
+        }
         grab = 1
+        next
+      }
+      if (mode == "replace") {
+        if (boundary) grab = 0
+        if (!grab) print line
         next
       }
       if (mode == "present" || !grab) next
@@ -122,7 +136,8 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
-      if (task_body && grab && fenced) exit 3
+      if (fenced && ((task_body && grab) || (marked && !found && hidden_gate))) exit 3
+      if (mode == "replace" && !found) exit 1
       if (mode == "omit" && pending) print heading
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker

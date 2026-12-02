@@ -163,9 +163,10 @@ meta_value() {  # <meta> <key>
 }
 
 # Start <id> here (local) or on worker host <host>, as firstmate would have.
-start_task() {  # <id> <ship|scout> <local|mbp|m1>
+start_task() {  # <id> <ship|scout> <local|mbp|m1> [brief flags...]
   local id=$1 kind=$2 where=$3 out
-  if [ "$kind" = ship ]; then make_brief "$id" --mode direct-PR; else make_brief "$id" --scout; fi
+  shift 3
+  if [ "$kind" = ship ]; then make_brief "$id" --mode direct-PR "$@"; else make_brief "$id" --scout "$@"; fi
   tasks-axi add "$id" "moved work" --kind "$kind" --repo sample --file "$PARENT/data/backlog.md" >/dev/null ||
     fail "could not add backlog item $id"
   local -a args=("$id")
@@ -209,9 +210,11 @@ newest_msg() {  # <inbox-dir>
 }
 
 test_local_ship_moves_to_a_host() {
-  local out head new=lh1-c2 msg
+  local out head new=lh1-c2 msg spec gate='git diff --check' actual
   make_case local-to-host
-  start_task lh1 ship local
+  start_task lh1 ship local --gate "$gate"
+  spec=$'Edit widget.txt only.\n\n```markdown\n# Example\nKeep this line inside the fence.\n```'
+  FM_TEST_SPEC="$spec" perl -0pi -e 's/Edit widget\.txt only\./$ENV{FM_TEST_SPEC}/' "$PARENT/data/lh1/brief.md"
 
   out=$(primary "$HANDOFF" lh1 --to mbp --remote fm-rescue --reason "free the laptop")
   expect_code 0 $? "the request to a worker host should succeed"$'\n'"$out"
@@ -239,6 +242,10 @@ test_local_ship_moves_to_a_host() {
   assert_grep 'to=local' "$MBP/data/$new/continuation" "the host's own record does not say the continuation runs there"
   assert_grep 'Continued from: lh1' "$MBP/data/$new/brief.md" "the host's brief does not name the old task"
   assert_grep 'Ship the moved sample change for lh1.' "$MBP/data/$new/brief.md" "the host's brief lost the intent"
+  actual=$(bash -c '. "$1/bin/fm-brief-heading-lib.sh"; fm_brief_task_heading_body "$2" "## Firstmate spec"' _ "$ROOT" "$MBP/data/$new/brief.md") || fail "the host corrupted the carried Task fence"
+  assert_equals "$spec" "$actual" "the host did not preserve the fenced spec"
+  actual=$(bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_brief_gates "$2"' _ "$ROOT" "$MBP/data/$new/brief.md") || fail "the host corrupted the gate section"
+  assert_equals "$gate" "$actual" "the continuation lost its completion gate"
   assert_grep "$MBP/data/$new/handoff.md" "$MBP/data/$new/brief.md" "the host's brief does not point at its own handoff copy"
   assert_grep 'which ran on the supervisor and now continues on worker host mbp' "$MBP/data/$new/handoff.md" \
     "the staged handoff does not say the work moved"
