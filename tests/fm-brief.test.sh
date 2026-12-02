@@ -273,8 +273,8 @@ test_forge_selection_renders_correct_cli() {
   grep -qx "Delivery contract: mode=no-mistakes forge=forgejo" "$brief" \
     || fail "a no-mistakes --forge forgejo brief must mark the delivery contract line"
   # shellcheck disable=SC2016 # Backticks and braces are literal generated brief text.
-  assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
-    "a no-mistakes --forge forgejo DOD must read the draft state back with tea"
+  assert_grep 'Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`' "$brief" \
+    "a no-mistakes --forge forgejo DOD must read the draft state from the URL's host and repository"
   assert_no_grep 'gh-axi pr view' "$brief" \
     "a no-mistakes --forge forgejo DOD must not send the worker to gh-axi for the draft read-back"
   assert_no_grep 'gh-axi pr ready' "$brief" \
@@ -472,11 +472,9 @@ test_pr_based_dod_requires_non_draft() {
       assert_no_grep "isDraft" "$brief" "$mode: a branch-only delivery must not require a non-draft PR"
       continue
     fi
-    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`' "$brief" \
+    assert_grep 'confirm it is not a draft' "$brief" \
       "$mode: done must require reading the PR back from the forge as non-draft"
-    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'mark it ready with `gh-axi pr ready <number>`' "$brief" \
+    assert_grep 'gh-axi pr ready <number>' "$brief" \
       "$mode: a draft must be marked ready before done"
     assert_grep "If you deliberately keep the PR a draft, append \`paused" "$brief" \
       "$mode: a deliberate draft must declare a wait instead of done"
@@ -503,8 +501,13 @@ test_no_mistakes_dod_caps_review_rounds() {
     assert_grep "After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
       "no-mistakes pr=$pr: the 3-round cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'or send `--action approve` when none remain' "$brief" \
+    assert_grep 'or send `--action approve` when no such undecided findings remain' "$brief" \
       "no-mistakes pr=$pr: the capped worker must approve the gate"
+    assert_grep "omit IDs that step already decided" "$brief" \
+      "no-mistakes pr=$pr: a fix response must preserve decided IDs"
+    # shellcheck disable=SC2016
+    assert_grep 'list every remaining undecided ID in `--ignore`, including any fresh ID that repeats a previously flagged bug class' "$brief" \
+      "no-mistakes pr=$pr: a fresh same-class ID still needs a disposition"
     assert_grep "note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups:" "$brief" \
       "no-mistakes pr=$pr: the capped worker must tell firstmate"
     assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
@@ -553,14 +556,19 @@ test_pr_based_dod_requires_merge_risk() {
       # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
       assert_grep 'list them under a `## Follow-ups` heading in the same body' "$brief" \
         "$variant: capped findings must reach the PR body as follow-ups"
+      assert_grep 'Keep public follow-ups free of private or internal-environment details' "$brief" \
+        "$variant: public follow-ups must omit internal details"
     else
       assert_no_grep "Follow-ups" "$brief" "$variant: a path with no review cap has no follow-ups to record"
     fi
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
-  # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-  assert_grep 'replace the PR body with it (`gh-axi pr edit <number> --body-file <path>`)' "$brief" \
-    "no-mistakes: the worker must add missing sections to the pipeline-written PR body"
+  assert_grep 'gh-axi pr edit <number> --body-file <path>' "$brief" \
+    "no-mistakes: the worker must update the pipeline-written GitHub PR body"
+  assert_grep 'glab mr update <number> --description-file <path>' "$brief" \
+    "no-mistakes: the worker must update the pipeline-written GitLab MR description"
+  assert_grep 'wait on the same forge for any checks triggered by those changes to finish successfully' "$brief" \
+    "no-mistakes: the worker must wait on checks triggered by its updates"
   pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
 }
 

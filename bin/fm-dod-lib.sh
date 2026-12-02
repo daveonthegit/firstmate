@@ -552,8 +552,9 @@ EOF
 fm_nm_review_convergence_rule() {
   cat <<'EOF'
 - Review convergence: each `no-mistakes axi respond --action fix` you send on a run is one fix round.
-  Judge every re-review round by the new diff since the previous round: a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised, so omit it to keep that decision rather than fixing it again, and treat a repeat of a bug class already flagged on this run the same way.
-  After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted: send `--action fix` naming only those and list every other finding in `--ignore`, or send `--action approve` when none remain.
+  Judge every re-review round by the new diff since the previous round: a finding an earlier round already decided - fixed, ignored, or kept - is not re-raised.
+  For any fix response, start from the current gate IDs and the same step's recorded dispositions (`no-mistakes axi rounds --step <step>`): omit IDs that step already decided, list each selected undecided ID in `--findings`, and list every remaining undecided ID in `--ignore`, including any fresh ID that repeats a previously flagged bug class.
+  After 3 fix rounds on a run, fix only findings that would lose data, leak access or personal data, or break a requirement the captain's intent already accepted, or send `--action approve` when no such undecided findings remain.
   Record each finding you let through this way as a follow-up for the PR body, where the task opens one, and append `note [at=<epoch>]: review cap reached after 3 fix rounds; follow-ups: {finding id - one short clause each}` to the status file once, when you first apply the cap.
   The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
 EOF
@@ -573,9 +574,42 @@ EOF
   if [ "${1:-}" = follow-ups ]; then
     cat <<'EOF'
 When review convergence let findings through, list them under a `## Follow-ups` heading in the same body.
+Keep public follow-ups free of private or internal-environment details.
 EOF
   fi
   } | sed "s/^/$indent/"
+}
+
+FM_DOD_MERGE_RISK_REPORT='done [at=<epoch>] [key=nm-merge-risk-<run-id>]: PR {url} checks green'
+
+fm_dod_merge_risk_report_required() {  # <task-id>
+  fm_pr_task_id_valid "$1" && grep -Fq -- "$FM_DOD_MERGE_RISK_REPORT" \
+    "${FM_DATA_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-.}}/data}/$1/brief.md" 2>/dev/null
+}
+
+fm_dod_merge_risk_report_matches() {  # <status-line> <url> [run-id]
+  local line=$1 url=$2 run=${3:-} key
+  [ -n "$url" ] && [ "$(status_line_verb "$line")" = done ] \
+    && [ "$(status_line_note "$line")" = "PR $url checks green" ] || return 1
+  key=$(_fm_decision_key "$line") || return 1
+  case "$key" in nm-merge-risk-?*) ;; *) return 1 ;; esac
+  [ -z "$run" ] || [ "$key" = "nm-merge-risk-$run" ]
+}
+
+fm_nm_auto_pr_forge_block() {  # <forge>
+  if [ "$1" = forgejo ]; then
+    cat <<'EOF'
+For a Forgejo `/pulls/<number>` URL, use the `tea` login that matches the URL host and pass `--login <login> --repo <owner>/<repo>` on every call.
+Read the full body and draft state with `tea api --login <login> --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>`.
+Use `tea pulls edit` for that PR to update its description, checking the installed help for the description flag.
+If it is a draft, remove the work-in-progress title prefix using the same PR and login.
+EOF
+    return
+  fi
+  cat <<'EOF'
+- For a GitHub `/pull/<number>` URL, pass `--hostname <host> --repo <owner>/<repo>` to every `gh-axi` call. Read with `gh-axi pr view <number> --full`, edit with `gh-axi pr edit <number> --body-file <path>`, and mark it ready with `gh-axi pr ready <number>` if the view reports a draft.
+- For a GitLab `/-/merge_requests/<number>` URL, pass `-R https://<host>/<project-path>` to every `glab` call, keeping all subgroup segments. Read the description and draft state with `glab mr view <number> -F json`, edit with `glab mr update <number> --description-file <path>`, and mark it ready with `glab mr update <number> --ready` if it is a draft.
+EOF
 }
 
 # How a worker on a forge=gerrit project publishes, shared by both publishing
@@ -640,7 +674,7 @@ EOF
 
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
   local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
-  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check body_read body_edit adapter
+  local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
   fm_forge_valid_for_mode "$forge" "$mode" fm_dod_block || return 1
   fm_base_branch_valid "$base" "$mode" "$forge" fm_dod_block || return 1
   fm_pr_text_valid "$pr" "$mode" "$forge" fm_dod_block || return 1
@@ -659,14 +693,10 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<p
     fi
     contract_consent=" upstream-consent=$consent"
   fi
-  body_read=" (\`gh-axi pr view <number> --full\`)"
-  body_edit=" (\`gh-axi pr edit <number> --body-file <path>\`)"
   draft_check="(\`gh-axi pr view <number>\` must print \`draft: no\`, where <number> is the PR number from your PR URL); if it is a draft, mark it ready with \`gh-axi pr ready <number>\`."
   if [ "$forge" = forgejo ]; then
     contract_forge=' forge=forgejo'
     forge_cli=tea
-    body_read=" with \`tea\`"
-    body_edit=" using \`tea\`"
     draft_check="(\`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>\` must show \`draft\` as false, where <owner>/<repo> and <number> come from your PR URL); Forgejo marks a draft by a work-in-progress title prefix such as \`WIP:\`, so if it is a draft, remove that prefix with \`tea pulls edit <number> --repo <owner>/<repo> --title '<title without the prefix>'\`."
   fi
   if [ -n "$base" ]; then
@@ -803,12 +833,12 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
-A draft cannot be merged, so a done report on one leaves the merge unasked.
+Use the full PR or MR URL reported by this pipeline run to identify the provider, host, repository path, and number before reading or changing anything on the forge.
+$(fm_nm_auto_pr_forge_block "$forge")
 $(fm_pr_merge_risk_paragraph follow-ups)
-The pipeline writes that body, so read it back in full$body_read; when a section it needs is missing, write the complete body to a file of your own under the scratch location rule 2 names with that section added, and replace the PR body with it$body_edit.
-Editing the PR body is not a commit, so it leaves the pushed HEAD the CI-ready check tests unchanged.
-Then append \`done [at=<epoch>]: PR {url} checks green\` and stop. You are finished.
+After the pipeline creates or refreshes the PR, read the full body and add or update those sections for the current head. Preserve the rest of the pipeline-written body, including its attestation and issue links, in the replacement body file under the scratch location rule 2 names.
+Before reporting done, read the PR back to confirm it is not a draft and the current body has the complete sections for this run. If you changed the body or draft state, wait on the same forge for any checks triggered by those changes to finish successfully, even if the pipeline had already reported green for the same commit.
+Once the pipeline and the final PR checks are green, append \`$FM_DOD_MERGE_RISK_REPORT\` using this pipeline's run ID and canonical PR or MR URL, then stop. Do not wait for the pipeline to finish monitoring for merge.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
@@ -1287,6 +1317,11 @@ fm_dod_named_head_reachable_outside_worktree() {  # <worktree> <project> <mode> 
 fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta> [meta-locked]]
   local kind=$1 mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} url sha gerrit captured='' route
   fm_dod_should_gate_ship_done "$kind" "$mode" "$line" || return 0
+  if fm_dod_merge_risk_report_required "$id" \
+    && ! fm_dod_merge_risk_report_matches "$line" "$(fm_dod_ready_note_url "$(status_line_note "$line")")"; then
+    printf '%s\n' 'PR readiness needs the worker report for the final body and checks'
+    return 1
+  fi
   if [ -n "$meta" ]; then
     route=$(fm_task_route "$meta" && printf '%s %s\n' "$FM_TASK_ROUTE" "$FM_TASK_ROUTE_HOST") || route=
     case "$route" in

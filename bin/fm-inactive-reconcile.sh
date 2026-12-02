@@ -445,9 +445,14 @@ pr_for_task() { # <meta> <terminal-line> <status-file>
   value=$(meta_field "$meta" pr)
   if [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-register-scan" ]; then
     if [ -z "$value" ] && [ -n "$terminal" ]; then
-      value=$(printf '%s\n' "$terminal" \
-        | sed -nE 's|^done( \[at=[^]]*\])?: PR (https?://[^[:space:])"]+/pull/[0-9]+)( checks green)?$|\2|p' \
-        | head -1 || true)
+      ready=$(fm_dod_ready_note_url "$(status_line_note "$terminal")") || ready=
+      if fm_dod_merge_risk_report_matches "$terminal" "$ready" && fm_pr_url_parse "$ready"; then
+        value=$FM_PR_URL
+      else
+        value=$(printf '%s\n' "$terminal" \
+          | sed -nE 's|^done( \[at=[^]]*\])?: PR (https?://[^[:space:])"]+/pull/[0-9]+)( checks green)?$|\2|p' \
+          | head -1 || true)
+      fi
     fi
     clean_field "$value"
     return 0

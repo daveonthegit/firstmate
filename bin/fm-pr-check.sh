@@ -287,6 +287,14 @@ if [ "$KIND" = secondmate ]; then
   echo "error: $ID is a secondmate, not a delivery lane - $URL was reported on its status channel but belongs to a task in the mate's own home, which arms its own merge watch" >&2
   exit 1
 fi
+RISK_READY_LINE=
+if fm_dod_merge_risk_report_required "$ID"; then
+  RISK_READY_LINE=$(status_current_line "$STATE/$ID.status" "${KIND:-ship}")
+  if ! fm_dod_merge_risk_report_matches "$RISK_READY_LINE" "$URL"; then
+    echo 'error: PR readiness needs the worker report for the final body and checks' >&2
+    exit 75
+  fi
+fi
 
 # A prior exact merged result may have queued its durable wake immediately
 # before interruption.
@@ -400,6 +408,7 @@ case "$PROVIDER:$MODE" in
   *:no-mistakes|*:) DONE_LINE="done: PR $URL checks green" ;;
   *) DONE_LINE="done: PR $URL" ;;
 esac
+DONE_LINE=${RISK_READY_LINE:-$DONE_LINE}
 FM_DOD_REFRESH_REMOTES=1
 if [ -z "$PR_HEAD" ] || ! fm_dod_forge_head_is_named_head "$MODE"; then
   GATE_RC=0
@@ -668,6 +677,7 @@ fi
 fm_pr_check_ready_line_waits_for_green() {
   local note
   [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ready-after-green" ] || return 1
+  [ -z "$RISK_READY_LINE" ] || return 1
   case "$PROVIDER:$PR_MODE" in
     gerrit:*|*:direct-PR|*:local-only) return 1 ;;
   esac
