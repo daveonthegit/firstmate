@@ -45,19 +45,21 @@ The captain's approval then starts the ordinary path for its kind, with every ga
 ## When the captain answers
 
 Read the persisted proposal before recording the answer and route only the remedy and scope the captain approved.
-Present lesson proposals for an attended decision in chat and keep them out of interactive Bearings cards and keyed settlement.
-Record the captain's actual words with `bin/fm-captain-hold.sh answer`.
-Add `--release` only for approval of a held check or skill task with implementation still owing, then follow ordinary intake and dispatch.
-Use the normal close path for rejection and for a decision-only proposal, routing approved learnings or skill distillation through their existing owners.
+Reserve attended chat for proposals that have different settlement actions, such as when approval releases a held check or skill task for implementation and rejection closes it.
+Those proposals are ineligible for keyed settlement and interactive Bearings cards.
+Record the captain's actual words with `bin/fm-captain-hold.sh answer`, using `--release` for approval before following ordinary intake and dispatch, and the normal close path for rejection.
+For a decision-only proposal, either answer closes the hold, so the normal close path is also available through keyed settlement.
+Read an answer already recorded by keyed settlement and route approved learnings or skill distillation through their existing owners.
 
 ## Before briefing a ship or scout
 
-Put a short list of applicable, already-approved lessons or checks for the same project in the brief's `## Firstmate spec` so the worker can apply them from the start.
-The worker uses only its own journal and the `template` and `check` commands.
+Before filling the brief's `## Firstmate spec`, look up approvals by project and work scope in `data/learnings.md`, `data/captain.md`, and existing backlog decision records, including the configured Done archive when present.
+When the `firstmate-vault` skill applies to an older decision lookup, use its dated decision notes to locate the canonical approval.
+Put a short list of applicable, already-approved lessons or checks in the spec so the worker can apply them from the start.
+The worker records its finishing Lessons block in its own journal and uses the `template` and `check` commands.
 Firstmate can use fleet recall to find evidence when available and carry approved checks into the project's completion gates.
 Use review-convergence findings as lesson evidence when workers record them in completed journals.
 
 ## Off-cadence requests
 
 When the captain asks what keeps going wrong, run `bin/fm-lessons.sh digest` (without `--new`) for the whole history and answer from it, then offer the review pass above for any theme not yet proposed.
-`bin/fm-lessons.sh tags` shows the existing tag vocabulary when judging whether two themes are the same mistake.

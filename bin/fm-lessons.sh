@@ -6,7 +6,6 @@
 #   fm-lessons.sh template
 #   fm-lessons.sh check <journal-file>
 #   fm-lessons.sh digest [--new]
-#   fm-lessons.sh tags
 #   fm-lessons.sh due
 #   fm-lessons.sh mark-reviewed <theme:task:digest>...
 #   fm-lessons.sh --help
@@ -24,7 +23,6 @@
 # digest ranks explicit tags reported by at least two distinct tasks, by task
 # count, then entry count, then tag. --new keeps themes with unseen evidence,
 # marks each unseen source, and prints its theme:task:digest acknowledgement token.
-# tags prints explicit tags by distinct task count, then tag.
 # due prints a line and returns 0 when there is unseen recurring evidence and
 # the last review was at least seven days ago or never happened. Otherwise a
 # successful scan returns 1 silently.
@@ -471,14 +469,6 @@ cmd_digest() {
   fi
 }
 
-cmd_tags() {
-  make_work
-  collect
-  themes
-  awk -F '\t' '{ print $2 "\t" $1 }' "$WORK/themes.tsv" \
-    | sort -t "$(printf '\t')" -k1,1nr -k2,2
-}
-
 cmd_due() {
   local count last now
   last=$(last_review) || fail 3 "cannot read review ledger"
@@ -563,11 +553,10 @@ cmd=$1
 shift
 case "$cmd" in
   -h|--help|help) usage ;;
-  template|tags|due)
+  template|due)
     [ "$#" -eq 0 ] || usage_error "$cmd takes no arguments"
     case "$cmd" in
       template) print_template ;;
-      tags) cmd_tags ;;
       due) cmd_due ;;
     esac ;;
   check)

@@ -356,7 +356,7 @@ new_id_free() {
 }
 
 steer_text() {  # <kind>
-  local kind=$1 branch copy why='' where data
+  local kind=$1 branch copy why='' where data lessons
   [ -z "$REASON" ] || why=" ($REASON)"
   if [ "$TO" = "$SRC" ]; then
     where="a fresh thread on this machine"
@@ -366,12 +366,13 @@ steer_text() {  # <kind>
   # A placed worker writes in its own home on its host.
   data=$DATA
   [ "$SRC" = local ] || data="$(meta_get "$META" remote_home)/data"
+  lessons="Start the notes with a sanitized \`## Lessons\` block in the format from \`bin/fm-lessons.sh template\`. Include each lesson from this attempt and any earlier handoff once, then put the remaining notes under a new heading. Save the notes before removing any transferred Lessons block from your journal."
   if [ "$kind" = scout ]; then
     cat <<EOF
 Firstmate is handing this task off to $where$why. Stop your current step at the next safe point and do only this:
 1. Write what you have so far to \`$data/$ID/report.md\` as an interim report; say at its top that it is interim and what is left.
 2. Pass the completion gate your Definition of done describes for that report exactly as it says, including asking firstmate when a captain call remains.
-3. Write \`$data/$ID/handoff-notes.md\` for the next worker: what is done, what is left, what you tried that failed, and how to verify.
+3. Write \`$data/$ID/handoff-notes.md\` for the next worker: what is done, what is left, what you tried that failed, and how to verify. $lessons
 4. Append \`$PAUSED_VERB [at=<epoch>]: handoff ready\` to your status file, then stop; firstmate takes it from here.
 EOF
     return
@@ -383,7 +384,7 @@ EOF
 Firstmate is handing this task off to $where$why. Stop your current step at the next safe point and do only this:
 1. If a no-mistakes validation run is active for your branch, leave it alone: append \`blocked [at=<epoch>]: handoff refused, validation run active\` and stop.
 2. Commit everything in your copy, untracked files included, to your branch \`$branch\` as one work-in-progress commit; skip this when the copy is already clean.
-3. Write \`$data/$ID/handoff-notes.md\` for the next worker: what is done, what is left, what you tried that failed, and how to verify.
+3. Write \`$data/$ID/handoff-notes.md\` for the next worker: what is done, what is left, what you tried that failed, and how to verify. $lessons
 4. Push your branch: \`git -C $(printf '%q' "$copy") push $REMOTE $branch\`. This one push of your own task branch is authorized for the hand-off; never push the default branch.
 5. Append \`$PAUSED_VERB [at=<epoch>]: handoff ready $branch <the full 40-character commit id of your branch head>\` to your status file, then stop; firstmate takes it from here.
 EOF
@@ -747,7 +748,7 @@ do_cancel() {
   [ -f "$META" ] || die "task $ID was already cleaned up for its continuation; finish the hand-off by re-running it without --cancel"
   new_id=$(request_get new_id)
   rm -f "$REQUEST"
-  "$SCRIPT_DIR/fm-send.sh" "$ID" "Firstmate cancelled the hand-off of this task. Resume your task where you left it." >/dev/null 2>&1 ||
+  "$SCRIPT_DIR/fm-send.sh" "$ID" "Firstmate cancelled the hand-off of this task. Resume your task where you left it and restore any lessons moved to the handoff notes to your journal." >/dev/null 2>&1 ||
     echo "warning: could not tell $ID the hand-off is cancelled; steer it yourself" >&2
   [ ! -e "$(fm_continuation_path "$DATA" "$new_id")" ] || leftovers+=" $(fm_continuation_path "$DATA" "$new_id")"
   [ ! -e "$DATA/$new_id/brief.md" ] || leftovers+=" $DATA/$new_id/brief.md"

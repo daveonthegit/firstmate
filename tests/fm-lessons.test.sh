@@ -170,13 +170,10 @@ test_digest_ranks_separate_canonical_tags() {
   assert_contains "$out" "prevention: pre-push lint hook" "each source has a proposed prevention"
   assert_not_contains "$out" "brief-wording" "one complete task does not make a recurrence"
 
-  out=$(lessons tags)
-  assert_equals "$(printf '3\tlint\n2\tchecks\n2\tci\n2\tstale-test\n1\tbrief-wording')" "$out" \
-    "tags counts distinct completed tasks and skips unusable entries"
   out=$(lessons due)
   assert_equals "due: 4 recurring lesson themes with unreviewed evidence; never reviewed" "$out" \
     "due and digest agree on canonical theme count"
-  pass "digest, tags, and due share the explicit-tag evidence"
+  pass "digest and due share the explicit-tag evidence"
 }
 
 test_only_completed_backlog_outcomes_count() {
@@ -196,7 +193,6 @@ test_only_completed_backlog_outcomes_count() {
 
   out=$(lessons digest --new)
   assert_contains "$out" "0 new recurring themes" "one archived completion plus drafts and a discard is not a recurrence"
-  assert_equals "$(printf '1\tsetup')" "$(lessons tags)" "only the completed archived outcome supplies vocabulary"
   lessons due >/dev/null 2>&1
   expect_code 1 "$?" "draft and discarded journals do not make review due"
 
@@ -230,10 +226,12 @@ test_only_completed_backlog_outcomes_count() {
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-tasks-axi.sh" ready)
   assert_contains "$out" "approved" "an attended approval makes implementation ready for dispatch"
 
-  finish finished --note 'local main'
+  backlog add finished 'Completed task with a disposition note' --kind scout
+  backlog_transition dispatch finished || fail "could not dispatch the completed attempt"
+  backlog_transition close finished --note discarded || fail "could not close the completed attempt"
   out=$(lessons digest --new)
   assert_contains "$out" "archived (new): archived signal" "archived completion remains discoverable"
-  assert_contains "$out" "finished (new): finished signal" "active Done completion joins archived completion"
+  assert_contains "$out" "finished (new): finished signal" "a disposition note alone cannot exclude a completed attempt"
   for id in discarded retained inflight queued missing; do
     assert_not_contains "$out" "$id signal" "ineligible $id evidence remains excluded"
   done
@@ -321,7 +319,7 @@ test_unreadable_ledger_cannot_be_replaced() {
     return
   fi
 
-  for command in digest digest-new tags due mark-reviewed; do
+  for command in digest digest-new due mark-reviewed; do
     case "$command" in
       digest-new) out=$(lessons digest --new 2>&1) ;;
       mark-reviewed) out=$(lessons mark-reviewed "$b_pair" 2>&1) ;;
@@ -398,13 +396,9 @@ test_empty_home_and_usage() {
   assert_contains "$out" "0 recurring themes" "an empty home has no themes"
   lessons due >/dev/null 2>&1
   expect_code 1 "$?" "an empty home is never due"
-  out=$(lessons tags)
-  expect_code 0 "$?" "tags with no data directory"
-  assert_equals "" "$out" "an empty home has no tag vocabulary"
 
   lessons digest --min 2 >/dev/null 2>&1; expect_code 2 "$?" "removed recurrence override"
   lessons due --days 7 >/dev/null 2>&1; expect_code 2 "$?" "removed cadence override"
-  lessons tags --new >/dev/null 2>&1; expect_code 2 "$?" "--new belongs only to digest"
   lessons mark-reviewed >/dev/null 2>&1; expect_code 2 "$?" "review requires explicit pairs"
   lessons mark-reviewed lint:a >/dev/null 2>&1; expect_code 2 "$?" "bare task IDs cannot acknowledge evidence"
   lessons check >/dev/null 2>&1; expect_code 2 "$?" "check without a file"

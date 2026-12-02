@@ -918,7 +918,7 @@ fm_backlog_lesson_outcome() {
   local state=$1 id=$2 marker tmp
   fm_task_id_path_safe "$id" || return 1
   marker="$state/$id.lessons-discarded"
-  if [ "${3:-}" != --lessons-discarded ] && { [ "${3:-}" != --note ] || [ "${4:-}" != discarded ]; }; then
+  if [ "${3:-}" != --lessons-discarded ]; then
     [ -e "$marker" ] || [ -L "$marker" ] || return 0
     fm_backlog_record_remove "$marker" "discarded lesson outcome" "$state"
     return $?
@@ -936,7 +936,7 @@ fm_backlog_lesson_outcome() {
 fm_backlog_close_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
-  fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
+  fm_backlog_lesson_outcome "$state" "$id" "${1:-}" || return 1
   if [ "${1:-}" = --lessons-discarded ]; then shift; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_done "$data" "$id" "$@" || return 1
@@ -948,7 +948,7 @@ fm_backlog_close_transition() {
 fm_backlog_retain_transition() {
   local meta=$1 marker=$2 data=$3 id=$4 state=$5
   shift 5
-  fm_backlog_lesson_outcome "$state" "$id" "$@" || return 1
+  fm_backlog_lesson_outcome "$state" "$id" "${1:-}" || return 1
   if [ "${1:-}" = --lessons-discarded ]; then shift; fi
   [ -z "$meta" ] || fm_backlog_record_remove "$meta" "task record" "$state" || return 1
   fm_backlog_retain "$data" "$id" "$@" || return 1

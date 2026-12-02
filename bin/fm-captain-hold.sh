@@ -1258,8 +1258,7 @@ apply_pending_retained_artifact() {  # <task-id>
   [ "$FM_BACKLOG_CLOSE_VALIDATED_MODE" = retain ] || return 0
   args=("${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]+"${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}"}")
   fm_backlog_lesson_outcome "$STATE" "$id" \
-    ${FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG:+"$FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG"} \
-    "${args[@]+"${args[@]}"}" \
+    "$FM_BACKLOG_CLOSE_VALIDATED_LESSONS_FLAG" \
     || { report_retained_artifact_failure "$id" "$marker"; return 1; }
   case "${args[0]-}" in
     --pr|--report)
