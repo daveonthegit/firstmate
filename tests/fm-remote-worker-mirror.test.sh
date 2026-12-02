@@ -130,11 +130,14 @@ pass "a done line arrives with the task's report and journal fetched first"
 
 printf 'done [at=1793860003]: PR https://example.invalid/pull/1 checks green\n' >> "$HOST/state/t1.status"
 capture || fail "the third status read failed: $(cat "$TMP_ROOT/source.err")"
+printf 'Sources used: Terrain (data/plan/map.md)\n' > "$HOST/data/t1/sources-used.md"
 out=$(primary "$ADAPTER" ingest mbp "$RESULT") || fail "handle of a ship done without a journal failed: $out"
 assert_contains "$(cat "$PARENT/state/t1.status")" "checks green" "the ship done line was not mirrored"
 assert_absent "$PARENT/data/t1/journal.md" "a missing journal produced a local file"
 assert_not_contains "$(cat "$PARENT/state/t1.status")" "note:" "a missing ship journal produced a note"
-pass "a ship done line without a journal mirrors quietly"
+assert_equals 'Sources used: Terrain (data/plan/map.md)' "$(cat "$PARENT/data/t1/sources-used.md")" \
+  "ship reliance evidence did not reach the primary"
+pass "a ship done line arrives with its reliance declaration and no missing-journal note"
 
 # The process-event runner itself captures, autohandles, and acknowledges.
 printf 'working [at=1793860010]: runner line\n' >> "$HOST/state/s1.status"

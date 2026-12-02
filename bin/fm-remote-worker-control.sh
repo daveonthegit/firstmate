@@ -11,7 +11,7 @@
 #   fm-remote-worker-control.sh control <task-id> {interrupt|exit}
 #   fm-remote-worker-control.sh answer <task-id> [<request-id> <answers-json>]
 #   fm-remote-worker-control.sh capture <task-id> [lines]
-#   fm-remote-worker-control.sh file <task-id> {report|journal|brief|handoff-notes}
+#   fm-remote-worker-control.sh file <task-id> {report|journal|sources-used|brief|handoff-notes}
 #   fm-remote-worker-control.sh teardown <task-id> [--force]
 #   fm-remote-worker-control.sh named-head <task-id> <done-line>
 #   fm-remote-worker-control.sh admit <task-id> <project>
@@ -41,7 +41,8 @@
 # path a worker is told (status file, steering inbox, report, journal) is this
 # home's, then replaces the scaffold's `# Task` section with the primary's
 # `# Task` body read from stdin. The initiating home also carries its current
-# project standing section. Other scaffold-shaping facts are flags:
+# project standing section when present. Task-only input carries an empty set.
+# Other scaffold-shaping facts are flags:
 #   --scout                      scout instead of ship
 #   --mode <m> --yolo <on|off>   ship delivery contract (both required on a ship)
 #   --branch-prefix <p>          ship branch prefix
@@ -268,10 +269,9 @@ cmd_spawn() {
     esac
   done
   validate_home
-  proj_dir="$TARGET_HOME/projects/$project"
-  if [ ! -d "$proj_dir" ] || [ -L "$proj_dir" ] || ! git -C "$proj_dir" rev-parse --git-dir >/dev/null 2>&1; then
-    die "project $project is not cloned on this worker host at $proj_dir"
-  fi
+  proj_dir=$(fm_standing_registered_checkout "$TARGET_HOME/projects" "$project") \
+    || die "project $project is not cloned on this worker host at $TARGET_HOME/projects/$project"
+  [ "$proj_dir" = "${TARGET_HOME%/}/projects/$project" ] || die "worker host project path is not canonical: $proj_dir"
   case " ${brief_args[*]} " in
     *' --upstream-consent '*) brief_args+=(--project "$proj_dir") ;;
   esac
@@ -320,11 +320,15 @@ cmd_spawn() {
   body=$(mktemp "${TMPDIR:-/tmp}/fm-remote-worker-task.XXXXXX") || die "cannot stage the task body"
   # shellcheck disable=SC2064 # both paths are fixed for this invocation.
   trap "rm -f -- '$body' '$body.standing'; fm_lock_release '$lock' >/dev/null 2>&1 || true" EXIT
+  standing_file="$body.standing"
+  standing_section=
   if [ "$standing_stdin" -eq 1 ]; then
     IFS= read -r -d '' standing_section || die "the primary sent an incomplete standing section for $id"
-    standing_file="$body.standing"
-    (umask 077; printf '%s' "$standing_section" > "$standing_file")
+    if [ -n "$standing_section" ] && ! fm_standing_section_digest "$project" <<< "$standing_section" >/dev/null; then
+      die "the primary sent standing knowledge for a different project than $project"
+    fi
   fi
+  (umask 077; printf '%s' "$standing_section" > "$standing_file")
   cat > "$body"
   [ -n "$(tr -d '[:space:]' < "$body")" ] || die "the primary sent an empty # Task body for $id"
   if [ -n "$cont_from" ]; then
@@ -355,7 +359,7 @@ cmd_spawn() {
     spawn_abandon
     die "the rendered brief for $id has no # Task section to fill"
   fi
-  if out=$(FM_PLACED_STANDING_FILE="$standing_file" FM_SPAWN_AUTO_PLACEMENT=$auto_placement "$SCRIPT_DIR/fm-spawn.sh" "$id" "$proj_dir" "${spawn_args[@]}" 2>&1); then
+  if out=$(FM_PROJECTS_OVERRIDE="$TARGET_HOME/projects" FM_PLACED_STANDING_FILE="$standing_file" FM_SPAWN_AUTO_PLACEMENT=$auto_placement "$SCRIPT_DIR/fm-spawn.sh" "$id" "$proj_dir" "${spawn_args[@]}" 2>&1); then
     rc=0
   else
     rc=$?
@@ -434,8 +438,8 @@ cmd_capture() {
 cmd_file() {
   local id=$1 which=$2
   case "$which" in
-    report|journal|brief|handoff-notes) ;;
-    *) die "remote worker file must be report, journal, brief, or handoff-notes, not: $which" ;;
+    report|journal|sources-used|brief|handoff-notes) ;;
+    *) die "remote worker file must be report, journal, sources-used, brief, or handoff-notes, not: $which" ;;
   esac
   require_claim "$id"
   "$SCRIPT_DIR/fm-remote-file.sh" get "data/$id/$which.md"

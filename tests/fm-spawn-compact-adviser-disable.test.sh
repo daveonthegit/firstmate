@@ -300,7 +300,7 @@ case "${1:-}" in
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit) printf 'zsh' > "$D/command" ;;
-        *'encode launch-brief'*) printf 'codex' > "$D/command" ;;
+        *'encode launch-brief'*|*'Firstmate operational input waiting: read'*) printf 'codex' > "$D/command" ;;
       esac
     else
       printf '%s\n' "$payload" >> "$D/keys"
@@ -329,12 +329,12 @@ SH
 }
 
 test_relaunch_rebuilds_the_switch() {
-  local setting dir home proj wt id out status seen launch preamble
+  local setting dir home proj wt id out status seen launch preamble record
   for setting in absent enabled; do
     id="relaunch-$setting-a1"
     dir="$TMP_ROOT/relaunch-$setting"
     home="$dir/home"
-    proj="$dir/proj"
+    proj="$home/projects/proj"
     wt="$dir/wt"
     mkdir -p "$home/state" "$home/data" "$home/config" "$home/projects" "$dir/fake"
     touch "$home/state/.last-watcher-beat"
@@ -350,6 +350,7 @@ test_relaunch_rebuilds_the_switch() {
     if [ "$setting" = enabled ]; then
       FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule proj --name 'Current rule' --quote 'current project direction' >/dev/null \
         || fail "could not record the current direction"
+      awk 'BEGIN { for (i = 0; i < 10000; i++) print "Full ledger line." }' >> "$home/data/projects/proj/standing.md"
     fi
     : > "$dir/fake/literal"
     : > "$dir/fake/keys"
@@ -381,6 +382,9 @@ test_relaunch_rebuilds_the_switch() {
     assert_no_grep 'earlier project direction' "$home/data/$id/launch-brief.md" "relaunch repeated a withdrawn direction"
     if [ "$setting" = enabled ]; then
       assert_grep 'current project direction' "$home/data/$id/launch-brief.md" "relaunch did not deliver the current direction"
+      for record in "$home/state/operational-inbox/"*.msg; do
+        assert_equals 10000 "$(grep -cFx 'Full ledger line.' "$record")" "the launch record truncated the ledger"
+      done
     else
       assert_grep 'There are no standing entries for this project now.' "$home/data/$id/launch-brief.md" \
         "relaunch did not replace the withdrawn set"

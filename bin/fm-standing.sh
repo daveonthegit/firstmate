@@ -7,7 +7,7 @@
 #   fm-standing.sh approve <project> --name <title> --quote <captain words> --source <path> [--source <path>]...
 #   fm-standing.sh rule <project> --name <title> --quote <captain words> [--source <path>]...
 #   fm-standing.sh wired <project> --name <title> --status <status>
-#   fm-standing.sh render <project> [--kind ship|scout]
+#   fm-standing.sh render <project> [--kind ship|scout] [--placed]
 #   fm-standing.sh resend <project> [--force] [<task-id>...]
 #
 # <project> is the project's registered clone directory name.
@@ -43,6 +43,11 @@ RULES_HEADING='## Standing rules'
 
 # shellcheck source=bin/fm-standing-lib.sh
 . "$SCRIPT_DIR/fm-standing-lib.sh"
+
+# shellcheck source=bin/fm-task-route-lib.sh
+. "$SCRIPT_DIR/fm-task-route-lib.sh"
+# shellcheck source=bin/fm-worker-host-lib.sh
+. "$SCRIPT_DIR/fm-worker-host-lib.sh"
 
 usage() {
   awk '
@@ -165,12 +170,16 @@ flagged_body() {
 }
 
 cmd_render() (
-  local project=${1:-} kind='' file snapshot body_file digest reason t list='' declaration project_hex
+  local project=${1:-} kind='' guidance=$FM_STANDING_LOCAL_SOURCES file snapshot body_file digest reason t list='' declaration project_hex
   shift || true
-  if [ "$#" -ne 0 ]; then
-    [ "$#" -eq 2 ] && [ "$1" = --kind ] || die "render expects --kind ship or scout"
-    kind=$2
-  fi
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --kind) [ "$#" -ge 2 ] || die "render --kind requires ship or scout"; kind=$2; shift ;;
+      --placed) guidance=$FM_STANDING_PLACED_SOURCES ;;
+      *) die "unknown render argument '$1'" ;;
+    esac
+    shift
+  done
   case "$kind" in
     ship) declaration='Write it to `sources-used.md` beside this task’s `brief.md` in your Firstmate home.' ;;
     scout) declaration='End your scout report with it.' ;;
@@ -188,15 +197,14 @@ cmd_render() (
   reason=$(validate_file "$snapshot") || die "${reason/$snapshot/$file}"
   flagged_body "$snapshot" > "$body_file" || return 1
   digest=$(sha256_stdin < "$body_file") || return 1
-  project_hex=$(printf '%s' "$project" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+  project_hex=$(fm_standing_project_hex "$project") || return 1
   printf '%s\n' \
     "$FM_STANDING_HEADING" \
     "<!-- fm-standing digest=sha256:$digest project=$project_hex -->" \
     "These are the captain's standing directions for $project, recorded in firstmate's home from the captain's own words and delivered whole to every worker on this project." \
     "This section replaces any earlier copy of the project standing knowledge." \
     "Follow these directions unless the captain gives a newer explicit instruction that overrides them within its scope." \
-    "Work from each entry's cited source files themselves, never from a summary of them." \
-    "An entry marked **needs rechecking** cites a missing, unreadable, changed, or undigested source. Check the current source and report the difference before relying on it." \
+    "$guidance" \
     "Never edit the standing file yourself; report anything wrong or missing in it to firstmate." \
     "Before your first \`done:\` line, record one \`Sources used:\` line naming the standing entries (by title) and the source files you relied on, or \`Sources used: none\`. $declaration"
   if [ "${#FLAGGED[@]}" -gt 0 ]; then
@@ -215,11 +223,21 @@ one_line() {
   printf '%s' "$1" | tr '\n\r' '  '
 }
 
+lock_ledger() {
+  # shellcheck source=bin/fm-wake-lib.sh
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  local directory=${1%/*}
+  mkdir -p -- "$directory" || return 1
+  STANDING_LOCK="$directory/.standing.lock"
+  fm_lock_acquire_wait "$STANDING_LOCK" --refuse-unreapable || return 1
+  trap 'fm_lock_release "$STANDING_LOCK"' EXIT
+}
+
 write_entry() {  # <project> <section-heading> <title> <entry-text>
   local project=$1 heading=$2 name=$3 entry=$4 file dir tmp input=/dev/null reason rc=0
   file=$(standing_file "$project")
   dir=$(dirname "$file")
-  mkdir -p "$dir"
+  lock_ledger "$file" || die "could not lock $file"
   tmp=$(mktemp "$dir/.standing.XXXXXX")
   [ ! -e "$file" ] || input=$file
   HEADING="$heading" NAME="### $name" ENTRY="$entry" APPROVALS="$APPROVALS_HEADING" RULES="$RULES_HEADING" awk "$FM_BRIEF_AWK_SCAN"'
@@ -260,16 +278,6 @@ write_entry() {  # <project> <section-heading> <title> <entry-text>
   mv -f -- "$tmp" "$file"
 }
 
-report_live() {
-  local project=$1 stale section digest
-  section=$(cmd_render "$project") || return 1
-  digest=$(fm_standing_section_digest <<< "$section") || return 1
-  stale=$(stale_tasks "$project" "${digest:-empty}" | paste -sd ' ' -)
-  if [ -n "$stale" ]; then
-    printf 'live tasks holding an older copy: %s - run: bin/fm-standing.sh resend %q\n' "$stale" "$project"
-  fi
-}
-
 cmd_add() {  # <approve|rule> <project> args...
   local kind=$1 project=${2:-} name='' quote='' entry src abs digest sources=()
   shift 2 || die "$kind requires a project"
@@ -301,7 +309,6 @@ cmd_add() {  # <approve|rule> <project> args...
     write_entry "$project" "$RULES_HEADING" "$name" "$entry"
   fi
   echo "recorded: $name in $(standing_file "$project")"
-  report_live "$project"
 }
 
 cmd_wired() {
@@ -319,6 +326,7 @@ cmd_wired() {
   done
   [ -n "$name" ] && [ -n "${status//[[:space:]]/}" ] || die "wired requires --name <title> and --status <status>"
   file=$(standing_file "$project")
+  lock_ledger "$file" || die "could not lock $file"
   [ -f "$file" ] || die "no approval titled '$name' in $file"
   tmp=$(mktemp "$(dirname "$file")/.standing.XXXXXX")
   if ! NAME="### $name" STATUS="- wired: $status" APPROVALS="$APPROVALS_HEADING" awk "$FM_BRIEF_AWK_SCAN"'
@@ -352,25 +360,13 @@ cmd_wired() {
   fi
   mv "$tmp" "$file"
   echo "wired: $name -> $status"
-  report_live "$project"
 }
 
 recipient() { # <project> <task-id>
   local meta="$STATE/$2.meta"
   case "$2" in '' | [-.]* | *[!A-Za-z0-9._-]*) return 1 ;; esac
   [ -f "$meta" ] && [ ! -L "$meta" ] || return 1
-  PROJECT="$1" awk '
-    /^kind=/ { kind = substr($0, 6) }
-    /^project=/ { project = substr($0, 9) }
-    /^remote_project=/ { remote = substr($0, 16) }
-    /^spawn_gen=/ { generation = substr($0, 11) }
-    END {
-      if (remote != "") project = remote
-      sub(/^.*\//, "", project)
-      if ((kind != "ship" && kind != "scout") || project != ENVIRON["PROJECT"]) exit 1
-      print generation
-    }
-  ' "$meta"
+  fm_standing_recipient "$DATA" "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" "$1" "$meta"
 }
 
 delivered_digest() {
@@ -379,22 +375,8 @@ delivered_digest() {
   fi
 }
 
-stale_tasks() {
-  local project=$1 digest=$2 meta id delivered
-  for meta in "$STATE"/*.meta; do
-    id=${meta##*/}
-    id=${id%.meta}
-    recipient "$project" "$id" >/dev/null || continue
-    delivered=$(delivered_digest "$id")
-    if [ "$delivered" != "$digest" ] && { [ "$digest" != empty ] || [ -n "$delivered" ]; }; then
-      printf '%s\n' "$id"
-    fi
-  done
-  return 0
-}
-
 cmd_resend() {
-  local project=${1:-} force=0 ids=() meta id section digest='' delivered generation failed=0
+  local project=${1:-} force=0 ids=() meta id section payload digest='' delivered generation failed=0
   shift || die "resend requires a project"
   fm_standing_project_valid "$project" || die "'$project' is not a project registry name"
   while [ "$#" -gt 0 ]; do
@@ -413,19 +395,15 @@ cmd_resend() {
     done
   fi
   for id in "${ids[@]+"${ids[@]}"}"; do
-    if ! generation=$(recipient "$project" "$id"); then
+    if ! recipient "$project" "$id"; then
       echo "failed $id (not a ship or scout on $project)"
       failed=1
       continue
     fi
     if [ -z "$digest" ]; then
       section=$(cmd_render "$project") || return 1
-      if [ -n "$section" ]; then
-        digest=$(fm_standing_section_digest <<< "$section") || return 1
-      else
-        digest=empty
-        section=$FM_STANDING_EMPTY_SECTION
-      fi
+      [ -n "$section" ] || section=$(fm_standing_empty_section "$project")
+      digest=$(fm_standing_section_digest "$project" <<< "$section") || return 1
     fi
     delivered=$(delivered_digest "$id")
     if { [ "$digest" = empty ] && [ -z "$delivered" ]; } ||
@@ -433,14 +411,18 @@ cmd_resend() {
       [ "$digest" = empty ] && [ -z "$delivered" ] || echo "current $id"
       continue
     fi
-    if FM_HOME="$FM_HOME" FM_SEND_EXPECTED_SPAWN_GEN="$generation" "$SCRIPT_DIR/fm-send.sh" "$id" --stdin >/dev/null <<EOF_SEND
+    generation=$(fm_task_route_key "$STATE/$id.meta" spawn_gen)
+    payload=$section
+    if [ -n "$(fm_task_route_key "$STATE/$id.meta" remote_worker_host)" ]; then
+      payload=${section/"$FM_STANDING_LOCAL_SOURCES"/$FM_STANDING_PLACED_SOURCES}
+    fi
+    if FM_HOME="$FM_HOME" FM_SEND_EXPECTED_SPAWN_GEN="$generation" FM_SEND_STANDING_PROJECT="$project" \
+      "$SCRIPT_DIR/fm-send.sh" "$id" --stdin >/dev/null <<EOF_SEND
 Firstmate re-sent the project standing knowledge for $project. It replaces the project standing section of your brief. Follow this copy from now on.
 
-$section
+$payload
 EOF_SEND
     then
-      mkdir -p "$DATA/$id"
-      fm_standing_receipt "$DATA/$id" "$digest"
       echo "sent $id"
     else
       echo "failed $id"

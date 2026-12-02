@@ -18,6 +18,7 @@ new_home() {
   mkdir -p "$home/data/plan" "$home/assets/kit" "$home/state" "$home/config"
   printf 'Islands are Blender meshes; no built-in terrain.\n' > "$home/data/plan/map.md"
   printf 'tile-a\n' > "$home/assets/kit/a.txt"
+  git init --quiet "$home/projects/game" || return 1
   printf '%s\n' "$home"
 }
 
@@ -87,6 +88,10 @@ test_briefs_embed_the_file_whole() {
 
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" embed-other other-proj --mode no-mistakes >/dev/null || fail "scaffold for another project failed"
   assert_no_grep 'Project standing knowledge' "$home/data/embed-other/brief.md" "another project's brief took this project's standing knowledge"
+  git init --quiet "$home/outside/game" || fail "could not create the same-named checkout"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" embed-external game --mode local-only --project "$home/outside/game" >/dev/null \
+    || fail "scaffold for an external checkout failed"
+  assert_no_grep 'Project standing knowledge' "$home/data/embed-external/brief.md" "a same-named external checkout received standing knowledge"
   FM_HOME="$home" FM_SECONDMATE_CHARTER='Supervise.' "$ROOT/bin/fm-brief.sh" embed-mate --secondmate game >/dev/null \
     || fail "secondmate scaffold failed"
   assert_no_grep 'Project standing knowledge' "$home/data/embed-mate/brief.md" "a secondmate charter embedded standing knowledge"
@@ -176,12 +181,17 @@ test_resend_scope_and_withdrawal() {
   fm_fake_exit0 "$tools" tmux
   FM_HOME="$home" "$STANDING" rule "$project" --name 'No terrain' --quote 'use the map kit' >/dev/null \
     || fail "recording rejected the registry name"
+  git init --quiet "$home/projects/$project" || fail "could not register the fixture checkout"
+  git init --quiet "$home/elsewhere/$project" || fail "could not create the same-named external checkout"
+  fm_write_meta "$home/state/external-ship.meta" kind=ship harness=claude window=sess:fm-external-ship \
+    "project=$home/elsewhere/$project"
   fm_write_meta "$home/state/live-ship.meta" kind=ship harness=claude window=sess:fm-live-ship \
     "project=$home/projects/$project"
   fm_write_meta "$home/state/other-ship.meta" kind=ship harness=claude window=sess:fm-other-ship project=/projects/other
   fm_write_secondmate_meta "$home/state/game-mate.meta" "$home/projects/$project"
-  out=$(PATH="$tools:$PATH" FM_HOME="$home" "$STANDING" resend "$project" --force other-ship game-mate 2>&1); rc=$?
+  out=$(PATH="$tools:$PATH" FM_HOME="$home" "$STANDING" resend "$project" --force other-ship game-mate external-ship 2>&1); rc=$?
   expect_code 1 "$rc" "forced resend accepted a worker outside the project or role"
+  assert_absent "$home/state/external-ship.inbox" "a same-named external checkout was sent the ledger"
   assert_absent "$home/state/other-ship.inbox" "a foreign worker was sent the ledger"
   assert_absent "$home/state/game-mate.inbox" "a secondmate was sent the ledger"
 
@@ -203,10 +213,35 @@ test_resend_scope_and_withdrawal() {
   pass "fm-standing: resend scopes its recipients and delivers withdrawal"
 }
 
+test_parallel_writes_preserve_ledger_updates() {
+  local home file i pid pids=()
+  home=$(new_home parallel)
+  record_sample "$home"
+  file="$home/data/projects/game/standing.md"
+  FM_HOME="$home" "$STANDING" wired game --name 'Map kit' --status 'in game' >/dev/null &
+  pids+=("$!")
+  for i in 1 2 3 4; do
+    FM_HOME="$home" "$STANDING" rule game --name "Rule $i" --quote "Direction $i" >/dev/null &
+    pids+=("$!")
+    FM_HOME="$home" "$STANDING" approve game --name "Asset $i" --quote "Approval $i" --source data/plan/map.md >/dev/null &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || fail "a concurrent ledger update failed"
+  done
+  assert_grep '- wired: in game' "$file" "a concurrent writer lost the status update"
+  for i in 1 2 3 4; do
+    assert_grep "### Rule $i" "$file" "a concurrent writer lost rule $i"
+    assert_grep "### Asset $i" "$file" "a concurrent writer lost approval $i"
+  done
+  pass "parallel approvals, rules, and wiring preserve every successful ledger update"
+}
+
 fm_test_run \
   test_entries_are_written_from_captain_words \
   test_briefs_embed_the_file_whole \
   test_large_ledgers_and_fenced_examples \
   test_changed_source_needs_rechecking \
   test_partial_directory_enumeration_fails_closed \
-  test_resend_scope_and_withdrawal
+  test_resend_scope_and_withdrawal \
+  test_parallel_writes_preserve_ledger_updates

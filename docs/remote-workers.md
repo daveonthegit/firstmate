@@ -28,7 +28,7 @@ The worker host runs a headless Firstmate home with its own project clones, work
 A host at capacity defers the placement exactly as a local spawn defers, and the backlog item stays queued.
 The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the forwarded flags, local checks, recorded keys, and placement recovery, including a re-run after a failed mirror arm.
 
-The initiating home sends the `# Task` body and current project standing section in the same remote job input. The remote job rejects input above its transport limit without launching the worker.
+The initiating home sends the `# Task` body and any current project standing section in the same remote job input. Task-only input carries an empty standing set. Cited source files stay in the initiating home. The remote job rejects input above its transport limit without launching the worker.
 For a continuation, the [`fm-spawn.sh` header](../bin/fm-spawn.sh) also owns the carried documents and preservation metadata sent to the host.
 The host re-renders the rest of the brief itself, so every path a worker is told - its status file, steering inbox, report, and journal - is a path in the host's home.
 The primary forwards the facts that shape the scaffold as explicit flags; the [controller header](../bin/fm-remote-worker-control.sh) owns that flag set and the route block it prints.
@@ -64,7 +64,7 @@ An SSH exit 255 leaves the remote outcome unknown; the linked command headers ow
 
 A placed worker appends status lines to its own status file in the host's home, and the primary mirrors them into its own status file for that task, so the watcher, the open-decision fold, and the PR gates read one stream exactly as for a local worker.
 The primary keeps one listener per host, not one per task, because the remote job worker serves one lane per home; that listener's host read, [`bin/fm-remote-worker-events.sh`](../bin/fm-remote-worker-events.sh), is preemptible, so a steer, state read, or cleanup for the same host never waits behind it.
-The [adapter header](../bin/fm-procevent-remote-worker.sh) owns membership, cursors, document fetch before completion (including missing-document and transport-failure handling), and recovery from broken log continuity.
+The primary fetches a placed ship’s `sources-used.md` through the task’s existing document channel before mirroring completion and before teardown. The [adapter header](../bin/fm-procevent-remote-worker.sh) owns membership, cursors, document fetch before completion (including missing-document and transport-failure handling), and recovery from broken log continuity.
 
 ## Register a worker host
 

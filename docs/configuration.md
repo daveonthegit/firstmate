@@ -1393,9 +1393,9 @@ The optional local, gitignored `data/projects/<project>/standing.md` holds the c
 Every entry quotes the captain's own words.
 This is a captain-private firstmate-home surface, not project memory: a project's committed `AGENTS.md` stays human-extended only.
 
-Every ship and scout receives the complete current set in its own `# Project standing knowledge` section, separate from the task and the captain’s intent. The initiating home refreshes the set at launch and relaunch, including launches on worker hosts. Only a newer explicit captain instruction can override a standing direction.
+Every ship and scout receives the complete current set in its own `# Project standing knowledge` section, separate from the task and the captain’s intent. The initiating home refreshes the set at launch and relaunch for the registered checkout. A same-named checkout elsewhere does not receive the set. Only a newer explicit captain instruction can override a standing direction.
 A file that would break the brief’s structure stops briefing.
-A cited source that changed, vanished, or became unreadable is flagged for rechecking. The worker declares the standing entries and source files it relied on in a `Sources used:` line.
+A cited source that changed, vanished, or became unreadable is flagged for rechecking. The worker declares the standing entries and source files it relied on in a `Sources used:` line. For placed workers, the initiating home supplies the authoritative directions and owns source access and digest rechecks.
 
 Firstmate records entries through `bin/fm-standing.sh`:
 

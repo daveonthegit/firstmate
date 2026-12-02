@@ -144,6 +144,8 @@ new_windows() {
 test_successful_placement() {
   local out rc=0 brief
   make_case place
+  fm_git_init_commit "$PARENT/projects/sample"
+  fm_git_init_commit "$PARENT/elsewhere/sample"
   primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Scaffold rule' --quote 'scaffold-era direction' >/dev/null \
     || fail "could not record the scaffold-era direction"
   make_brief t1 --mode local-only --journal
@@ -151,6 +153,11 @@ test_successful_placement() {
   primary "$ROOT/bin/fm-standing.sh" rule sample --name 'Launch rule' --quote 'current launch direction' >/dev/null \
     || fail "could not record the launch-time direction"
   add_item t1
+  if out=$(primary "$SPAWN" t1 "$PARENT/elsewhere/sample" --host mbp \
+    --mode local-only --yolo off --harness claude 2>&1); then
+    fail "placement accepted a same-named checkout outside the registered project"
+  fi
+  assert_contains "$out" 'outside the registered clone' "placement did not reject the foreign project path"
   out=$(primary "$SPAWN" t1 "$PARENT/projects/sample" --host mbp --mode local-only --yolo off \
     --harness claude 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "placement failed (rc=$rc): $out"
@@ -184,6 +191,7 @@ test_successful_placement() {
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
   assert_contains "$brief" "$HOST_HOME/data/t1/journal.md" "the work-journal section was not forwarded"
+  assert_grep 'The cited paths belong to the initiating Firstmate home.' "$HOST_HOME/data/t1/launch-brief.md" "placed launch directed workers to host-local sources"
   assert_grep 'current launch direction' "$HOST_HOME/data/t1/launch-brief.md" "the current set did not reach the worker"
   assert_no_grep 'scaffold-era direction' "$HOST_HOME/data/t1/launch-brief.md" "an obsolete set reached the worker"
   assert_present "$PARENT/data/t1/standing.delivered" "the primary did not record the delivered set"

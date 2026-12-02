@@ -2,6 +2,8 @@
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring a constant doorbell through its backend endpoint, best-effort.
 # Usage: fm-send.sh <target> [--resolve-key <key>]... [--fire-and-forget <delivery-id>] {<text...>|--stdin}
+#   FM_SEND_STANDING_PROJECT binds a standing section on stdin to an exact
+#   ship or scout task and records its digest after durable enqueue.
 #   <target> may be an exact task id, a legacy fm-<id> task label resolved
 #   through this home's state/<id>.meta, or an explicit well-formed backend
 #   target. fm-send refuses unresolved guesses rather than falling back to a
@@ -631,6 +633,32 @@ if [ "$#" -eq 1 ] && [ "$1" = --stdin ]; then
   set -- "$stdin_message"
 fi
 
+STANDING_DIGEST=
+if [ -n "${FM_SEND_STANDING_PROJECT:-}" ]; then
+  # shellcheck source=bin/fm-standing-lib.sh
+  . "$SCRIPT_DIR/fm-standing-lib.sh"
+  # shellcheck source=bin/fm-worker-host-lib.sh
+  . "$SCRIPT_DIR/fm-worker-host-lib.sh"
+  if [ "$TARGET_META" != "$STATE/$RAW_TARGET.meta" ] || [ "$STDIN_MESSAGE" -ne 1 ] ||
+    ! STANDING_DIGEST=$(fm_standing_section_digest "$FM_SEND_STANDING_PROJECT" <<< "$stdin_message"); then
+    echo "error: standing delivery requires an exact task ID and a matching project section on stdin" >&2
+    exit 1
+  fi
+fi
+
+fm_send_standing_recipient() {
+  [ -z "$STANDING_DIGEST" ] || fm_standing_recipient "${FM_DATA_OVERRIDE:-$FM_HOME/data}" \
+    "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" "$FM_SEND_STANDING_PROJECT" "$TARGET_META"
+}
+
+fm_send_standing_receipt() {
+  [ -n "$STANDING_DIGEST" ] || return 0
+  local dir="${FM_DATA_OVERRIDE:-$FM_HOME/data}/$RAW_TARGET"
+  if ! mkdir -p -- "$dir" || ! fm_standing_receipt "$dir" "$STANDING_DIGEST"; then
+    echo "warning: standing knowledge reached $RAW_TARGET but its receipt could not be stored" >&2
+  fi
+}
+
 case "$TARGET_BACKEND" in
 remote | worker-host) ;;
 *) fm_backend_validate "$TARGET_BACKEND" || exit 1 ;;
@@ -1098,6 +1126,10 @@ else
       esac
     fi
   fi
+  if [ -n "$STANDING_DIGEST" ] && { [ "$INBOX_PLANE" -ne 1 ] || [ "$TARGET_BACKEND" = remote ]; }; then
+    echo "error: standing knowledge requires a ship or scout steering inbox" >&2
+    exit 1
+  fi
   if [ "$INBOX_PLANE" = 1 ] && [ "$TARGET_BACKEND" = worker-host ]; then
     # Worker-host inbox leg (header: "Placed worker delivery"): the host leg
     # writes the durable record under this supervisor-minted delivery id and
@@ -1122,7 +1154,7 @@ else
       CURRENT_PLACED_HOST=$FM_TASK_ROUTE_HOST
       CURRENT_PLACED_SPAWN_GEN=$(fm_meta_get "$TARGET_META" spawn_gen)
     fi
-    if [ "$CURRENT_PLACED_HOST" != "$TARGET_WORKER_HOST" ] ||
+    if ! fm_send_standing_recipient || [ "$CURRENT_PLACED_HOST" != "$TARGET_WORKER_HOST" ] ||
       { [ -n "${FM_SEND_EXPECTED_SPAWN_GEN:-}" ] &&
         [ "$CURRENT_PLACED_SPAWN_GEN" != "$FM_SEND_EXPECTED_SPAWN_GEN" ]; }; then
       fm_lock_release "$PLACED_META_LOCK"
@@ -1140,6 +1172,7 @@ else
         placed_rc=$?
       [ "$placed_rc" -eq 0 ] || placed_rc=255
     fi
+    [ "$placed_rc" -ne 0 ] || fm_send_standing_receipt
     fm_lock_release "$PLACED_META_LOCK"
     if [ "$placed_rc" -eq 255 ] || [ "$placed_rc" -eq 124 ]; then
       if [ "$placed_rc" -eq 255 ]; then
@@ -1148,10 +1181,17 @@ else
         echo "error: steer to $TARGET_REMOTE_ID on worker host $TARGET_WORKER_HOST is unconfirmed (delivery-id=$PLACED_DELIVERY_ID; the host did not answer within its ${FM_SEND_REMOTE_BUDGET}s budget). Resend only with the same delivery id, which lands on the same host inbox record:" >&2
       fi
       printf '%s' "$(fm_send_resend_env)" >&2
+      if [ -n "$STANDING_DIGEST" ]; then
+        printf 'FM_SEND_STANDING_PROJECT=%q ' "$FM_SEND_STANDING_PROJECT" >&2
+      fi
       printf 'FM_SEND_PLACED_DELIVERY_ID=%q %s' "$PLACED_DELIVERY_ID" "$(fm_send_resend_exe)" >&2
-      for resend_arg in "${FM_SEND_ORIGINAL_ARGS[@]}"; do
-        printf ' %q' "$resend_arg" >&2
-      done
+      if [ -n "$STANDING_DIGEST" ]; then
+        printf ' %q --stdin < <(printf %%s %q)' "$RAW_TARGET" "$stdin_message" >&2
+      else
+        for resend_arg in "${FM_SEND_ORIGINAL_ARGS[@]}"; do
+          printf ' %q' "$resend_arg" >&2
+        done
+      fi
       printf '\n' >&2
       exit 3
     fi
@@ -1308,7 +1348,7 @@ else
       CURRENT_INBOX_BACKEND=$(fm_backend_of_meta "$TARGET_META")
       CURRENT_INBOX_SPAWN_GEN=$(fm_meta_get "$TARGET_META" spawn_gen)
     fi
-    if [ "$CURRENT_INBOX_TARGET" != "$T" ] ||
+    if ! fm_send_standing_recipient || [ "$CURRENT_INBOX_TARGET" != "$T" ] ||
       [ "$CURRENT_INBOX_BACKEND" != "$TARGET_BACKEND" ] ||
       { [ -n "${FM_SEND_EXPECTED_SPAWN_GEN:-}" ] &&
         [ "$CURRENT_INBOX_SPAWN_GEN" != "$FM_SEND_EXPECTED_SPAWN_GEN" ]; } ||
@@ -1337,6 +1377,7 @@ else
       echo "error: steer not sent to $INBOX_TASK_ID: its inbox record could not be written under $STATE/$INBOX_TASK_ID.inbox" >&2
       exit 1
     fi
+    fm_send_standing_receipt
     fm_lock_release "$INBOX_META_LOCK"
     fm_lock_release "$INBOX_DELIVERY_LOCK"
     # Enqueue IS durable delivery to the task's record: mark the pending

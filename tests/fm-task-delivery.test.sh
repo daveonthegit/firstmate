@@ -368,7 +368,7 @@ test_promote_refuses_a_symlinked_task_record() {
 # prints against a capturing fm-send.sh, and asserts on the message the worker would
 # actually receive - for every supported mode.
 test_promotion_delivers_the_real_definition_of_done() {
-  local home meta out sendroot payload mode id brief_dod delivered_dod contract
+  local home meta out sendroot payload mode id brief_dod delivered_dod contract tools previous delivered
   home="$TMP_ROOT/promote-dod/home"
   sendroot="$TMP_ROOT/promote-dod/sendroot"
   mkdir -p "$home/state" "$sendroot/bin"
@@ -379,17 +379,22 @@ test_promotion_delivers_the_real_definition_of_done() {
 cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
+  fm_git_init_commit "$home/projects/fixture-project"
+  tools=$(fm_fakebin "$home")
+  fm_fake_exit0 "$tools" tmux
   FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule fixture-project --name 'Terrain' --quote 'use the approved terrain' >/dev/null \
     || fail "could not record the project's standing rule"
 
   for mode in no-mistakes direct-PR local-only; do
     id="promote-dod-$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
     meta="$home/state/$id.meta"
-    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s/projects/fixture-project\n' "$id" "$home" > "$meta"
+    printf 'window=sess:fm-%s\nkind=scout\nharness=claude\nworktree=/tmp/wt\nproject=%s/projects/fixture-project\n' "$id" "$home" > "$meta"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
       || fail "$mode: scout brief generation should succeed"
     fill_brief_subsections "$home/data/$id/brief.md" \
       "Ship the delivery-contract change." "Preserve the selected delivery mode."
+    previous=$(printf '%064d' 1)
+    printf '%s\n' "$previous" > "$home/data/$id/standing.delivered"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) \
       || fail "$mode: promotion should succeed"
 
@@ -401,6 +406,14 @@ STUB
          eval "$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')" ) \
       || fail "$mode: promotion's delivery command did not run"
     assert_present "$payload" "$mode: promotion delivered no message to the worker"
+    if [ "$mode" = local-only ]; then
+      assert_equals "$previous" "$(cat "$home/data/$id/standing.delivered")" "preparing promotion changed its receipt"
+      (cd "$ROOT" && PATH="$tools:$PATH" eval "$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')") \
+        || fail "promotion steer did not reach the real task inbox"
+      delivered=$(cat "$home/data/$id/standing.delivered")
+      assert_not_equals "$previous" "$delivered" "promotion delivery kept the scout's old receipt"
+      assert_grep "digest=sha256:$delivered " "$home/state/$id.inbox/001.msg" "promotion receipt does not match the inbox snapshot"
+    fi
 
     grep -qx "Delivery contract: mode=$mode" "$payload" \
       || fail "$mode: promoted worker did not receive the machine-readable delivery contract"

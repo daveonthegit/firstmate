@@ -177,8 +177,8 @@
 # regular file, or text carrying its own "Delivery contract: mode=" line (which
 # a later scout promotion could not outrank), stops the scaffold before
 # anything is written. Secondmate charters never take it.
-# When the project named by <repo-name> has a standing-knowledge file in this
-# home, ship and scout scaffolds embed it whole as "# Project standing
+# When the registered checkout named by <repo-name> has a standing-knowledge
+# file in this home, ship and scout scaffolds embed it whole as "# Project standing
 # knowledge" right after the Task (and any Continuation), so it is never part
 # of the captain's intent; bin/fm-standing.sh owns the file, the section, and
 # its refusals, and a refusal stops the scaffold before anything is written.
@@ -208,6 +208,8 @@ esac
 . "$SCRIPT_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
@@ -535,9 +537,13 @@ STANDING_SECTION=
 if [ "$KIND" != secondmate ]; then
   if [ -n "${FM_PLACED_STANDING_FILE:-}" ]; then
     STANDING_SECTION=$(cat "$FM_PLACED_STANDING_FILE") || exit 1
-  else
+    if [ -n "$STANDING_SECTION" ] && ! fm_standing_section_digest "${POS[1]}" <<< "$STANDING_SECTION" >/dev/null; then
+      echo "error: carried standing knowledge does not match project ${POS[1]}" >&2
+      exit 1
+    fi
+  elif fm_standing_registered_checkout "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" "${POS[1]:-}" "$PROJECT_DIR" >/dev/null; then
     STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
-      "$SCRIPT_DIR/fm-standing.sh" render "${POS[1]:-}" --kind "$KIND") || exit 1
+      "$SCRIPT_DIR/fm-standing.sh" render "${POS[1]}" --kind "$KIND") || exit 1
   fi
   [ -z "$STANDING_SECTION" ] || STANDING_SECTION+=$'\n\n'
 fi

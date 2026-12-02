@@ -217,7 +217,7 @@
 # (bin/fm-task-route-lib.sh's worker-host route, docs/remote-workers.md) has no
 # endpoint, copy, or process on this machine, so it skips every local step
 # above and runs in two legs under the same control and metadata locks.
-# Each attempt refreshes the task's journal, and a scout's report, in data/<id>/ while the host's placement claim allows reads, retaining cached copies when reads are refused after host cleanup.
+# Each attempt refreshes the task's journal and its scout report or ship's sources-used declaration, in data/<id>/ while the host's placement claim allows reads, retaining cached copies when reads are refused after host cleanup.
 # A scout without --force then needs that report
 # and the captain-call completion gate here, as locally; the host's own cleanup
 # still requires its report but skips that gate for a task a primary placed
@@ -1480,8 +1480,11 @@ worker_host_teardown() {
 
   # The host's file verb answers only while its placement claim exists, and a
   # successful host leg releases that claim, so documents come across first.
-  for which in journal report; do
-    [ "$which" = journal ] || [ "$KIND" = scout ] || continue
+  for which in journal report sources-used; do
+    case "$which:$KIND" in
+      journal:*|report:scout|sources-used:ship) ;;
+      *) continue ;;
+    esac
     rc=0
     "$SCRIPT_DIR/fm-procevent-remote-worker.sh" fetch "$host" "$ID" "$which" || rc=$?
     case "$rc" in
