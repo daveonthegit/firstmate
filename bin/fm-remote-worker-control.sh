@@ -341,7 +341,7 @@ cmd_spawn() {
     rm -f -- "$claim" "$brief" "$DATA/$id/launch-brief.md"
     rmdir -- "$DATA/$id" 2>/dev/null || true
   }
-  if ! out=$(printf '%s' "$gates" | FM_BRIEF_REPLAY_GATES="$brief_payload" "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
+  if ! out=$(printf '%s' "$gates" | FM_BRIEF_REPLAY_GATES=1 "$SCRIPT_DIR/fm-brief.sh" "$id" "$project" "${brief_args[@]}" 2>&1); then
     printf '%s\n' "$out" >&2
     spawn_abandon
     die "could not render the brief for $id on this worker host"

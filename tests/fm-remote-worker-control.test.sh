@@ -85,6 +85,8 @@ Edit README only."
 test_spawn_renders_host_brief_and_reports_route() {
   local out brief launch
   make_host spawn t1
+  mkdir -p "$HOST_HOME/config/brief-gates"
+  printf '%s\n' 'host-only-gate' > "$HOST_HOME/config/brief-gates/sample"
   out=$(printf '%s\n' "$TASK_BODY" | on_host "$CONTROL" spawn t1 sample \
     --mode local-only --yolo off --harness claude 2>"$TMP_ROOT/spawn.err") \
     || fail "remote worker spawn failed: $(cat "$TMP_ROOT/spawn.err")"
@@ -101,6 +103,7 @@ test_spawn_renders_host_brief_and_reports_route() {
   assert_not_contains "$brief" "{TASK}" "the scaffold placeholder survived"
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the brief does not name the host's own status file"
   assert_contains "$brief" "Delivery contract: mode=local-only" "the host brief lost its delivery contract"
+  assert_not_contains "$brief" 'host-only-gate' "a Task-only placement inherited the worker host's preset"
   launch=$(cat "$HOST_HOME/data/t1/launch-brief.md")
   assert_contains "$launch" "$HOST_HOME/state/t1.inbox" "the launch brief does not name the host's steering inbox"
   pass "spawn renders the brief on the host, fills the primary's # Task, launches, and reports the route"

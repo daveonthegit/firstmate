@@ -56,13 +56,14 @@
 #   command the worker must run and pass before its `done:` line, rendered as a
 #   `# Completion gates` section before the Definition of done. The local
 #   config/brief-gates/<repo-name> preset, when present, supplies gates first.
+#   A continuation uses the source brief's gates in place of the preset.
 #   Gates apply to direct-PR and
 #   local-only ships and to scouts: --gate is refused on a no-mistakes ship,
 #   whose pipeline already validates, where the preset is not read either, and
 #   --gate is refused on --secondmate. bin/fm-brief-gates-lib.sh owns the
 #   gate format, the preset file, the rendered section, and its reader.
-#   --continue-source <brief> reads the two subsections from that file instead
-#   of <old-id>'s brief in this home; the worker-host leg passes the
+#   --continue-source <brief> uses that file instead of <old-id>'s brief in
+#   this home; the worker-host leg passes the
 #   supervisor's carried Task this way, because the source brief stays on the
 #   supervisor (bin/fm-remote-worker-control.sh).
 # For ship tasks, --mode is REQUIRED and shapes the definition of done. Firstmate
@@ -339,7 +340,7 @@ for a in "$@"; do
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
     --yolo|--yolo=*) echo "error: --yolo is not a brief input; pass it to bin/fm-spawn.sh, which records the task's merge posture" >&2; exit 1 ;;
-    --*) echo "error: unknown brief option: ${a%%=*}" >&2; exit 1 ;;
+    --gate=*|--no-gate-preset) echo "error: unknown brief option: ${a%%=*}" >&2; exit 1 ;;
     *) POS+=("$a") ;;
   esac
 done
@@ -482,14 +483,6 @@ fi
 for gate in ${GATES[@]+"${GATES[@]}"}; do
   fm_gate_valid "$gate" || { echo "error: --gate: $FM_GATE_ERROR" >&2; exit 1; }
 done
-ALL_GATES=()
-if [ "$KIND" != secondmate ] && ! { [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; }; then
-  if [ "${FM_BRIEF_REPLAY_GATES:-0}" != 1 ]; then
-    fm_gate_preset_read "$CONFIG" "${POS[1]:-}" || { echo "error: $FM_GATE_ERROR" >&2; exit 1; }
-    ALL_GATES+=(${FM_GATE_PRESET[@]+"${FM_GATE_PRESET[@]}"})
-  fi
-  ALL_GATES+=(${GATES[@]+"${GATES[@]}"})
-fi
 # A continuation copies the source task's Task subsections and names the carried
 # commit, both of which must be readable before anything is written.
 CONT_INTENT=
@@ -519,6 +512,24 @@ if [ "$CONTINUE_FROM_SET" -eq 1 ]; then
   fi
   CONT_INTENT=$(fm_brief_task_heading_body "$CONT_SOURCE_BRIEF" "## Captain's intent")
   CONT_SPEC=$(fm_brief_task_heading_body "$CONT_SOURCE_BRIEF" "## Firstmate spec")
+fi
+ALL_GATES=()
+if [ "$KIND" != secondmate ] && ! { [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; }; then
+  if [ "${FM_BRIEF_REPLAY_GATES:-0}" != 1 ]; then
+    if [ "$CONTINUE_FROM_SET" -eq 1 ]; then
+      carried_gates=$(fm_brief_gates "$CONT_SOURCE_BRIEF") || exit 1
+      if [ -n "$carried_gates" ]; then
+        while IFS= read -r gate; do
+          fm_gate_valid "$gate" || { echo "error: $CONT_SOURCE_BRIEF: $FM_GATE_ERROR" >&2; exit 1; }
+          ALL_GATES+=("$gate")
+        done <<<"$carried_gates"
+      fi
+    else
+      fm_gate_preset_read "$CONFIG" "${POS[1]:-}" || { echo "error: $FM_GATE_ERROR" >&2; exit 1; }
+      ALL_GATES+=(${FM_GATE_PRESET[@]+"${FM_GATE_PRESET[@]}"})
+    fi
+  fi
+  ALL_GATES+=(${GATES[@]+"${GATES[@]}"})
 fi
 if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
   echo "error: --branch-prefix and task id must form a valid git branch (got '$BRANCH')" >&2

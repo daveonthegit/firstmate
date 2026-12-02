@@ -128,8 +128,6 @@ export FM_HOME
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
-# shellcheck source=bin/fm-brief-gates-lib.sh
-. "$SCRIPT_DIR/fm-brief-gates-lib.sh"
 # shellcheck source=bin/fm-tasks-axi-lib.sh
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
@@ -528,7 +526,7 @@ write_handoff_doc() {
 }
 
 scaffold_brief() {
-  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract gates=
+  local brief="$DATA/$NEW_ID/brief.md" old_brief="$DATA/$ID/brief.md" project repo branch prefix mode forge pr consent closes base contract
   local -a args
   closes=$(request_get closes)
   if [ -e "$brief" ]; then
@@ -566,12 +564,8 @@ scaffold_brief() {
   [ -z "$base" ] || args+=(--base-branch "$base")
   ! fm_brief_heading_present "$old_brief" '# Herdr isolation - HARD SAFETY CONTRACT' || args+=(--herdr-lab)
   ! fm_brief_heading_present "$old_brief" "# Work journal" || args+=(--journal)
-  # The continuation carries exactly the old brief's completion gates.
-  if [ "$KIND" = scout ] || [ "$mode" != no-mistakes ]; then
-    gates=$(fm_brief_gates "$old_brief") || die "could not read completion gates for $ID"
-  fi
   args+=(--continue-from "$ID")
-  printf '%s' "$gates" | FM_BRIEF_REPLAY_GATES=1 "$SCRIPT_DIR/fm-brief.sh" "${args[@]}" >/dev/null || die "could not scaffold the continuation brief"
+  "$SCRIPT_DIR/fm-brief.sh" "${args[@]}" >/dev/null || die "could not scaffold the continuation brief"
 }
 
 # The continuation's own backlog item, filed before cleanup closes the old one

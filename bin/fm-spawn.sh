@@ -1998,19 +1998,6 @@ spawn_worker_host_stage() {  # <handoff|report> <file>
   exit "$rc"
 }
 
-spawn_check_herdr_brief() {
-  local brief=$1 guard command
-  guard=$(fm_config_source_present "$CONFIG/herdr-lifecycle-spawn-guard") || return 1
-  [ "$guard" = 1 ] || return 0
-  command=$(perl -ne '
-    if (m{(bin/fm-herdr-lab\.sh|(?<![[:alnum:]_])herdr[[:space:]]+(?:session|server)[[:space:]]+(?:start|stop|delete|restart|reload-config|live-handoff)(?![[:alnum:]_-]))}) { print $1; exit }
-  ' -- "$brief") || return 1
-  if [ -n "$command" ] && ! fm_brief_heading_present "$brief" '# Herdr isolation - HARD SAFETY CONTRACT'; then
-    echo "error: $brief names the Herdr lifecycle command \`$command\` but lacks the Herdr isolation contract; regenerate it with bin/fm-brief.sh --herdr-lab" >&2
-    return 1
-  fi
-}
-
 # --host (the header owns the contract): place this fresh ship or scout through
 # the host leg's spawn, after the task-set lock and before any local backend,
 # capacity, worktree, or launch-brief step, then exit.
@@ -2058,7 +2045,6 @@ spawn_worker_host() {
     echo "error: task $ID has no brief at $brief" >&2
     exit 1
   }
-  spawn_check_herdr_brief "$brief" || exit 1
   if fm_brief_task_placeholders_present "$brief"; then
     echo "error: $brief still contains {TASK} or {FIRSTMATE_SPEC}; fill ## Captain's intent and ## Firstmate spec before spawn" >&2
     exit 1
@@ -2110,7 +2096,7 @@ spawn_worker_host() {
     exit 1
   fi
 
-  host_args=(--brief-payload)
+  host_args=()
   if [ "$KIND" = scout ]; then
     host_args+=(--scout)
   else
@@ -2148,6 +2134,7 @@ spawn_worker_host() {
   # The host renders exactly this brief's completion gates, never its own preset.
   if [ "$KIND" = scout ] || [ "$MODE" != no-mistakes ]; then
     gates=$(fm_brief_gates "$brief") || exit 1
+    [ -z "$gates" ] || host_args+=(--brief-payload)
   fi
   [ -z "$harness" ] || host_args+=(--harness "$harness")
   [ -z "$MODEL" ] || host_args+=(--model "$MODEL")
@@ -2232,7 +2219,7 @@ spawn_worker_host() {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! { fm_brief_heading_body "$brief" "# Task" && printf '\0%s' "$gates"; } > "$body_file"; then
+  if ! { fm_brief_heading_body "$brief" "# Task" && { [ -z "$gates" ] || printf '\0%s' "$gates"; }; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
@@ -5323,7 +5310,16 @@ fi
   exit 1
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
-  spawn_check_herdr_brief "$BRIEF" || exit 1
+  HERDR_LIFECYCLE_BRIEF_GUARD=$(fm_config_source_present "$CONFIG/herdr-lifecycle-spawn-guard") || exit 1
+  if [ "$HERDR_LIFECYCLE_BRIEF_GUARD" = 1 ]; then
+    HERDR_LIFECYCLE_COMMAND=$(perl -ne '
+      if (m{(bin/fm-herdr-lab\.sh|(?<![[:alnum:]_])herdr[[:space:]]+(?:session|server)[[:space:]]+(?:start|stop|delete|restart|reload-config|live-handoff)(?![[:alnum:]_-]))}) { print $1; exit }
+    ' -- "$BRIEF") || exit 1
+    if [ -n "$HERDR_LIFECYCLE_COMMAND" ] && ! fm_brief_heading_present "$BRIEF" '# Herdr isolation - HARD SAFETY CONTRACT'; then
+      echo "error: $BRIEF names the Herdr lifecycle command \`$HERDR_LIFECYCLE_COMMAND\` but lacks the Herdr isolation contract; regenerate it with bin/fm-brief.sh --herdr-lab" >&2
+      exit 1
+    fi
+  fi
   if fm_brief_task_placeholders_present "$BRIEF"; then
     echo "error: $BRIEF still contains {TASK} or {FIRSTMATE_SPEC}; fill ## Captain's intent and ## Firstmate spec before spawn" >&2
     exit 1

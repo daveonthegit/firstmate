@@ -1425,8 +1425,10 @@ test_completion_gates_render_for_unpipelined_deliveries() {
     # shellcheck disable=SC2016 # Literal brief text.
     assert_grep 'Report `done:` only after one run in which every gate passed against your final work' "$brief" \
       "$id did not require passing gates before done"
-    assert_grep 'blocked [at=<epoch>]: gate failed: {command}: {one-line cause}' "$brief" \
+    assert_grep 'blocked [at=<epoch>]: gate {ordinal} failed: {redacted one-line cause}' "$brief" \
       "$id did not bound gate failures it cannot fix"
+    assert_grep 'keep raw commands, output, and credentials out of status lines' "$brief" \
+      "$id did not instruct the worker to keep gate details private"
     [ "$(grep -n -x -e '# Completion gates' -e '# Definition of done' "$brief" | cut -d: -f2 | tr '\n' '|')" = '# Completion gates|# Definition of done|' ] \
       || fail "$id did not place the gates immediately before its Definition of done"
   done
@@ -1438,6 +1440,9 @@ test_completion_gates_render_for_unpipelined_deliveries() {
     expect_code 1 "$rc" "the unsupported gate option must be refused"
     assert_absent "$home/data/gates-rejected" "a rejected option left a partial scaffold behind"
   done
+  printf '%s\n' 'pytest -q' > "$config/brief-gates/--widgets"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-widgets --widgets --scout >/dev/null || fail "a flag-shaped project name was refused"
+  assert_grep 'pytest -q' "$home/data/gates-widgets/brief.md" "the brief did not use the flag-shaped project name"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-other other --mode local-only >/dev/null || fail "scaffold without a preset failed"
   assert_no_grep '# Completion gates' "$home/data/gates-other/brief.md" "a project without a preset or --gate got gates"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gates-nm 'Robot Game' --mode no-mistakes >/dev/null || fail "no-mistakes scaffold failed"

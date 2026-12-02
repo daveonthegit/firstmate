@@ -2076,7 +2076,9 @@ When the file exists, its gates come first in every direct-PR, local-only, and s
 
 Gates apply only where no validation pipeline runs: a no-mistakes ship refuses `--gate` and never reads the preset, and secondmate charters take neither.
 The brief renders the gates in a `# Completion gates` section that tells the worker to report a gate it cannot pass for reasons outside its work as a blocker.
-Nothing runs the gates automatically, and a continuation or worker-host brief carries the original brief's exact gates rather than reading a preset again.
+Nothing runs the gates automatically.
+A continuation uses the source brief's gates in place of the current preset, followed by any explicit `--gate` flags.
+A worker-host brief uses the gates forwarded by the primary.
 Direct-PR and local-only promotions require passing the scout's gates on the final ship work, while no-mistakes promotion drops the gates from the relaunch brief.
 A present preset path that is not a readable regular file, or a gate that spans lines, stops the scaffold before anything is written.
 

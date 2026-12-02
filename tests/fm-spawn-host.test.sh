@@ -98,6 +98,12 @@ home=\$(decode "\$5")
 argv=()
 while IFS= read -r -d '' arg; do argv+=("\$arg"); done < <(decode "\$6")
 printf '%s\n' "\${argv[@]}" >> "$CASE/decoded-ssh-argv.log"
+if [ "\${FM_FAKE_TASK_ONLY:-0}" = 1 ] && [ "\${argv[1]:-}" = spawn ]; then
+  for arg in "\${argv[@]}"; do [ "\$arg" != --brief-payload ] || exit 94; done
+  cat > "$CASE/legacy-task-body" || exit 95
+  perl -ne 'exit 1 if index(\$_, chr(0)) >= 0' "$CASE/legacy-task-body" || exit 96
+  exec < "$CASE/legacy-task-body"
+fi
 rc=0
 env -u FM_SUPERVISION_ACTOR -u FM_TRACE_CONTEXT -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \\
   -u FM_PROJECTS_OVERRIDE -u FM_PROCEVENT_CLAIM_ROOT FM_ROOT_OVERRIDE='' FM_HOME="\$home" \\
@@ -232,6 +238,9 @@ test_gate_text_cannot_supply_herdr_isolation() {
 test_unconfirmed_result_reruns_safely() {
   local out rc=0
   make_case rerun
+  : > "$PARENT/config/herdr-lifecycle-spawn-guard"
+  : > "$HOST_HOME/config/herdr-lifecycle-spawn-guard"
+  printf '%s\n' 'Primary-only example: herdr session stop' > "$PARENT/config/brief-include.md"
   make_brief r1 --mode no-mistakes --closes 8504
   add_item r1
   out=$(primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off --harness claude 2>&1) || rc=$?
@@ -240,7 +249,7 @@ test_unconfirmed_result_reruns_safely() {
   assert_absent "$CASE/ssh.log" "a linked issue mismatch was sent to the worker host"
 
   rc=0
-  out=$(FM_FAKE_SSH_LOSE_RESULT=1 primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off \
+  out=$(FM_FAKE_TASK_ONLY=1 FM_FAKE_SSH_LOSE_RESULT=1 primary "$SPAWN" r1 sample --host mbp --mode no-mistakes --yolo off \
     --closes 8504 --harness claude 2>&1) || rc=$?
   [ "$rc" -eq 255 ] || fail "a lost host answer did not exit 255 (rc=$rc): $out"
   assert_contains "$out" "re-run this same spawn" "the unknown outcome did not say how to repair it"

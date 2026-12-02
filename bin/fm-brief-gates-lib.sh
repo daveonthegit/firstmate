@@ -86,7 +86,8 @@ fm_gate_section() {  # <command>...
   printf '%s\n' "Report \`done:\` only after one run in which every gate passed against your final work; if the work changes after a passing run, run them all again."
   printf '%s\n' "If a gate fails because of your work, fix the work and rerun every gate."
   printf '%s\n' "Never edit, skip, reorder, or weaken a gate, and never change the project only to silence one."
-  printf '%s\n' "If a gate cannot pass for a reason outside your work - a missing tool, a broken environment, or a failure already present where your work started - append \`blocked [at=<epoch>]: gate failed: {command}: {one-line cause}\` instead of \`done:\` and stop."
+  printf '%s\n' "If a gate cannot pass for a reason outside your work - a missing tool, a broken environment, or a failure already present where your work started - append \`blocked [at=<epoch>]: gate {ordinal} failed: {redacted one-line cause}\` instead of \`done:\` and stop."
+  printf '%s\n' "Number the gates from 1 in the order listed and keep raw commands, output, and credentials out of status lines."
 }
 
 # Print the gates recorded in a brief's `# Completion gates` section, one per
