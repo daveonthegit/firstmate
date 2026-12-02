@@ -3356,6 +3356,7 @@ HTTP `202` confirms that the listener wrote the event to the runner's input befo
 Webhook capture requires a same-user mode-`0700` `state/procevent-inbox/`, and webhook launch requires a same-user mode-`0700` `state/procevent/` for staging.
 On macOS, launch refuses ACLs on the state root or staging directory, and capture refuses ACLs on the inbox.
 A valid signature establishes possession of the secret, and the captured body remains untrusted evidence subject to the usual approval and merge rules.
+Acknowledging a webhook result with `bin/fm-procevent.sh handled <source-id> <sequence>` removes its stored request body and retains the result metadata.
 The adapter headers own command flags and result formats, and the webhook header owns HTTP replies and request limits.
 [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns wake handling.
 

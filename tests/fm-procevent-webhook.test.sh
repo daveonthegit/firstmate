@@ -420,10 +420,10 @@ PYTHON
 }
 
 test_runner_end_to_end() {
-  local H="$TMP_ROOT/h-e2e" port result
+  local H="$TMP_ROOT/h-e2e" port result out
   new_home "$H"
   port=$(free_port)
-  printf '{"kind":"lead.created"}' > "$TMP_ROOT/e2e.json"
+  printf '{\n  "kind":"lead.created",\n  "email":"lead@example.test"\n}' > "$TMP_ROOT/e2e.json"
   hook "$H" arm leads --port "$port" --secret-file "$SECRET" >/dev/null || fail "arm failed"
   pe "$H" reconcile >/dev/null || true
   wait_listening "$port" || fail "the runner never started the listener"
@@ -436,6 +436,16 @@ test_runner_end_to_end() {
   assert_equals event "$(pe "$H" classify "$result")" "the generic classify routes to the webhook adapter"
   wait_for_wake "$H" "procevent webhook webhook-leads 1" || fail "the event is published as a durable wake"
   assert_present "$H/state/procevent/webhook-leads.source" "an event keeps the webhook registered"
+  cp "$result" "$TMP_ROOT/e2e-original.result" || fail "cannot save the unhandled result"
+  out=$(pe "$H" handled webhook-leads 1) || fail "cannot acknowledge the first delivery"
+  assert_equals "handled: webhook-leads 1" "$out" "the first acknowledgement succeeds"
+  python3 - "$result" "$TMP_ROOT/e2e-original.result" "$TMP_ROOT/e2e.json" <<'PY' || fail "acknowledgement must remove only the request body"
+from pathlib import Path
+import sys
+
+handled, original, sent = (Path(path).read_bytes() for path in sys.argv[1:])
+assert handled == original[:-len(sent)]
+PY
   local _
   for _ in $(seq 1 30); do
     pe "$H" reconcile >/dev/null || true
@@ -446,7 +456,11 @@ test_runner_end_to_end() {
   done
   wait_for_wake "$H" "procevent webhook webhook-leads 2" || fail "the relaunched listener publishes a second wake"
   hook "$H" retire leads >/dev/null
-  pass "the runner captures an accepted request, publishes a wake, and listens again"
+  out=$(pe "$H" handled webhook-leads 1) || fail "cannot repeat acknowledgement after retirement"
+  assert_equals "already-handled: webhook-leads 1" "$out" "repeat acknowledgement keeps the first delivery handled"
+  assert_captured_body "$H/state/procevent-inbox/webhook-leads.2.result" "$TMP_ROOT/e2e.json" \
+    || fail "acknowledgement changed the second delivery's body"
+  pass "the runner captures requests, drops acknowledged bodies, and listens again"
 }
 
 fm_test_run \
