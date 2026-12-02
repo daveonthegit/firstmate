@@ -302,6 +302,39 @@ test_review_ledger_acknowledges_only_displayed_evidence() {
   pass "only explicit acknowledgements change the review date or pending evidence"
 }
 
+test_unreadable_ledger_cannot_be_replaced() {
+  local ledger out id a_pair b_pair command
+  new_home unreadable-ledger
+  for id in a b; do
+    journal "$id" "$(entry 'lint failed' 'no hook' 'install hook' 'lint')"
+    finish "$id" --note 'local main'
+  done
+  out=$(lessons digest --new)
+  read -r a_pair b_pair <<< "$(printf '%s\n' "$out" | sed -n 's/^   Review pairs: //p')"
+  FM_LESSONS_NOW=$T0 lessons mark-reviewed "$a_pair" >/dev/null || fail "could not seed prior review history"
+  ledger="$HOME_DIR/data/lessons-reviewed.tsv"
+  cp "$ledger" "$HOME_DIR/prior-ledger" || fail "could not preserve a copy of the prior ledger"
+  chmod 000 "$ledger" || fail "could not make the review ledger unreadable"
+  if cat "$ledger" >/dev/null 2>&1; then
+    chmod 600 "$ledger"
+    pass "skipped unreadable-ledger case because this user can read mode 000 files"
+    return
+  fi
+
+  for command in digest digest-new tags due mark-reviewed; do
+    case "$command" in
+      digest-new) out=$(lessons digest --new 2>&1) ;;
+      mark-reviewed) out=$(lessons mark-reviewed "$b_pair" 2>&1) ;;
+      *) out=$(lessons "$command" 2>&1) ;;
+    esac
+    expect_code 3 "$?" "$command fails when prior review history cannot be read"
+    assert_contains "$out" "cannot read review ledger" "$command explains the ledger read failure"
+  done
+  chmod 600 "$ledger" || fail "could not restore review ledger permissions"
+  cmp -s "$ledger" "$HOME_DIR/prior-ledger" || fail "the unreadable review ledger was replaced"
+  pass "an unreadable review ledger remains intact and fails review commands"
+}
+
 test_reused_task_id_has_new_review_evidence() {
   local old_a b_pair out new_a lint_entry manual_tokens
   new_home reuse 1
@@ -502,6 +535,7 @@ if command -v tasks-axi >/dev/null 2>&1; then
   test_digest_ranks_separate_canonical_tags
   test_only_completed_backlog_outcomes_count
   test_review_ledger_acknowledges_only_displayed_evidence
+  test_unreadable_ledger_cannot_be_replaced
   test_reused_task_id_has_new_review_evidence
   test_lessons_wake_preserves_fleet_heartbeat
 else

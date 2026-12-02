@@ -310,9 +310,23 @@ collect() {
 }
 
 valid_ledger() {
-  [ -e "$LEDGER" ] || return 0
-  LESSONS_TAG_PATTERN="$TAG_PATTERN" LESSONS_TASK_PATTERN="$TASK_PATTERN" perl -ne '
-    print if /\A[1-9][0-9]{0,9}\t(?=[^\t]{1,48}\t)$ENV{LESSONS_TAG_PATTERN}\t$ENV{LESSONS_TASK_PATTERN}\t[a-f0-9]{64}\n\z/;
+  LESSONS_TAG_PATTERN="$TAG_PATTERN" LESSONS_TASK_PATTERN="$TASK_PATTERN" perl -e '
+    my ($path) = @ARGV;
+    if (!lstat $path) {
+      exit 0 if $!{ENOENT};
+      die "cannot inspect review ledger $path: $!\n";
+    }
+    open my $ledger, "<", $path or die "cannot open review ledger $path: $!\n";
+    while (1) {
+      $! = 0;
+      my $line = <$ledger>;
+      die "cannot read review ledger $path: $!\n" if $!;
+      last unless defined $line;
+      if ($line =~ /\A[1-9][0-9]{0,9}\t(?=[^\t]{1,48}\t)$ENV{LESSONS_TAG_PATTERN}\t$ENV{LESSONS_TASK_PATTERN}\t[a-f0-9]{64}\n\z/) {
+        print $line or die "cannot write validated review ledger: $!\n";
+      }
+    }
+    close STDOUT or die "cannot write validated review ledger: $!\n";
   ' "$LEDGER"
 }
 
@@ -448,7 +462,7 @@ cmd_digest() {
     }
   ' "$WORK/selected" "$WORK/pairs.tsv" || fail 3 "cannot render lesson themes"
   if [ "$new_only" = 1 ]; then
-    last=$(last_review) || fail 3 "cannot read review date"
+    last=$(last_review) || fail 3 "cannot read review ledger"
     if [ "$last" != 0 ]; then
       printf '\nlast review: %s\n' "$(epoch_date "$last")"
     else
@@ -467,7 +481,7 @@ cmd_tags() {
 
 cmd_due() {
   local count last now
-  last=$(last_review) || fail 3 "cannot read review date"
+  last=$(last_review) || fail 3 "cannot read review ledger"
   now=$(now_epoch) || fail 3 "cannot read current time"
   if [ "$last" != 0 ] && [ "$((now - last))" -lt "$((7 * 86400))" ]; then
     return 1
