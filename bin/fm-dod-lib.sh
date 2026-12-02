@@ -588,10 +588,6 @@ There is no pull request, no \`gh-axi\` call, and no forge CI result to report: 
 EOF
 }
 
-fm_dod_merge_risk_rule() {
-  printf '%s\n' 'Include a `## Merge risk` section in the PR body. State whether the published change is reversible or one-way, identify its blast radius, and cite verification proof for its head. Explain any effects a revert cannot undo, name the affected systems or data, and give the tests or checks and their results.'
-}
-
 # The no-mistakes block for a pr=manual project, where the worker owns the PR
 # title and body. The pipeline's pr step would rewrite them on every validated
 # push, so the run skips `pr` and, with no PR for it to watch, `ci`; push stays,
@@ -614,8 +610,6 @@ That first \`done:\` is the handoff that starts the pipeline, which owns the pus
 ${nm_base}
 EOF
   fm_nm_driving_block no-ci
-  printf '\n'
-  fm_dod_merge_risk_rule
   cat <<EOF
 
 When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
@@ -749,7 +743,6 @@ Delivery contract: mode=direct-PR$contract_forge$contract_consent
 Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
-$(fm_dod_merge_risk_rule)
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.

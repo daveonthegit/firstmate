@@ -484,35 +484,6 @@ test_pr_based_dod_requires_non_draft() {
   pass "fm-brief.sh: PR-based done requires a non-draft PR; a deliberate draft declares a wait"
 }
 
-# The emitted Definition of done is the worker-facing contract. The ship PR
-# requirements call for rollback, impact, and evidence in the published body.
-test_worker_authored_prs_require_merge_risk() {
-  local home id brief
-  home="$TMP_ROOT/merge-risk-home"
-  mkdir -p "$home/data"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" risk-manual some-proj --mode no-mistakes --pr manual >/dev/null \
-    || fail "manual PR brief did not scaffold"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" risk-direct some-proj --mode direct-PR >/dev/null \
-    || fail "direct PR brief did not scaffold"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" risk-local some-proj --mode local-only >/dev/null \
-    || fail "local-only brief did not scaffold"
-  for id in risk-manual risk-direct; do
-    brief="$home/data/$id/brief.md"
-    # shellcheck disable=SC2016  # The section name is quoted in the emitted brief.
-    assert_grep 'Include a `## Merge risk` section in the PR body' "$brief" \
-      "$id: the published body must include a Merge risk section"
-    assert_grep 'whether the published change is reversible or one-way' "$brief" \
-      "$id: the section must describe reversibility of the published change"
-    assert_grep 'its blast radius' "$brief" \
-      "$id: the section must describe the scope of impact"
-    assert_grep 'verification proof for its head' "$brief" \
-      "$id: the section must cite evidence for the published commit"
-  done
-  assert_no_grep 'Merge risk' "$home/data/risk-local/brief.md" \
-    "local-only delivery has no PR body to update"
-  pass "fm-brief.sh: worker-authored PR bodies require Merge risk"
-}
-
 test_no_mistakes_dod_caps_review_rounds() {
   local home mode pr id brief
   home="$TMP_ROOT/convergence-home"
@@ -1885,7 +1856,6 @@ test_faster_paths_use_configured_authority_without_stacked_review
 test_no_mistakes_dod_wording
 test_no_mistakes_dod_green_detection
 test_pr_based_dod_requires_non_draft
-test_worker_authored_prs_require_merge_risk
 test_no_mistakes_dod_caps_review_rounds
 test_ask_user_escalation_format
 test_ship_project_memory_wording
