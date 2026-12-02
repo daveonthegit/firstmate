@@ -561,14 +561,30 @@ test_pr_based_dod_requires_merge_risk() {
     else
       assert_no_grep "Follow-ups" "$brief" "$variant: a path with no review cap has no follow-ups to record"
     fi
+    case "$variant" in
+      direct-PR:auto)
+        assert_grep 'Include the Merge risk section in the body you submit when opening the PR' "$brief" \
+          "$variant: the first PR body must include merge risk"
+        ;;
+      no-mistakes:manual)
+        assert_grep "gh-axi pr create --title '<title>' --body-file <path>" "$brief" \
+          "$variant: create must submit the prepared body containing merge risk"
+        ;;
+    esac
   done
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
   assert_grep 'gh-axi pr edit <number> --body-file <path>' "$brief" \
     "no-mistakes: the worker must update the pipeline-written GitHub PR body"
   assert_grep 'glab mr update <number> --description-file <path>' "$brief" \
     "no-mistakes: the worker must update the pipeline-written GitLab MR description"
-  assert_grep 'wait on the same forge for any checks triggered by those changes to finish successfully' "$brief" \
-    "no-mistakes: the worker must wait on checks triggered by its updates"
+  assert_grep 'As soon as the pipeline exposes the PR or MR URL after creating or refreshing it' "$brief" \
+    "no-mistakes: the worker must use the URL as soon as the pipeline exposes it"
+  assert_grep 'in one body edit before reporting done' "$brief" \
+    "no-mistakes: the body guidance must call for a single edit before done"
+  assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" \
+    "no-mistakes: the standard CI-green report must remain the completion signal"
+  assert_no_grep '[key=nm-merge-risk-' "$brief" \
+    "no-mistakes: merge risk must require no special readiness report"
   pass "fm-brief.sh: PR-based briefs require a merge-risk section in the PR body"
 }
 
