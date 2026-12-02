@@ -4,7 +4,7 @@
 # durable wakes.
 #
 # Usage:
-#   fm-procevent.sh register <adapter> <source-id> -- <argv>...
+#   fm-procevent.sh register <adapter> <source-id> [--baseline <epoch>] -- <argv>...
 #   fm-procevent.sh register-task <adapter> <source-id> <task-id> -- <argv>...
 #   fm-procevent.sh register-extension <adapter> <source-id> --config-ref <reference>
 #   fm-procevent.sh start <source-id>
@@ -522,11 +522,18 @@ extension_registration_replacement_safe_locked() {  # <source-id>
 }
 
 cmd_register() {
-  local adapter=${1-} id=${2-} sep=${3-}
-  shift 3 2>/dev/null || usage
+  local adapter=${1-} id=${2-} baseline='' file
+  shift 2 2>/dev/null || usage
   fm_procevent_adapter_valid "$adapter" || die "adapter name must be lowercase alphanumeric or dash: $adapter"
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe and at most 64 characters: $id"
-  [ "$sep" = -- ] || usage
+  if [ "$adapter" = cron ]; then
+    [[ "$id" = cron-* && "${1-}" = --baseline ]] || usage
+    baseline=${2-}
+    case "$baseline" in ''|*[!0-9]*) die "cron baseline must be whole epoch seconds" ;; esac
+    shift 2
+  fi
+  [ "${1-}" = -- ] || usage
+  shift
   [ "$#" -ge 1 ] || die "register needs at least one argv element after --"
   local arg
   for arg in "$@"; do
@@ -535,6 +542,11 @@ cmd_register() {
   [ -f "$(adapter_script "$adapter")" ] || die "no installed adapter for: $adapter"
   state_root_bind create || die "cannot safely prepare the process-event state root"
   fm_procevent_source_lock_acquire "$id" || die "cannot lock the source"
+  if [[ "$adapter" = cron || "$adapter" = webhook ]] \
+    && { [ -e "$(source_file "$id")" ] || [ -L "$(source_file "$id")" ]; }; then
+    fm_procevent_source_lock_release "$id"
+    die "$adapter already armed: $id (retire it first)"
+  fi
   if [ "$(source_kind "$id" 2>/dev/null || true)" = task-owned ]; then
     owner_task=$(source_owner_task "$id")
     fm_procevent_source_lock_release "$id"
@@ -544,7 +556,14 @@ cmd_register() {
     fm_procevent_source_lock_release "$id"
     die "cannot replace extension registration while its prior runner remains active: $id"
   fi
+  if [ "$adapter" = cron ] && ! fm_procevent_cron_baseline_write "$STATE" "$id" "$baseline"; then
+    fm_procevent_source_lock_release "$id"
+    die "cannot record the schedule baseline for $id"
+  fi
   if ! fm_procevent_registration_publish_locked "$STATE" "$adapter" "$id" "$@"; then
+    if [ "$adapter" = cron ] && file=$(fm_procevent_cron_baseline_path "$STATE" "$id"); then
+      rm -f -- "$file"
+    fi
     fm_procevent_source_lock_release "$id"
     die "cannot publish the registration"
   fi
@@ -2168,7 +2187,7 @@ cmd_handled() {
 
 cmd_retire() {
   local id=${1-} condition=${2-} adapter='' sep='' expected_owner='' owner='' pid='' token='' identity='' stop_state owner_state
-  local extension_binding_digest='' round_owner=''
+  local extension_binding_digest='' round_owner='' baseline=''
   fm_procevent_source_id_valid "$id" || die "source id must be path-safe: $id"
   case "$condition" in
     '') [ "$#" -eq 1 ] || usage ;;
@@ -2237,6 +2256,12 @@ cmd_retire() {
     fm_procevent_source_lock_release "$id"
     die "source owner cannot be proved after its registration disappeared: $id"
   fi
+  if [[ "$id" = cron-* && -z "$extension_binding_digest" ]] \
+    && { [ -e "$STATE" ] || [ -L "$STATE" ]; } \
+    && ! baseline=$(fm_procevent_cron_baseline_path "$STATE" "$id"); then
+    fm_procevent_source_lock_release "$id"
+    die "cannot safely access the schedule baseline: $id"
+  fi
   if [ -e "$(fm_procevent_claim_path "$id")" ]; then
     if ! fm_procevent_claim_load_locked "$id" 2>/dev/null; then
       fm_procevent_source_lock_release "$id"
@@ -2268,6 +2293,10 @@ cmd_retire() {
     && ! cleanup_extension_binding_invocations "$extension_binding_digest"; then
     fm_procevent_source_lock_release "$id"
     die "cannot prove external adapter cleanup; source remains registered: $id"
+  fi
+  if [ -n "$baseline" ] && ! rm -f -- "$baseline"; then
+    fm_procevent_source_lock_release "$id"
+    die "cannot remove the schedule baseline: $id"
   fi
   rm -f -- "$(source_file "$id")"
   rm -f -- "$(runner_file "$id")"

@@ -50,35 +50,99 @@ wait_for_result() {  # <home> <source-id>
 # deterministic regardless of the host's local zone offset.
 T0=$(( ($(date +%s) / 86400 - 30) * 86400 ))
 
-test_preview_and_validation() {
-  local H="$TMP_ROOT/h-preview" out lines
+test_arm_validation_and_calendar() {
+  local H="$TMP_ROOT/h-calendar" out bad
   new_home "$H"
-  out=$(FM_PROCEVENT_CRON_NOW=$T0 cron "$H" preview '*/15 * * * *' --count 3) \
-    || fail "preview must accept a valid schedule"
-  lines=$(printf '%s\n' "$out" | grep -c .)
-  assert_equals 3 "$lines" "preview prints the requested number of fire times"
-  out=$(cron "$H" preview '@daily' --count 1) || fail "preview must accept a macro"
-  assert_contains "$out" "T00:00:00" "@daily fires at local midnight"
-  local bad
-  for bad in '61 * * * *' '* * *' '0 0 30 2 *' 'every day at noon' '*/0 * * * *' '5-1 * * * *'; do
-    if cron "$H" preview "$bad" >/dev/null 2>"$TMP_ROOT/preview.err"; then
-      fail "preview must refuse an invalid schedule: $bad"
+  for bad in '@daily' '61 * * * *' '* * *' '0 0 30 2 *' 'every day at noon' '*/0 * * * *' '5-1 * * * *'; do
+    if cron "$H" arm validation --schedule "$bad" --prompt x >/dev/null 2>"$TMP_ROOT/calendar.err"; then
+      fail "arm must refuse an invalid schedule: $bad"
     fi
-    assert_grep "invalid schedule" "$TMP_ROOT/preview.err" "the refusal names the schedule problem: $bad"
+    assert_grep "invalid schedule" "$TMP_ROOT/calendar.err" "the refusal names the schedule problem: $bad"
   done
-  pass "preview lists fire times and refuses invalid or never-firing schedules"
+  out=$(TZ=UTC FM_PROCEVENT_CRON_NOW=1704067200 cron "$H" arm stepped-dom --schedule '0 9 */2 * mon' --prompt x) \
+    || fail "stepped day-of-month schedule did not arm"
+  assert_contains "$out" "2024-01-01T09:00:00" "January 1 is both an odd date and a Monday"
+  out=$(TZ=UTC FM_PROCEVENT_CRON_NOW=1704100800 cron "$H" arm stepped-dow --schedule '0 9 2 * */2' --prompt x) \
+    || fail "stepped day-of-week schedule did not arm"
+  assert_contains "$out" "2024-01-02T09:00:00" "January 2 is a Tuesday and matches both day fields"
+  out=$(TZ=UTC FM_PROCEVENT_CRON_NOW=1704100800 cron "$H" arm next-mon --schedule '0 9 */2 * mon' --prompt x) \
+    || fail "stepped day-of-month schedule did not arm after January 1"
+  assert_contains "$out" "2024-01-15T09:00:00" "January 15 is the next odd Monday"
+  out=$(TZ=UTC FM_PROCEVENT_CRON_NOW=3981312000 cron "$H" arm leap --schedule '0 0 29 2 *' --prompt x) \
+    || fail "leap-day schedule did not arm across 2100"
+  assert_contains "$out" "2104-02-29T00:00:00" "2100 has no leap day and 2104 does"
+  pass "arm validates five fields and handles Vixie day matching and leap gaps"
+}
+
+test_private_state_and_concurrent_arm() {
+  local H="$TMP_ROOT/h-private" out first second success=0 expected
+  new_home "$H"
+  mkdir -m 700 "$H/state/cron"
+  printf '%s\n' "$T0" > "$H/state/cron/cron-race.last"
+  chmod 770 "$H/state"
+  if FM_PROCEVENT_CRON_NOW=$((T0 + 60)) cron "$H" arm race --schedule '* * * * *' --prompt x >/dev/null 2>&1; then
+    fail "arm must refuse a group-writable state root"
+  fi
+  assert_equals "$T0" "$(cat "$H/state/cron/cron-race.last")" "a refused arm leaves the baseline intact"
+  chmod 700 "$H/state"
+  chmod 770 "$H/state/cron"
+  if cron "$H" arm race --schedule '* * * * *' --prompt x >/dev/null 2>&1; then
+    fail "arm must refuse a group-writable cron directory"
+  fi
+  out=$(FM_PROCEVENT_CRON_NOW=$((T0 + 60)) cron "$H" poll cron-race --schedule '* * * * *' --prompt x)
+  assert_contains "$out" "status: error" "poll refuses the same unsafe cron directory"
+  if cron "$H" retire race >/dev/null 2>&1; then
+    fail "retire must refuse the same unsafe cron directory"
+  fi
+  assert_equals "$T0" "$(cat "$H/state/cron/cron-race.last")" "unsafe state is left intact"
+  chmod 700 "$H/state/cron"
+  FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm race --schedule '* * * * *' --prompt first >"$TMP_ROOT/arm-one" 2>&1 &
+  first=$!
+  FM_PROCEVENT_CRON_NOW=$((T0 + 60)) cron "$H" arm race --schedule '* * * * *' --prompt second >"$TMP_ROOT/arm-two" 2>&1 &
+  second=$!
+  if wait "$first"; then success=$((success + 1)); expected=$T0; fi
+  if wait "$second"; then success=$((success + 1)); expected=$((T0 + 60)); fi
+  assert_equals 1 "$success" "only one overlapping arm succeeds"
+  assert_equals "$expected" "$(cat "$H/state/cron/cron-race.last")" "the baseline belongs to the winning arm"
+  cron "$H" retire race >/dev/null || fail "retire failed"
+  assert_absent "$H/state/cron/cron-race.last" "retire removes the schedule baseline"
+  pass "cron keeps baseline access private and serializes concurrent arms"
+}
+
+test_large_backlog() {
+  local H="$TMP_ROOT/h-backlog" out
+  new_home "$H"
+  TZ=UTC FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm backlog --schedule '* * * * *' --prompt x >/dev/null \
+    || fail "arm failed"
+  out=$(TZ=UTC FM_PROCEVENT_CRON_NOW=$((T0 + 1200005 * 60 + 7)) cron "$H" poll cron-backlog \
+    --schedule '* * * * *' --prompt x)
+  assert_contains "$out" "($((T0 + 1200005 * 60)))" "the newest of 1200005 due minutes fires"
+  assert_contains "$out" "missed: 1200004" "every earlier minute is counted"
+  pass "a backlog over one million slots coalesces into one fire"
+}
+
+test_daylight_saving_fold() {
+  local H="$TMP_ROOT/h-fold" out
+  new_home "$H"
+  TZ=America/New_York FM_PROCEVENT_CRON_NOW=1730592000 cron "$H" arm fold --schedule '30 1 * * *' --prompt x >/dev/null \
+    || fail "arm failed"
+  out=$(TZ=America/New_York FM_PROCEVENT_CRON_NOW=1730615500 cron "$H" poll cron-fold \
+    --schedule '30 1 * * *' --prompt x)
+  assert_contains "$out" "2024-11-03T01:30:00-0500 (1730615400)" "the second local 01:30 is the newest slot"
+  assert_contains "$out" "missed: 1" "the first local 01:30 also counted"
+  pass "a repeated local minute has two distinct scheduled slots"
 }
 
 test_arm_retire() {
   local H="$TMP_ROOT/h-arm" out
   new_home "$H"
-  if cron "$H" arm Bad_Name --schedule '@daily' --prompt x 2>/dev/null; then
+  if cron "$H" arm Bad_Name --schedule '0 0 * * *' --prompt x 2>/dev/null; then
     fail "arm must refuse a name that is not lowercase, digits, and dashes"
   fi
-  if cron "$H" arm nightly --schedule '@daily' 2>/dev/null; then
+  if cron "$H" arm nightly --schedule '0 0 * * *' 2>/dev/null; then
     fail "arm must require a prompt"
   fi
-  if cron "$H" arm nightly --schedule '@daily' --prompt $'two\nlines' 2>/dev/null; then
+  if cron "$H" arm nightly --schedule '0 0 * * *' --prompt $'two\nlines' 2>/dev/null; then
     fail "arm must refuse a multi-line prompt"
   fi
   if cron "$H" arm nightly --schedule 'nonsense' --prompt x 2>/dev/null; then
@@ -90,7 +154,7 @@ test_arm_retire() {
   assert_contains "$out" "armed: cron-nightly" "arm reports the canonical source id"
   assert_contains "$out" "next: " "arm reports the next fire time"
   assert_present "$H/state/procevent/cron-nightly.source" "arm registers the process-event source"
-  if cron "$H" arm nightly --schedule '@hourly' --prompt x 2>"$TMP_ROOT/dup.err"; then
+  if cron "$H" arm nightly --schedule '0 * * * *' --prompt x 2>"$TMP_ROOT/dup.err"; then
     fail "re-arming an armed schedule must be refused"
   fi
   assert_grep "already armed" "$TMP_ROOT/dup.err" "the duplicate refusal says why"
@@ -148,7 +212,7 @@ test_poll_error_is_terminal() {
 test_runner_end_to_end() {
   local H="$TMP_ROOT/h-e2e" result
   new_home "$H"
-  FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm digest --schedule '@hourly' --prompt 'Post the hourly digest' >/dev/null \
+  FM_PROCEVENT_CRON_NOW=$T0 cron "$H" arm digest --schedule '0 * * * *' --prompt 'Post the hourly digest' >/dev/null \
     || fail "arm failed"
   FM_PROCEVENT_CRON_NOW=$((T0 + 3600)) pe "$H" reconcile >/dev/null || true
   wait_for_result "$H" cron-digest || fail "the runner never captured the schedule fire"
@@ -163,7 +227,10 @@ test_runner_end_to_end() {
 }
 
 fm_test_run \
-  test_preview_and_validation \
+  test_arm_validation_and_calendar \
+  test_private_state_and_concurrent_arm \
+  test_large_backlog \
+  test_daylight_saving_fold \
   test_arm_retire \
   test_poll_coalesces_and_never_refires \
   test_poll_error_is_terminal \

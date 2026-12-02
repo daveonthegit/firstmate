@@ -4,13 +4,8 @@
 Subcommands (all times are whole Unix epoch seconds, evaluated in the host's
 local time zone, exactly like a classic crontab):
 
-  validate <expr>
-      Exit 0 when <expr> is a supported schedule, 2 with a one-line reason on
-      stderr otherwise.
-
-  next <expr> <after> [<count>]
-      Print the next <count> (default 1) fire times strictly after <after>,
-      one epoch per line.
+  next <expr> <after>
+      Validate the expression and print the next fire time strictly after <after>.
 
   due <expr> <last> <now>
       When at least one fire time falls in (<last>, <now>], print
@@ -21,27 +16,19 @@ local time zone, exactly like a classic crontab):
 Supported syntax: five fields (minute hour day-of-month month day-of-week),
 each `*`, a number, a range `a-b`, a step `*/n` or `a-b/n` or `a/n`, or a
 comma list of those. Months accept jan-dec and weekdays accept sun-sat; 0 and
-7 are both Sunday. The macros @hourly, @daily, @midnight, @weekly, @monthly,
-@yearly, and @annually are accepted. As in Vixie cron, when both day fields
-are restricted a day matches if EITHER matches. Nothing here parses natural
-language.
+7 are both Sunday. As in Vixie cron, a leading wildcard in either day field
+requires both day fields to match. Otherwise either day field may match.
 """
 
+from bisect import bisect_left
+from calendar import timegm
+from datetime import date
 import sys
 import time
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun",
           "jul", "aug", "sep", "oct", "nov", "dec"]
 DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
-MACROS = {
-    "@hourly": "0 * * * *",
-    "@daily": "0 0 * * *",
-    "@midnight": "0 0 * * *",
-    "@weekly": "0 0 * * 0",
-    "@monthly": "0 0 1 * *",
-    "@yearly": "0 0 1 1 *",
-    "@annually": "0 0 1 1 *",
-}
 # (low, high, names, name-offset) per field.
 FIELDS = [
     (0, 59, None, 0),
@@ -50,12 +37,9 @@ FIELDS = [
     (1, 12, MONTHS, 1),
     (0, 7, DAYS, 0),
 ]
-# A minute-by-minute search never needs more than about four years to find a
-# match for any valid expression (Feb 29 on a given weekday), so this bound
-# only stops an impossible schedule such as `0 0 30 2 *`.
-SEARCH_LIMIT_MINUTES = 4 * 366 * 24 * 60
-# `due` coalesces at most this many missed slots before giving up counting.
-MISSED_COUNT_LIMIT = 1_000_000
+DAY_SECONDS = 86400
+EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+SEARCH_DAYS = 146098
 
 
 class CronError(ValueError):
@@ -65,7 +49,7 @@ class CronError(ValueError):
 def parse_value(token, low, high, names, offset):
     if names is not None and token.lower() in names:
         return names.index(token.lower()) + offset
-    if not token.isdigit():
+    if not (token.isascii() and token.isdecimal()):
         raise CronError(f"not a number or name: {token!r}")
     value = int(token)
     if value < low or value > high:
@@ -82,7 +66,7 @@ def parse_field(text, index):
         step = 1
         if "/" in part:
             base, step_text = part.split("/", 1)
-            if not step_text.isdigit() or int(step_text) == 0:
+            if not (step_text.isascii() and step_text.isdecimal()) or int(step_text) == 0:
                 raise CronError(f"bad step: {part!r}")
             step = int(step_text)
         else:
@@ -102,45 +86,73 @@ def parse_field(text, index):
     if index == 4 and 7 in values:
         values.discard(7)
         values.add(0)
-    return values, text == "*"
+    return values, text.startswith("*")
 
 
 def parse(expr):
     if "\n" in expr or "\r" in expr:
         raise CronError("schedule must be one line")
-    text = expr.strip()
-    text = MACROS.get(text.lower(), text)
-    parts = text.split()
+    parts = expr.split()
     if len(parts) != 5:
-        raise CronError("schedule needs exactly five fields or a supported @macro")
-    parsed = [parse_field(part, i) for i, part in enumerate(parts)]
-    return parsed
+        raise CronError("schedule needs exactly five fields")
+    return [parse_field(part, i) for i, part in enumerate(parts)]
 
 
-def matches(parsed, tm):
-    (minutes, _), (hours, _), (doms, dom_star), (months, _), (dows, dow_star) = parsed
-    if tm.tm_min not in minutes or tm.tm_hour not in hours or tm.tm_mon not in months:
+def day_matches(parsed, day):
+    _, _, (doms, dom_star), (months, _), (dows, dow_star) = parsed
+    if day.month not in months:
         return False
-    dom_ok = tm.tm_mday in doms
-    dow_ok = ((tm.tm_wday + 1) % 7) in dows
-    if dom_star or dow_star:
-        return dom_ok and dow_ok
-    return dom_ok or dow_ok
+    dom_ok = day.day in doms
+    dow_ok = ((day.weekday() + 1) % 7) in dows
+    return dom_ok and dow_ok if dom_star or dow_star else dom_ok or dow_ok
+
+
+def utc_offset(epoch):
+    return timegm(time.localtime(epoch)) - epoch
+
+
+def offset_segments(start, end):
+    offset = utc_offset(start)
+    if offset != utc_offset(end - 1):
+        low, high = start, end - 1
+        while low + 1 < high:
+            middle = (low + high) // 2
+            if utc_offset(middle) == offset:
+                low = middle
+            else:
+                high = middle
+        yield start, high, offset
+        start = high
+        offset = utc_offset(start)
+    yield start, end, offset
+
+
+def slot_ranges(parsed, start, end):
+    (minutes, _), (hours, _), *_ = parsed
+    slots = sorted(hour * 3600 + minute * 60 for hour in hours for minute in minutes)
+    while start < end:
+        boundary = min(end, (start // DAY_SECONDS + 1) * DAY_SECONDS)
+        for first, stop, offset in offset_segments(start, boundary):
+            local_end = stop + offset
+            local = first + offset
+            while local < local_end:
+                day_number = local // DAY_SECONDS
+                midnight = day_number * DAY_SECONDS
+                local_stop = min(local_end, midnight + DAY_SECONDS)
+                if day_matches(parsed, date.fromordinal(day_number + EPOCH_ORDINAL)):
+                    left = bisect_left(slots, local - midnight)
+                    right = bisect_left(slots, local_stop - midnight)
+                    if left < right:
+                        base = midnight - offset
+                        yield base + slots[left], base + slots[right - 1], right - left
+                local = local_stop
+        start = boundary
 
 
 def next_after(parsed, after):
-    candidate = (after // 60 + 1) * 60
-    for _ in range(SEARCH_LIMIT_MINUTES):
-        tm = time.localtime(candidate)
-        if tm.tm_sec != 0:
-            # A zone offset that is not a whole minute; realign to the local minute.
-            candidate -= tm.tm_sec
-            if candidate <= after:
-                candidate += 60
-            continue
-        if matches(parsed, tm):
-            return candidate
-        candidate += 60
+    start = after + 1
+    for first, _, _ in slot_ranges(parsed, start, start + SEARCH_DAYS * DAY_SECONDS):
+        return first
     raise CronError("schedule never fires")
 
 
@@ -157,38 +169,24 @@ def main(argv):
         return 2
     command, args = argv[1], argv[2:]
     try:
-        if command == "validate" and len(args) == 1:
-            parsed = parse(args[0])
-            next_after(parsed, int(time.time()))
-            return 0
-        if command == "next" and len(args) in (2, 3):
+        if command == "next" and len(args) == 2:
             parsed = parse(args[0])
             after = need_int(args[1], "after")
-            count = need_int(args[2], "count") if len(args) == 3 else 1
-            if count < 1 or count > 100:
-                raise CronError("count must be 1-100")
-            for _ in range(count):
-                after = next_after(parsed, after)
-                print(after)
+            print(next_after(parsed, after))
             return 0
         if command == "due" and len(args) == 3:
             parsed = parse(args[0])
             last = need_int(args[1], "last")
             now = need_int(args[2], "now")
-            slot = next_after(parsed, last)
-            if slot > now:
-                print(f"wait {slot}")
-                return 0
-            missed = 0
-            while missed < MISSED_COUNT_LIMIT:
-                following = next_after(parsed, slot)
-                if following > now:
-                    break
-                slot = following
-                missed += 1
-            print(f"due {slot} {missed}")
+            count = 0
+            for _, latest, size in slot_ranges(parsed, last + 1, now + 1):
+                count += size
+            if count:
+                print(f"due {latest} {count - 1}")
+            else:
+                print(f"wait {next_after(parsed, last)}")
             return 0
-    except CronError as exc:
+    except (ValueError, OverflowError, OSError) as exc:
         print(f"invalid schedule: {exc}", file=sys.stderr)
         return 2
     print(__doc__, file=sys.stderr)

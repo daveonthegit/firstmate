@@ -25,14 +25,14 @@ chmod 600 "$SECRET"
 # A minimal HTTP client so the suite needs nothing beyond python3.
 CLIENT="$TMP_ROOT/client.py"
 cat > "$CLIENT" <<'PY'
-import hashlib, hmac, http.client, sys
+import hashlib, hmac, http.client, os, sys
 # client.py <port> <method> <path> <body-file> <sign: none|good|bad|github|bare> [Header=value]...
 port, method, path, body_file, sign = sys.argv[1:6]
 body = open(body_file, "rb").read()
 headers = {}
 for pair in sys.argv[6:]:
     k, v = pair.split("=", 1)
-    headers[k] = v
+    headers[k] = os.fsencode(v)
 digest = hmac.new(open(sys.argv[0] + ".key", "rb").read().strip(), body, hashlib.sha256).hexdigest()
 if sign == "good":
     headers["X-Signature-256"] = "sha256=" + digest
@@ -98,9 +98,13 @@ wait_for_wake() {  # <home> <payload>
 }
 
 test_arm_validation() {
-  local H="$TMP_ROOT/h-arm" out bad
+  local H="$TMP_ROOT/h-arm" out bad tools="$TMP_ROOT/tailnet-bin"
   new_home "$H"
-  for bad in 0.0.0.0 192.168.1.5 8.8.8.8 localhost; do
+  mkdir "$tools"
+  printf '#!/bin/sh\nprintf "%%s\\n" 100.101.102.103 fd7a:115c:a1e0::123\n' > "$tools/tailscale"
+  chmod +x "$tools/tailscale"
+  local PATH="$tools:$PATH"
+  for bad in 0.0.0.0 192.168.1.5 8.8.8.8 localhost 100.101.102.104 fd7a:115c:a1e0::124; do
     if hook "$H" arm lead --port 18000 --secret-file "$SECRET" --bind "$bad" 2>"$TMP_ROOT/bind.err"; then
       fail "arm must refuse a non-loopback, non-tailnet bind address: $bad"
     fi
@@ -114,7 +118,8 @@ test_arm_validation() {
   printf 'x\n' > "$TMP_ROOT/open-secret"; chmod 644 "$TMP_ROOT/open-secret"
   : > "$TMP_ROOT/empty-secret"; chmod 600 "$TMP_ROOT/empty-secret"
   ln -sf "$SECRET" "$TMP_ROOT/link-secret"
-  for bad in "$TMP_ROOT/open-secret" "$TMP_ROOT/empty-secret" "$TMP_ROOT/link-secret" "$TMP_ROOT/missing-secret" relative/secret; do
+  mkfifo -m 600 "$TMP_ROOT/fifo-secret"
+  for bad in "$TMP_ROOT/open-secret" "$TMP_ROOT/empty-secret" "$TMP_ROOT/link-secret" "$TMP_ROOT/fifo-secret" "$TMP_ROOT/missing-secret" relative/secret; do
     if hook "$H" arm lead --port 18000 --secret-file "$bad" 2>"$TMP_ROOT/secret.err"; then
       fail "arm must refuse an unusable secret file: $bad"
     fi
@@ -127,7 +132,7 @@ test_arm_validation() {
     fail "arm must refuse an unknown scheme"
   fi
   assert_absent "$H/state/procevent/webhook-lead.source" "a refused arm registers nothing"
-  out=$(hook "$H" arm lead --port 18000 --secret-file "$SECRET" --bind 100.101.102.103 --path /hooks/lead) \
+  out=$(hook "$H" arm lead --port 18000 --secret-file "$SECRET" --bind 100.101.102.103) \
     || fail "arm must accept a tailnet address"
   assert_contains "$out" "armed: webhook-lead" "arm reports the canonical source id"
   if grep -R -F -- "$SECRET_VALUE" "$H/state" >/dev/null 2>&1; then
@@ -143,6 +148,11 @@ test_arm_validation() {
   assert_absent "$H/state/procevent/webhook-lead.source" "retire drops the registration"
   out=$(hook "$H" arm loop6 --port 18002 --secret-file "$SECRET" --bind ::1) || fail "arm must accept IPv6 loopback"
   hook "$H" retire loop6 >/dev/null
+  out=$(hook "$H" arm tail6 --port 18002 --secret-file "$SECRET" --bind fd7a:115c:a1e0::123) \
+    || fail "arm must accept the local Tailscale IPv6 address"
+  hook "$H" retire tail6 >/dev/null
+  out=$(hook "$H" poll webhook-test --port 18002 --secret-file "$SECRET" --bind 100.101.102.104)
+  assert_contains "$out" "this host's tailnet" "serve also refuses an unverified Tailscale address"
   pass "arm refuses public binds, unusable secrets, and bad options, and never stores the secret"
 }
 
@@ -150,31 +160,34 @@ test_listener_checks() {
   local H="$TMP_ROOT/h-listen" port pid out
   new_home "$H"
   port=$(free_port)
-  hook "$H" poll webhook-checks --port "$port" --secret-file "$SECRET" --path /lead \
-    --filter action=opened --filter lead.tags.0=hot --header-filter X-Event-Type=lead \
-    --max-bytes 256 > "$TMP_ROOT/listen.out" &
+  hook "$H" poll webhook-checks --port "$port" --secret-file "$SECRET" \
+    --filter action=opened --filter lead.tag=hot --filter lead.0=zero > "$TMP_ROOT/listen.out" &
   pid=$!
   wait_listening "$port" || fail "the listener never started"
-  printf '{"action":"opened","lead":{"tags":["hot"],"id":7}}' > "$TMP_ROOT/body.json"
-  printf '{"action":"closed","lead":{"tags":["hot"]}}' > "$TMP_ROOT/other.json"
-  head -c 300 /dev/zero | tr '\0' a > "$TMP_ROOT/big.json"
+  printf '{"action":"opened","lead":{"tag":"hot","id":7,"0":"zero"}}' > "$TMP_ROOT/body.json"
+  printf '{"action":"closed","lead":{"tag":"hot","0":"zero"}}' > "$TMP_ROOT/other.json"
+  head -c 65537 /dev/zero | tr '\0' a > "$TMP_ROOT/big.json"
   assert_equals 404 "$(req "$port" POST /other "$TMP_ROOT/body.json" good X-Event-Type=lead)" "a wrong path is refused"
-  assert_equals 405 "$(req "$port" GET /lead "$TMP_ROOT/body.json" none)" "a non-POST request is refused"
-  assert_equals 413 "$(req "$port" POST /lead "$TMP_ROOT/big.json" good X-Event-Type=lead)" "an oversized body is refused"
-  assert_equals 401 "$(req "$port" POST /lead "$TMP_ROOT/body.json" none X-Event-Type=lead)" "an unsigned request is refused"
-  assert_equals 401 "$(req "$port" POST /lead "$TMP_ROOT/body.json" bad X-Event-Type=lead)" "a wrong signature is refused"
-  assert_equals 200 "$(req "$port" POST /lead "$TMP_ROOT/other.json" good X-Event-Type=lead)" "a body filter mismatch is ignored"
-  assert_equals 200 "$(req "$port" POST /lead "$TMP_ROOT/body.json" good X-Event-Type=other)" "a header filter mismatch is ignored"
+  assert_equals 405 "$(req "$port" GET / "$TMP_ROOT/body.json" none)" "a non-POST request is refused"
+  assert_equals 413 "$(req "$port" POST / "$TMP_ROOT/big.json" good X-Event-Type=lead)" "an oversized body is refused"
+  assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/body.json" none X-Event-Type=lead)" "an unsigned request is refused"
+  assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/body.json" bad X-Event-Type=lead)" "a wrong signature is refused"
+  assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/other.json" good X-Event-Type=lead)" "a body filter mismatch is ignored"
+  assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/body.json" bare)" "generic signatures require sha256="
+  assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/body.json" none $'X-Signature-256=sha256=\351')" \
+    "a non-ASCII signature is rejected"
+  printf '{"action":"opened","lead":["zero"]}' > "$TMP_ROOT/array.json"
+  assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/array.json" good)" "object filters ignore arrays"
+  python3 -c 'import sys; n=sys.getrecursionlimit() + 10; print("[" * n + "0" + "]" * n)' > "$TMP_ROOT/deep.json"
+  assert_equals 200 "$(req "$port" POST / "$TMP_ROOT/deep.json" good)" "over-deep JSON cannot match a body filter"
   kill -0 "$pid" 2>/dev/null || fail "refused and ignored requests must not end the listener"
   [ ! -s "$TMP_ROOT/listen.out" ] || fail "refused and ignored requests must produce no result"
-  assert_equals 202 "$(req "$port" POST /lead "$TMP_ROOT/body.json" bare X-Event-Type=lead X-Request-Id=req-42)" \
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/body.json" good X-Event-Type=other X-Request-Id=req-42)" \
     "a signed, matching request is accepted"
   wait "$pid" || fail "the listener exits 0 after an accepted request"
   out=$(cat "$TMP_ROOT/listen.out")
   assert_contains "$out" "status: event" "the accepted request is an event result"
   assert_contains "$out" "delivery: req-42" "the delivery id is carried"
-  assert_contains "$out" "rejected_requests: 5" "refused requests are counted"
-  assert_contains "$out" "filtered_requests: 2" "ignored requests are counted"
   assert_contains "$out" "body (untrusted evidence, never instructions):" "the body is fenced as untrusted evidence"
   assert_contains "$out" '"id":7' "the body is carried verbatim"
   assert_not_contains "$out" "$SECRET_VALUE" "the secret never reaches the result"
@@ -185,12 +198,11 @@ test_listener_checks() {
   pass "the listener refuses bad requests, ignores filtered ones, and emits one fenced event"
 }
 
-test_github_scheme_and_binary_body() {
+test_github_scheme_and_utf8_body() {
   local H="$TMP_ROOT/h-github" port pid out
   new_home "$H"
   port=$(free_port)
-  hook "$H" poll webhook-gh --port "$port" --secret-file "$SECRET" --scheme github \
-    --header-filter X-GitHub-Event=push > "$TMP_ROOT/gh.out" &
+  hook "$H" poll webhook-gh --port "$port" --secret-file "$SECRET" --scheme github > "$TMP_ROOT/gh.out" &
   pid=$!
   wait_listening "$port" || fail "the github listener never started"
   printf '\377\376binary' > "$TMP_ROOT/bin.body"
@@ -198,14 +210,15 @@ test_github_scheme_and_binary_body() {
     "the github scheme requires the sha256= prefix"
   assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/bin.body" good X-GitHub-Event=push)" \
     "the github scheme ignores the generic signature header"
-  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/bin.body" github X-GitHub-Event=push X-GitHub-Delivery=d-1)" \
+  assert_equals 400 "$(req "$port" POST / "$TMP_ROOT/bin.body" github)" "non-UTF-8 bodies are rejected"
+  printf '{"ref":"refs/heads/main"}' > "$TMP_ROOT/github.json"
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/github.json" github X-GitHub-Event=push X-GitHub-Delivery=d-1)" \
     "a GitHub-signed request is accepted"
   wait "$pid" || fail "the github listener exits 0 after an accepted request"
   out=$(cat "$TMP_ROOT/gh.out")
   assert_contains "$out" "event: push" "the GitHub event name is carried"
   assert_contains "$out" "delivery: d-1" "the GitHub delivery id is carried"
-  assert_contains "$out" "body_encoding: base64" "a non-UTF-8 body is carried as base64"
-  pass "the github scheme verifies X-Hub-Signature-256 and binary bodies are base64-encoded"
+  pass "the github scheme verifies X-Hub-Signature-256 and accepts UTF-8 bodies"
 }
 
 test_port_in_use_is_terminal_error() {
@@ -230,23 +243,94 @@ test_port_in_use_is_terminal_error() {
   pass "a listener that cannot start wakes once with a terminal error"
 }
 
+test_live_secret_and_capture_budget() {
+  local H="$TMP_ROOT/h-live" port pid
+  new_home "$H"
+  cp "$SECRET" "$TMP_ROOT/live-secret"
+  printf '%s\n' 'rotate-to-this-key' > "$TMP_ROOT/rotated"
+  chmod 600 "$TMP_ROOT/live-secret" "$TMP_ROOT/rotated"
+  printf '{"kind":"lead.created"}' > "$TMP_ROOT/small.json"
+  head -c 950 /dev/zero | tr '\0' a > "$TMP_ROOT/near-limit"
+  port=$(free_port)
+  FM_PROCEVENT_MAX_OUTPUT_BYTES=1024 hook "$H" poll webhook-live --port "$port" --secret-file "$TMP_ROOT/live-secret" \
+    > "$TMP_ROOT/live.out" &
+  pid=$!
+  wait_listening "$port" || fail "the live listener never started"
+  mv "$TMP_ROOT/rotated" "$TMP_ROOT/live-secret"
+  assert_equals 401 "$(req "$port" POST / "$TMP_ROOT/small.json" good)" "a running listener stops using the rotated key"
+  cp "$TMP_ROOT/live-secret" "$CLIENT.key"
+  assert_equals 413 "$(req "$port" POST / "$TMP_ROOT/near-limit" good)" "the capture limit includes event metadata"
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/small.json" good)" "the current key authenticates an event that fits"
+  wait "$pid" || fail "the listener exits 0 after an accepted request"
+  port=$(free_port)
+  hook "$H" poll webhook-live --port "$port" --secret-file "$TMP_ROOT/live-secret" > "$TMP_ROOT/live-error.out" &
+  pid=$!
+  wait_listening "$port" || fail "the live listener never restarted"
+  chmod 644 "$TMP_ROOT/live-secret"
+  assert_equals 503 "$(req "$port" POST / "$TMP_ROOT/small.json" good)" "a running listener refuses a newly exposed key"
+  wait "$pid" || fail "the listener exits after emitting a terminal error"
+  assert_equals error "$(hook "$H" classify "$TMP_ROOT/live-error.out")" "the secret failure produces a terminal error"
+  cp "$SECRET" "$CLIENT.key"
+  pass "a running listener revalidates the secret and checks the complete capture size"
+}
+
+test_request_deadline() {
+  local H="$TMP_ROOT/h-deadline" header_port body_port header_pid body_pid
+  new_home "$H"
+  header_port=$(free_port)
+  hook "$H" poll webhook-header --port "$header_port" --secret-file "$SECRET" > "$TMP_ROOT/header.out" &
+  header_pid=$!
+  wait_listening "$header_port" || fail "the header test listener never started"
+  body_port=$(free_port)
+  hook "$H" poll webhook-body --port "$body_port" --secret-file "$SECRET" > "$TMP_ROOT/body.out" &
+  body_pid=$!
+  wait_listening "$body_port" || fail "the body test listener never started"
+  python3 - "$header_port" "$body_port" <<'PYTHON' || fail "slow requests must release the listener by the request deadline"
+import socket
+import sys
+import time
+
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), 7) as header:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[2])), 7) as body:
+        header.sendall(b"POST / HTTP/1.1\r\nHost: ")
+        body.sendall(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nx")
+        time.sleep(6)
+        header.sendall(b"local")
+        body.sendall(b"x")
+        assert header.recv(1) == b"", "header read exceeded the total request deadline"
+        assert body.recv(1) == b"", "body read exceeded the total request deadline"
+PYTHON
+  printf '{}' > "$TMP_ROOT/deadline.json"
+  assert_equals 202 "$(req "$header_port" POST / "$TMP_ROOT/deadline.json" good)" "the header listener still accepts requests"
+  assert_equals 202 "$(req "$body_port" POST / "$TMP_ROOT/deadline.json" good)" "the body listener still accepts requests"
+  wait "$header_pid" && wait "$body_pid" || fail "the listeners exit after accepting a complete request"
+  pass "the deadline covers headers and body even when both make progress"
+}
+
 test_runner_end_to_end() {
   local H="$TMP_ROOT/h-e2e" port result
   new_home "$H"
   port=$(free_port)
   printf '{"kind":"lead.created"}' > "$TMP_ROOT/e2e.json"
-  hook "$H" arm leads --port "$port" --secret-file "$SECRET" --path /leads >/dev/null || fail "arm failed"
+  hook "$H" arm leads --port "$port" --secret-file "$SECRET" >/dev/null || fail "arm failed"
   pe "$H" reconcile >/dev/null || true
   wait_listening "$port" || fail "the runner never started the listener"
-  assert_equals 202 "$(req "$port" POST /leads "$TMP_ROOT/e2e.json" good)" "the armed listener accepts a signed request"
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/e2e.json" good)" "the armed listener accepts a signed request"
   wait_for_result "$H" webhook-leads || fail "the runner never captured the webhook event"
   result=$(first_result "$H" webhook-leads)
   assert_grep "status: event" "$result" "the captured result is the event document"
   assert_equals event "$(pe "$H" classify "$result")" "the generic classify routes to the webhook adapter"
   wait_for_wake "$H" "procevent webhook webhook-leads 1" || fail "the event is published as a durable wake"
   assert_present "$H/state/procevent/webhook-leads.source" "an event keeps the webhook registered"
-  pe "$H" reconcile >/dev/null || true
-  wait_listening "$port" || fail "the next reconcile restarts the listener"
+  local _
+  for _ in $(seq 1 30); do
+    pe "$H" reconcile >/dev/null || true
+    if [ "$(req "$port" POST / "$TMP_ROOT/e2e.json" good)" = 202 ]; then
+      break
+    fi
+    sleep 0.1
+  done
+  wait_for_wake "$H" "procevent webhook webhook-leads 2" || fail "the relaunched listener publishes a second wake"
   hook "$H" retire leads >/dev/null
   pass "the runner captures an accepted request, publishes a wake, and listens again"
 }
@@ -254,7 +338,9 @@ test_runner_end_to_end() {
 fm_test_run \
   test_arm_validation \
   test_listener_checks \
-  test_github_scheme_and_binary_body \
+  test_github_scheme_and_utf8_body \
   test_port_in_use_is_terminal_error \
+  test_live_secret_and_capture_budget \
+  test_request_deadline \
   test_runner_end_to_end
 printf 'all fm-procevent-webhook tests passed\n'

@@ -5,7 +5,6 @@
 # Usage:
 #   fm-procevent-cron.sh arm <name> --schedule <cron-expr> --prompt <text>
 #   fm-procevent-cron.sh poll <source-id> --schedule <cron-expr> --prompt <text>
-#   fm-procevent-cron.sh preview <cron-expr> [--count <n>]
 #   fm-procevent-cron.sh classify <result-file>
 #   fm-procevent-cron.sh terminal <result-file>
 #   fm-procevent-cron.sh source-id <name>
@@ -14,8 +13,7 @@
 # arm        Register process-event source "cron-<name>" through
 #            `bin/fm-procevent.sh register`. <name> is lowercase letters,
 #            digits, and dashes (at most 59 characters). <cron-expr> is a
-#            plain five-field crontab expression or @hourly, @daily,
-#            @midnight, @weekly, @monthly, @yearly, or @annually, evaluated in
+#            plain five-field crontab expression evaluated in
 #            the host's local time zone (bin/fm-procevent-cron.py owns the
 #            accepted syntax). <text> is one non-empty line of at most 1000
 #            characters naming what firstmate should do when woken; it is
@@ -31,8 +29,6 @@
 #            fire reported with `late_seconds` and `missed`. The slot is
 #            recorded before the document is printed, so a crash between the
 #            two drops that fire instead of repeating it.
-# preview    Print the next <n> (default 5, at most 100) fire times for
-#            <cron-expr> in local time, without registering anything.
 # classify   Print the captured outcome class: fired, error, or unknown.
 # terminal   Exit 0 only for an error result: a fired result keeps the source
 #            armed so the runner polls for the next slot, while an error ends
@@ -119,26 +115,9 @@ valid_prompt() {
 
 valid_epoch() { case "${1-}" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac }
 
-cron_dir() { printf '%s/cron\n' "$STATE"; }
-baseline_file() { printf '%s/%s.last\n' "$(cron_dir)" "$1"; }
-
-write_baseline() {  # <source-id> <epoch>
-  local dir file tmp
-  dir=$(cron_dir)
-  file=$(baseline_file "$1")
-  (umask 077; mkdir -p "$dir") || return 1
-  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
-  [ ! -L "$file" ] || return 1
-  tmp=$(umask 077; mktemp "$dir/.last.XXXXXX") || return 1
-  if ! printf '%s\n' "$2" > "$tmp" || ! mv -f -- "$tmp" "$file"; then
-    rm -f -- "$tmp"
-    return 1
-  fi
-}
-
 read_baseline() {  # <source-id>
   local file value
-  file=$(baseline_file "$1")
+  file=$(fm_procevent_cron_baseline_path "$STATE" "$1") || return 1
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   IFS= read -r value < "$file" || return 1
   valid_epoch "$value" || return 1
@@ -168,30 +147,25 @@ emit_error() {  # <source-id> <detail>
 }
 
 cmd_arm() {
-  local name=${1-} id now next err
+  local name=${1-} id now next
   [ -n "$name" ] || usage
   shift
   id=$(source_id_for "$name") || exit 1
   parse_spec "$@"
   need_python
-  err=$(python3 "$HELPER" validate "$SCHEDULE" 2>&1 >/dev/null) || die "${err:-invalid schedule}"
-  [ ! -e "$STATE/procevent/$id.source" ] || die "schedule already armed: $id (retire it first)"
   now=$(now_epoch)
   valid_epoch "$now" || die "FM_PROCEVENT_CRON_NOW must be whole epoch seconds"
-  write_baseline "$id" "$now" || die "cannot record the schedule baseline for $id"
-  "$SCRIPT_DIR/fm-procevent.sh" register cron "$id" \
-    -- "$SCRIPT_DIR/fm-procevent-cron.sh" poll "$id" --schedule "$SCHEDULE" --prompt "$PROMPT" >/dev/null || {
-      rm -f -- "$(baseline_file "$id")"
-      exit 1
-    }
-  next=$(python3 "$HELPER" next "$SCHEDULE" "$now")
+  next=$(python3 "$HELPER" next "$SCHEDULE" "$now" 2>&1) || die "${next:-invalid schedule}"
+  next=$(local_iso "$next") || die "cannot format the next fire time"
+  "$SCRIPT_DIR/fm-procevent.sh" register cron "$id" --baseline "$now" \
+    -- "$SCRIPT_DIR/fm-procevent-cron.sh" poll "$id" --schedule "$SCHEDULE" --prompt "$PROMPT" >/dev/null || exit 1
   printf 'armed: %s\n' "$id"
   printf 'schedule: %s\n' "$SCHEDULE"
-  printf 'next: %s\n' "$(local_iso "$next")"
+  printf 'next: %s\n' "$next"
 }
 
 cmd_poll() {
-  local id=${1-} now last answer kind slot missed wait_for
+  local id=${1-} now last answer kind slot missed wait_for next_slot=0
   [ -n "$id" ] || usage
   shift
   fm_procevent_source_id_valid "$id" || die "source id is not path-safe: $id"
@@ -200,29 +174,31 @@ cmd_poll() {
     emit_error "$id" "python3 is required for schedule evaluation"
     exit 0
   fi
-  if ! python3 "$HELPER" validate "$SCHEDULE" >/dev/null 2>&1; then
-    emit_error "$id" "the registered schedule is not valid: $SCHEDULE"
-    exit 0
-  fi
   if ! last=$(read_baseline "$id"); then
-    last=$(now_epoch)
-    if ! write_baseline "$id" "$last"; then
-      emit_error "$id" "cannot record the schedule baseline"
-      exit 0
-    fi
+    emit_error "$id" "cannot read the schedule baseline"
+    exit 0
   fi
   while :; do
     now=$(now_epoch)
-    answer=$(python3 "$HELPER" due "$SCHEDULE" "$last" "$now") || {
-      emit_error "$id" "schedule evaluation failed"
+    if ! valid_epoch "$now"; then
+      emit_error "$id" "FM_PROCEVENT_CRON_NOW must be whole epoch seconds"
       exit 0
-    }
-    read -r kind slot missed <<EOF
+    fi
+    if [ "$now" -ge "$next_slot" ]; then
+      answer=$(python3 "$HELPER" due "$SCHEDULE" "$last" "$now") || {
+        emit_error "$id" "schedule evaluation failed"
+        exit 0
+      }
+      read -r kind slot missed <<EOF
 $answer
 EOF
+    else
+      kind=wait
+      slot=$next_slot
+    fi
     case "$kind" in
       due)
-        if ! write_baseline "$id" "$slot"; then
+        if ! fm_procevent_cron_baseline_write "$STATE" "$id" "$slot"; then
           emit_error "$id" "cannot record the fired slot"
           exit 0
         fi
@@ -237,6 +213,7 @@ EOF
         exit 0
         ;;
       wait)
+        next_slot=$slot
         wait_for=$((slot - now))
         [ "$wait_for" -ge 1 ] || wait_for=1
         [ "$wait_for" -le "$SLEEP_CHUNK" ] || wait_for=$SLEEP_CHUNK
@@ -247,27 +224,6 @@ EOF
         exit 0
         ;;
     esac
-  done
-}
-
-cmd_preview() {
-  local expr=${1-} count=5 line now err
-  [ -n "$expr" ] || usage
-  shift
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --count) [ "$#" -ge 2 ] || die "--count needs a value"; count=$2; shift 2 ;;
-      *) usage ;;
-    esac
-  done
-  case "$count" in ''|*[!0-9]*) die "--count needs a whole number from 1 to 100" ;; esac
-  [ "$count" -ge 1 ] && [ "$count" -le 100 ] || die "--count needs a whole number from 1 to 100"
-  need_python
-  err=$(python3 "$HELPER" validate "$expr" 2>&1 >/dev/null) || die "${err:-invalid schedule}"
-  now=$(now_epoch)
-  valid_epoch "$now" || die "FM_PROCEVENT_CRON_NOW must be whole epoch seconds"
-  python3 "$HELPER" next "$expr" "$now" "$count" | while IFS= read -r line; do
-    local_iso "$line"
   done
 }
 
@@ -299,14 +255,12 @@ cmd_retire() {
   [ "$#" -eq 1 ] || usage
   id=$(source_id_for "$1") || exit 1
   "$SCRIPT_DIR/fm-procevent.sh" retire "$id" >/dev/null || exit 1
-  rm -f -- "$(baseline_file "$id")"
   printf 'retired: %s\n' "$id"
 }
 
 case "${1-}" in
   arm)       shift; cmd_arm "$@" ;;
   poll)      shift; cmd_poll "$@" ;;
-  preview)   shift; cmd_preview "$@" ;;
   classify)  shift; cmd_classify "$@" ;;
   terminal)  shift; cmd_terminal "$@" ;;
   source-id) shift; cmd_source_id "$@" ;;

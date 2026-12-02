@@ -3342,12 +3342,12 @@ A fired slot is recorded before its result is printed, so a slot is never fired 
 Its child runs only while the home is supervised, so a fire is delivered on the first supervision cycle after it is due.
 Python 3 evaluates the schedule.
 
-The optional inbound webhook adapter, [`bin/fm-procevent-webhook.sh`](../bin/fm-procevent-webhook.sh), listens only on a loopback address or a Tailscale address and refuses every other bind address, including `0.0.0.0`; exposing it to the public internet is out of scope.
-Each request must carry an HMAC-SHA256 signature over its raw body, using either the generic scheme or GitHub's `X-Hub-Signature-256`, and may then be required to match simple JSON-body and header filters.
-The shared secret lives in a private, user-owned file whose absolute path is the only thing registered; the listener reads it at startup and never writes it to a log, result, or response, and a secret file that becomes readable by others stops the listener.
+The optional inbound webhook adapter, [`bin/fm-procevent-webhook.sh`](../bin/fm-procevent-webhook.sh), binds to loopback or an address verified by the local Tailscale client at arm and listener startup.
+Each request must carry an HMAC-SHA256 signature over its raw body, using either the generic scheme or GitHub's `X-Hub-Signature-256`, and may then be required to match values at dotted JSON object paths.
+The shared secret lives in a private, user-owned file whose absolute path is the only thing registered; the listener verifies it at startup, reads the current file before authenticating each request, and stops if the file becomes unusable.
 A refused or filtered request is answered with an HTTP status and never wakes Firstmate.
 The first accepted request ends that listener's poll with one captured result, and the listener restarts on the next supervision cycle, so a sender must retry a refused connection in that gap.
-A listener that cannot start, such as one whose port is in use, wakes Firstmate once with a terminal error instead of retrying.
+A listener that cannot bind or use its secret wakes Firstmate once with a terminal error.
 A valid signature proves only that the sender holds the secret: the captured body is untrusted evidence, and the adapter never acts on webhook content.
 Python 3 runs the listener.
 Both adapter headers own their flags, result documents, and HTTP answers; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling.

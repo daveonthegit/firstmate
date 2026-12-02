@@ -1039,6 +1039,31 @@ fm_procevent_private_directory_valid() {
   [ "$canonical" = "$normalized" ]
 }
 
+fm_procevent_cron_baseline_path() {
+  local state=$1 id=$2 dir
+  fm_procevent_source_id_valid "$id" || return 1
+  state=$(fm_procevent_state_root_resolve "$state") || return 1
+  dir="$state/cron"
+  if [ -e "$dir" ] || [ -L "$dir" ]; then
+    fm_procevent_private_directory_valid "$dir" 1 || return 1
+  elif [ "${3-}" = create ]; then
+    (umask 077; mkdir -p -- "$dir") || return 1
+    fm_procevent_private_directory_valid "$dir" 1 || return 1
+  fi
+  printf '%s/%s.last\n' "$dir" "$id"
+}
+
+fm_procevent_cron_baseline_write() {
+  local file tmp
+  file=$(fm_procevent_cron_baseline_path "$1" "$2" create) || return 1
+  [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } || return 1
+  tmp=$(umask 077; mktemp "${file%/*}/.last.XXXXXX") || return 1
+  if ! printf '%s\n' "$3" > "$tmp" || ! mv -f -- "$tmp" "$file"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
 fm_procevent_capture_inbox_prepare() {
   local state=$1 inbox
   state=$(fm_procevent_state_root_resolve "$state") || return 1
