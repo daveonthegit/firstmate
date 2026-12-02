@@ -276,8 +276,8 @@ test_forge_selection_renders_correct_cli() {
   assert_grep 'confirm it is not a draft (`tea api --repo <owner>/<repo> /repos/{owner}/{repo}/pulls/<number>` must show `draft` as false' "$brief" \
     "a no-mistakes --forge forgejo DOD must read the draft state through tea"
   # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-  assert_grep 'returns `checks-passed`, `passed-with-override`, or `passed-with-skips` with a published PR' "$brief" \
-    "a no-mistakes --forge forgejo brief must cover published PRs with an override or skipped CI"
+  assert_grep 'When /no-mistakes returns its outcome and the run published a PR, whatever the outcome name' "$brief" \
+    "a no-mistakes --forge forgejo brief must key the merge-risk edit on a published PR, not on a list of outcome names"
   assert_grep 'Submit the private body file through the forge CLI in one PR body edit before reporting done' "$brief" \
     "a no-mistakes --forge forgejo brief must require the merge-risk body edit"
   assert_no_grep 'gh-axi pr view' "$brief" \
@@ -578,11 +578,11 @@ test_pr_based_dod_requires_merge_risk() {
   brief="$home/data/brief-risk-no-mistakes-auto/brief.md"
   assert_grep 'Use the forge CLI for the PR or MR to read its full current body fresh' "$brief" \
     "no-mistakes: the worker must read the current body after publication"
-  assert_grep 'Record any approved Test or CI verification exception and name the affected check only when one was identified' "$brief" \
+  assert_grep 'any approved Test or CI verification exception, naming the affected check only when one was identified' "$brief" \
     "no-mistakes: merge risk must record an approved exception even without a named check"
   assert_grep "Keep the operator's approval reason private" "$brief" \
     "no-mistakes: merge risk must keep the local approval reason private"
-  assert_grep 'If the run skipped CI, record the skipped CI step as missing verification' "$brief" \
+  assert_grep 'and a skipped CI step as missing verification' "$brief" \
     "no-mistakes: merge risk must disclose a skipped CI step"
   assert_grep 'record that no forge checks ran' "$brief" \
     "no-mistakes: merge risk must distinguish empty forge CI from passing checks"

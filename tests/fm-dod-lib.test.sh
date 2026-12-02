@@ -629,8 +629,10 @@ test_pr_based_dod_draft_check_uses_gh_axi() {
       "$mode: DoD must read the draft state through gh-axi"
     if [ "$mode" = no-mistakes ]; then
       # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-      assert_grep 'After /no-mistakes returns `checks-passed`, `passed-with-override`, or `passed-with-skips` with a published PR' "$out" \
-        "$mode: automatic delivery must update merge risk for a published PR even when CI was skipped"
+      assert_grep 'When /no-mistakes returns its outcome and the run published a PR, whatever the outcome name' "$out" \
+        "$mode: automatic delivery must update merge risk for any published PR, whatever the run's outcome"
+      assert_grep 'whether green, failed, or still pending' "$out" \
+        "$mode: the merge-risk section must record the actual verification state"
       assert_grep 'preserving the rest of the fresh body, including its attestation and issue links' "$out" \
         "$mode: the merge-risk body edit must preserve current pipeline content"
     fi

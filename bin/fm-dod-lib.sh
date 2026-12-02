@@ -796,13 +796,12 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-After /no-mistakes returns \`checks-passed\`, \`passed-with-override\`, or \`passed-with-skips\` with a published PR, read the PR back from the forge and confirm it is not a draft $draft_check
+When /no-mistakes returns its outcome and the run published a PR, whatever the outcome name, read the PR back from the forge and confirm it is not a draft $draft_check
 If the run continues monitoring in the background, proceed at that return without waiting for merge.
 A draft cannot be merged, so a done report on one leaves the merge unasked.
 Use the forge CLI for the PR or MR to read its full current body fresh, following the brief's forge instructions. Add or update the Merge risk section for the current head in a private body file, preserving the rest of the fresh body, including its attestation and issue links.
 $(fm_pr_merge_risk_paragraph)
-Record the actual forge CI verdict for the PR head when available. If the run skipped CI, record the skipped CI step as missing verification. If the forge reports zero checks in a \`no_ci: true\` repository, record that no forge checks ran.
-Record any approved Test or CI verification exception and name the affected check only when one was identified. Keep the operator's approval reason private.
+Record the actual verification state for the PR head: the forge CI verdict when available, whether green, failed, or still pending; any approved Test or CI verification exception, naming the affected check only when one was identified; and a skipped CI step as missing verification. If the forge reports zero checks in a \`no_ci: true\` repository, record that no forge checks ran. Keep the operator's approval reason private.
 Submit the private body file through the forge CLI in one PR body edit before reporting done. Use file or stdin input for the body.
 Before reporting done, make sure this copy's HEAD is a commit the /no-mistakes run pushed. Commit nothing after the run.
 Then append \`done [at=<epoch>]: PR {url} checks green\` only when the forge reports at least one check for that head and all checks passed, even if the local Test step had an approved exception. Otherwise append \`done [at=<epoch>]: PR {url}\`. Stop after reporting.
