@@ -716,6 +716,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/skill-distillation/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/validation-supervision/SKILL.md",
       "audience": "agent-runtime"
     }

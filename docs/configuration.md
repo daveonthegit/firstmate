@@ -103,6 +103,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Captain preferences and optional shared captain preferences.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
+- Staged local-skill drafts under `data/skill-drafts/` and local-skill usage, pin, and archive records under `data/local-skills/` ([`bin/fm-local-skill-lib.sh`](../bin/fm-local-skill-lib.sh)).
 - The optional [supervisor lease](#supervisor-lease-datasupervisorlease), only when `data/` is a git repository with a remote.
 
 `state/` holds runtime records:
