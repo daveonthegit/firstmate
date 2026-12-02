@@ -2710,7 +2710,11 @@ A project whose reviews are created by a review tool that uploads its own snapsh
 
 ## PR text selection (data/projects.md pr= token)
 
-A project with no `pr=` token keeps today's behavior: the no-mistakes pipeline's `pr` step writes the pull request title and body and refreshes them on every validated push.
+For automatic `no-mistakes` PR delivery, the pipeline's `pr` step writes the title and body and refreshes them on every validated push.
+Once the pipeline returns a green CI verdict, the ship brief directs the worker to add or refresh `Merge risk` for the validated head before reporting done, preserving the attestation, issue links, and the rest of the current body.
+When the worker authors the PR body in `pr=manual` or `direct-PR` delivery, it includes `Merge risk` in the body it publishes.
+The [ship brief contract](../bin/fm-dod-lib.sh) defines the section's requirements for reversibility, blast radius, and verification evidence.
+
 A project whose outside maintainer reviews and merges, and whose hand-written PR text the pipeline would overwrite, is registered `[no-mistakes pr=manual]`.
 `pr=manual` is the one accepted value, off by default, read like `forge=`: `bin/fm-project-mode.sh --pr <name>` reads it back, and its header owns the grammar and refusals.
 It applies to a `no-mistakes` ship on a project with no `forge=` binding only, so the registry refuses it on `direct-PR`, which already leaves the PR text to the worker, on `local-only`, which opens no PR, and beside a forge.
