@@ -76,7 +76,9 @@ FM_HOME=$(CDPATH='' cd -- "${FM_HOME:-$FM_ROOT}" && pwd -P) || die "cannot resol
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 DATA=
 if [ -n "${FM_DATA_OVERRIDE:-}" ] &&
-  fm_backlog_directory_present "$FM_DATA_OVERRIDE" "data directory"; then
+  fm_backlog_directory_present "$FM_DATA_OVERRIDE" "data directory" &&
+  (CDPATH='' cd -L -- "$FM_DATA_OVERRIDE" 2>/dev/null &&
+    fm_backlog_record_parent_authorized "$PWD/." "data directory" "$PWD" parent-only); then
   DATA=$(fm_backlog_data_absolute "$FM_DATA_OVERRIDE" 2>/dev/null) || DATA=
 fi
 if [ -z "$DATA" ]; then

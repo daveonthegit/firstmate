@@ -327,6 +327,27 @@ test_relocated_data() {
   pass "fm-recall: valid data overrides replace the default corpus"
 }
 
+test_relocated_data_rejects_home_escape() {
+  local sibling override out rc
+  new_case data-escape
+  seed_home
+  sibling="$TMP_ROOT/data-escape/sibling"
+  mkdir -p "$sibling/data/scout-b"
+  printf 'backend = "markdown"\n' > "$sibling/.tasks.toml"
+  printf 'The kingfisher finding.\n' > "$sibling/data/scout-b/report.md"
+  ln -s "$sibling" "$HOME_DIR/bridge"
+
+  for override in "$HOME_DIR/bridge/data" "./home/bridge/data"; do
+    rc=0
+    out=$(cd "$TMP_ROOT/data-escape" && FM_DATA_OVERRIDE="$override" recall query kingfisher) || rc=$?
+    expect_code 1 "$rc" "an in-home override cannot expose a sibling home's report"
+    assert_equals "" "$out" "the query emits no sibling-home content"
+  done
+  assert_contains "$(FM_DATA_OVERRIDE="$HOME_DIR/bridge/data" recall query zanzibar)" \
+    "$DATA/scout-a/report.md:7" "an escaping override falls back to the selected home's data"
+  pass "fm-recall: data overrides cannot escape the home through a parent symlink"
+}
+
 test_large_archive_and_beads_resolutions() {
   local rc backlog_root
   new_case large
@@ -481,5 +502,6 @@ fm_test_run \
   test_ranking_and_tokenization \
   test_private_absolute_home_index \
   test_relocated_data \
+  test_relocated_data_rejects_home_escape \
   test_large_archive_and_beads_resolutions \
   test_settlement_lifecycle
