@@ -17,8 +17,8 @@
 # Last use is the later of the SKILL.md mtime and the latest recorded event.
 # used records an actual load or use. stale lists unpinned skills idle for
 #   at least 30 days. archive --stale moves that set into private state.
-# restore reinstalls the newest archive for the exact name and keeps the
-#   archived copy. bin/fm-local-skill-lib.sh owns the private record layout.
+# restore moves the newest archive for the exact name back into place.
+# bin/fm-local-skill-lib.sh owns the private record layout.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -66,7 +66,7 @@ last_use() {
   fi
   if [ -f "$ledger" ]; then
     t=$(awk -F '\t' -v n="$name" '
-      $3 == n && ($2 == "installed" || $2 == "used" || $2 == "restored") && $1 + 0 > m { m = $1 + 0 }
+      ("skill:" $3) == ("skill:" n) && ($2 == "installed" || $2 == "used" || $2 == "restored") && $1 + 0 > m { m = $1 + 0 }
       END { printf "%.0f\n", m }
     ' "$ledger") || return 1
     if [ "$t" -gt "$best" ]; then best=$t; src=ledger; fi
@@ -114,12 +114,13 @@ cmd_stale() {
 }
 
 archive_one() {
-  local name=$1 dest stamp
+  local name=$1 dest stamp last epoch now
   need_local "$name" || return 1
-  if is_pinned "$name"; then
-    fm_local_skill_err "'$name' is pinned; unpin it before archiving"
-    return 1
-  fi
+  if is_pinned "$name"; then return 0; fi
+  last=$(last_use "$name") || return 1
+  epoch=${last%% *}
+  now=$(date +%s) || return 1
+  [ "$(( (now - epoch) / 86400 ))" -ge "$STALE_DAYS" ] || return 0
   stamp=$(fm_local_skill_stamp) || return 1
   dest="$ARCHIVE/$name-$stamp"
   mkdir -p "$ARCHIVE" || return 1
@@ -128,16 +129,22 @@ archive_one() {
 }
 
 cmd_archive() {
-  local out name epoch src idle pinned found=0 rc=0
+  local out name epoch src idle pinned result moved=0 rc=0
   out=$(rows) || return 1
   if [ -n "$out" ]; then
     while read -r name epoch src idle pinned; do
       [ "$pinned" = no ] && [ "$idle" -ge "$STALE_DAYS" ] || continue
-      found=1
-      archive_one "$name" || rc=1
+      if result=$(archive_one "$name"); then
+        if [ -n "$result" ]; then
+          printf '%s\n' "$result"
+          moved=1
+        fi
+      else
+        rc=1
+      fi
     done <<< "$out"
   fi
-  if [ "$found" -eq 0 ]; then
+  if [ "$moved" -eq 0 ] && [ "$rc" -eq 0 ]; then
     printf 'archived none: no unpinned local skill idle %s days or more\n' "$STALE_DAYS"
   fi
   return "$rc"
@@ -153,7 +160,7 @@ cmd_restore() {
     fm_local_skill_err "no recoverable archived copy of '$name'"
     exit 1
   fi
-  fm_local_skill_install "$src" "$name" restored "${src#"$ROOT_DIR"/}"
+  fm_local_skill_install "$src" "$name" restored "${src#"$ROOT_DIR"/}" || return 1
   printf 'restored skill=.agents/skills/%s/SKILL.md from=%s\n' "$name" "${src#"$ROOT_DIR"/}"
 }
 
@@ -181,6 +188,9 @@ case "${1:-}" in
 esac
 
 fm_local_skill_private_state || exit 1
+case "${1:-}" in
+  used|pin|unpin|archive|restore) fm_local_skill_lock || exit 1 ;;
+esac
 if [ -L "$PINS" ] || { [ -e "$PINS" ] && { [ ! -f "$PINS" ] || [ ! -r "$PINS" ]; }; }; then
   fm_local_skill_err "cannot read private pin records"
   exit 1

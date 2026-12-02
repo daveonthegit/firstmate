@@ -13,6 +13,7 @@
 # draft reads source paths under data/<task-id>/ and stages the complete
 #   procedure as SKILL.md with separate provenance in private local state.
 #   --description is the one-line load trigger, 1-1024 characters.
+#   Draft frontmatter contains only name and description.
 # show prints the draft and the SHA-256 digest of the displayed file.
 # approve requires the digest from the captain's review and installs that
 #   SKILL.md alone as an ignored local skill. It clears the staged draft
@@ -97,8 +98,8 @@ cmd_draft() (
     ruby -rpsych -e '
       name, description = ARGV
       description = description.dup.force_encoding(Encoding::UTF_8)
-      if !description.valid_encoding? || description.strip.empty? || description.length > 1024 || description.match?(/[\r\n\u0085\u2028\u2029]/)
-        warn "--description must be one non-empty line of 1-1024 characters"
+      unless description.valid_encoding?
+        warn "--description must be UTF-8"
         exit 2
       end
       print Psych.dump({ "name" => name, "description" => description })
@@ -106,6 +107,7 @@ cmd_draft() (
     ' -- "$name" "$desc"
     cat "$body"
   } > "$tmp/SKILL.md"
+  fm_local_skill_review "$tmp/SKILL.md" "$name" >/dev/null
   printf 'task=%s\nsources=%s\ndrafted_at=%s\n' "$task" "${sources# }" "$(date +%s)" > "$tmp/source"
   fm_local_skill_rename "$tmp" "$DRAFTS/$name"
   printf 'staged draft=%s/%s/SKILL.md\n' "${DRAFTS#"$ROOT_DIR"/}" "$name"
@@ -143,6 +145,10 @@ case "${1:-}" in
 esac
 
 fm_local_skill_private_state || exit 1
+case "${1:-}" in
+  draft|approve|reject) fm_local_skill_lock || exit 1 ;;
+esac
+
 case "${1:-}" in
   draft) shift; cmd_draft "$@" ;;
   list) [ "$#" -eq 1 ] || { usage >&2; exit 2; }; cmd_list ;;

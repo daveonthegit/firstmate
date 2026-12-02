@@ -40,7 +40,7 @@ review_digest() {
 }
 
 test_draft_stages_valid_private_frontmatter() {
-  local home out skill description
+  local home out skill description blank
   home=$(new_home draft)
   skill="$home/state/local-skills/drafts/123/SKILL.md"
   description='Load when publishing: Rojo # places.'
@@ -49,6 +49,13 @@ test_draft_stages_valid_private_frontmatter() {
     fail "draft without a body succeeded"
   fi
   assert_contains "$out" "--body-file" "missing body requirement not reported"
+  blank="$TMP_ROOT/blank.md"
+  printf ' \t\n' > "$blank"
+  if out=$(distill "$home" draft task-a 123 --description "$description" --body-file "$blank" 2>&1); then
+    fail "draft with a whitespace-only procedure succeeded"
+  fi
+  assert_contains "$out" "procedure body must contain" "blank procedure rejection not reported"
+  assert_absent "$skill" "blank draft entered the queue"
   if out=$(distill "$home" draft task-a 123 --description $'bad\rdescription' --body-file "$TMP_ROOT/body.md" 2>&1); then
     fail "description with a carriage return was accepted"
   fi
@@ -61,9 +68,11 @@ test_draft_stages_valid_private_frontmatter() {
   out=$(draft "$home" 123)
   assert_contains "$out" "source=data/task-a/report.md" "draft did not name its source"
   ruby -rpsych -e '
-    fields = Psych.safe_load(File.read(ARGV[0]).split(/^--- *$/, 3)[1])
+    _, yaml, body = File.binread(ARGV[0]).split(/^---\n/, 3)
+    fields = Psych.safe_load(yaml)
     abort "wrong skill fields" unless fields == { "name" => "123", "description" => ARGV[1] }
-  ' "$skill" "$description"
+    abort "staging changed the body fixture" unless body == "\n" + File.binread(ARGV[2])
+  ' "$skill" "$description" "$TMP_ROOT/body.md"
   assert_equals 'draft=123 task=task-a' "$(distill "$home" list)" "staged draft not listed"
   assert_absent "$home/.agents/skills/123" "draft touched a skill path"
   git -C "$home/data" add -A -- .
@@ -74,21 +83,24 @@ test_draft_stages_valid_private_frontmatter() {
 }
 
 test_approval_installs_only_reviewed_bytes_and_can_retry() {
-  local home draft_dir dest digest out reviewed ledger
+  local home draft_dir dest digest out reviewed expected ledger
   home=$(new_home approve)
   draft_dir="$home/state/local-skills/drafts/rojo-publish"
   dest="$home/.agents/skills/rojo-publish"
   ledger="$home/state/local-skills/usage.tsv"
   reviewed="$TMP_ROOT/reviewed.md"
   draft "$home" rojo-publish >/dev/null
+  expected="$TMP_ROOT/before-review.md"
+  cp "$draft_dir/SKILL.md" "$expected"
   distill "$home" show rojo-publish > "$reviewed"
   digest=$(sed -n 's/^approval_digest=//p' "$reviewed")
   ruby -rdigest -e '
     bytes = File.binread(ARGV[0])
     body, digest = bytes.split(/\napproval_digest=(?=[0-9a-f]{64}\n\z)/, 2)
-    abort "show did not bind its exact content" unless Digest::SHA256.hexdigest(body) == digest.chomp
-    File.binwrite(ARGV[0], body)
-  ' "$reviewed"
+    expected = File.binread(ARGV[1])
+    abort "show dropped or changed the staged bytes" unless body == expected
+    abort "show did not bind its exact content" unless Digest::SHA256.hexdigest(expected) == digest.chomp
+  ' "$reviewed" "$expected"
   printf '\nNew steps the captain did not review.\n' >> "$draft_dir/SKILL.md"
   if out=$(distill "$home" approve rojo-publish "$digest" 2>&1); then
     fail "approval installed a changed draft"
@@ -96,8 +108,8 @@ test_approval_installs_only_reviewed_bytes_and_can_retry() {
   assert_contains "$out" "draft changed since review" "digest mismatch not reported"
   assert_absent "$dest" "changed draft was installed"
 
-  cp "$reviewed" "$draft_dir/SKILL.md"
-  cp "$reviewed" "$draft_dir/SKILL.md.bak"
+  cp "$expected" "$draft_dir/SKILL.md"
+  cp "$expected" "$draft_dir/SKILL.md.bak"
   mkdir "$ledger"
   if out=$(distill "$home" approve rojo-publish "$digest" 2>&1); then
     fail "approval succeeded without recording usage"
@@ -109,7 +121,7 @@ test_approval_installs_only_reviewed_bytes_and_can_retry() {
 
   out=$(distill "$home" approve rojo-publish "$digest")
   assert_contains "$out" "installed skill=.agents/skills/rojo-publish/SKILL.md" "approve did not report install"
-  cmp "$reviewed" "$dest/SKILL.md" || fail "installed bytes differ from review"
+  cmp "$expected" "$dest/SKILL.md" || fail "installed bytes differ from review"
   assert_absent "$dest/SKILL.md.bak" "approval installed an unreviewed backup"
   assert_absent "$dest/source" "approval installed provenance alongside the skill"
   assert_absent "$draft_dir" "draft left behind after install"
@@ -118,22 +130,32 @@ test_approval_installs_only_reviewed_bytes_and_can_retry() {
   pass "approval binds reviewed bytes, excludes sidecars, and can retry a usage failure"
 }
 
+assert_invalid_review() {
+  local home=$1 file=$2 digest
+  if distill "$home" show typed >/dev/null 2>&1; then fail "show accepted an invalid draft"; fi
+  digest=$(ruby -rdigest -e 'puts Digest::SHA256.file(ARGV[0]).hexdigest' "$file")
+  if distill "$home" approve typed "$digest" 2>/dev/null; then
+    fail "approval accepted an invalid draft with a matching digest"
+  fi
+  assert_absent "$home/.agents/skills/typed" "invalid draft reached the skills directory"
+}
+
 test_review_and_approval_reject_invalid_parsed_fields() {
-  local home file fields digest
+  local home file fields
   home=$(new_home yaml)
   draft "$home" typed >/dev/null
   file="$home/state/local-skills/drafts/typed/SKILL.md"
   for fields in $'name: typed\ndescription: [procedure]' $'name: typed\ndescription: null' \
     $'name: typed\ndescription: first\ndescription: second' $'name: other\ndescription: procedure' \
-    $'name: typed\ndescription: procedure\nmetadata: {edition: 2}'; do
+    $'name: typed\ndescription: procedure\nmetadata: {edition: "2"}' \
+    $'name: typed\ndescription: procedure\ncompatibility: []' \
+    $'name: typed\ndescription: procedure\ncustom: value' \
+    $'name: typed\ndescription: |-\n  one\n  two'; do
     printf -- '---\n%s\n---\n\nSteps.\n' "$fields" > "$file"
-    if distill "$home" show typed; then fail "show accepted invalid YAML fields"; fi
-    digest=$(ruby -rdigest -e 'puts Digest::SHA256.file(ARGV[0]).hexdigest' "$file")
-    if distill "$home" approve typed "$digest" 2>/dev/null; then
-      fail "approval accepted invalid YAML fields"
-    fi
-    assert_absent "$home/.agents/skills/typed" "invalid YAML reached the skills directory"
+    assert_invalid_review "$home" "$file"
   done
+  printf -- '---\nname: typed\ndescription: procedure\n---\n \t\n' > "$file"
+  assert_invalid_review "$home" "$file"
   pass "review and approval validate parsed YAML even with a matching digest"
 }
 
@@ -159,10 +181,36 @@ test_approval_refuses_git_collisions_and_rejection_clears_queue() {
   pass "Git collisions and partially ignored directories are refused and rejection clears the draft"
 }
 
+test_failed_rollback_filter_preserves_exclude_rules() {
+  local home digest out shim actual_grep
+  home=$(new_home filter)
+  printf '/.agents/skills/existing/\n' >> "$home/.git/info/exclude"
+  printf '!/.agents/skills/neg-skill/\n' >> "$home/.gitignore"
+  draft "$home" neg-skill >/dev/null
+  digest=$(review_digest "$home" neg-skill)
+  actual_grep=$(command -v grep)
+  shim="$TMP_ROOT/filter-bin"
+  mkdir "$shim"
+  cat > "$shim/grep" <<'BASH'
+#!/usr/bin/env bash
+[ "$1" != -vxF ] || exit 2
+exec "$REAL_GREP" "$@"
+BASH
+  chmod +x "$shim/grep"
+  if out=$(PATH="$shim:$PATH" REAL_GREP="$actual_grep" distill "$home" approve neg-skill "$digest" 2>&1); then
+    fail "approval succeeded in a re-included directory"
+  fi
+  assert_contains "$out" "could not remove the unused rule" "rollback read error was hidden"
+  git -C "$home" check-ignore -q -- .agents/skills/existing/SKILL.md || fail "rollback lost another skill's ignore rule"
+  assert_absent "$home/.agents/skills/neg-skill" "failed install left content"
+  pass "rollback filter errors preserve other skills' effective Git exclusion"
+}
+
 set -e
 write_body "$TMP_ROOT/body.md"
 fm_test_run \
   test_draft_stages_valid_private_frontmatter \
   test_approval_installs_only_reviewed_bytes_and_can_retry \
   test_review_and_approval_reject_invalid_parsed_fields \
-  test_approval_refuses_git_collisions_and_rejection_clears_queue
+  test_approval_refuses_git_collisions_and_rejection_clears_queue \
+  test_failed_rollback_filter_preserves_exclude_rules

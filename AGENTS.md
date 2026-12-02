@@ -153,7 +153,7 @@ Route durable knowledge to its most specific owner:
 - Captain preferences shared across secondmate domains belong in the primary home's `data/captain-shared.md` under the `secondmate-provisioning` contract.
 - Fleet-local operational facts no declared tier owns belong in curated, home-local `data/learnings.md`.
 - Task-scoped notes belong with the backlog item, and investigation findings belong in the scout report.
-- A recurring multi-step domain procedure from finished work belongs in a captain-approved local skill under `skill-distillation`, never a tracked one.
+- A recurring multi-step procedure for this home from finished work belongs in a captain-approved local skill under `skill-distillation`.
 - When `config/obsidian-vault` is set, the captain's vault archives finished work, dated decisions, and cross-project knowledge by linking these owners rather than replacing them; `firstmate-vault` owns that contract.
 - Knowledge useful to almost every contributor to one project belongs in that project's committed `AGENTS.md`, which only deliberate human edits extend.
 - Knowledge general to every firstmate user belongs in this repo's shared tracked surface, which a user/operator home can only reach through an authorized contribution - otherwise it stays in `data/learnings.md` or a local draft for the captain.

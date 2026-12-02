@@ -42,5 +42,5 @@ The `/stow` pass itself still never writes a skill; when a stow sweep notices a 
 `stale` is read-only: it lists unpinned local skills idle at least the threshold, counting the skill file's edits and recorded usage.
 Record `used <name>` when you put a local skill to work, so an actively used skill does not look idle.
 Report stale skills to the captain as a list with their idle days, and run `archive --stale` only on the captain's request.
-Archival keeps the full skill in private local state for recovery with `restore`.
+Archival moves the full skill into private local state, and `restore` moves it back.
 Pin a skill the captain wants kept regardless of use; `archive` refuses pinned skills.

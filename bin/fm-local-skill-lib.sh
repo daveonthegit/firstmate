@@ -56,6 +56,14 @@ fm_local_skill_exclude_file() {
   esac
 }
 
+fm_local_skill_lock() {
+  local exclude
+  exclude=$(fm_local_skill_exclude_file "$ROOT_DIR") || return 1
+  mkdir -p "$(dirname "$exclude")" || return 1
+  exec 9>>"$exclude.fm-local-skills.lock" || return 1
+  ruby -e 'abort "could not lock local skill mutations" unless File.for_fd(9).flock(File::LOCK_EX)'
+}
+
 fm_local_skill_exclude_line() {
   printf '/.agents/skills/%s/\n' "$1"
 }
@@ -112,6 +120,7 @@ begin
 
   opening, frontmatter, body = bytes.force_encoding(Encoding::UTF_8).split(/^---[ \t]*\r?\n/, 3)
   raise ArgumentError, "missing YAML frontmatter" unless opening == "" && body
+  raise ArgumentError, "procedure body must contain non-whitespace text" unless body.match?(/[^[:space:]]/)
 
   document = Psych.parse_stream(frontmatter)
   raise ArgumentError, "expected one YAML document" unless document.children.size == 1
@@ -127,18 +136,16 @@ begin
   end
 
   fields = Psych.safe_load(frontmatter)
-  unless fields.is_a?(Hash) && fields.keys.all?(String) && fields["name"] == name
+  unless fields.is_a?(Hash) && fields.size == 2 && fields.key?("name") && fields.key?("description")
+    raise ArgumentError, "draft frontmatter must contain only name and description"
+  end
+  unless fields["name"] == name
     raise ArgumentError, "frontmatter name must be a string matching the skill name"
   end
   description = fields["description"]
-  unless description.is_a?(String) && !description.strip.empty? && description.length <= 1024
-    raise ArgumentError, "frontmatter description must be a non-empty string of 1-1024 characters"
-  end
-  if fields.key?("metadata")
-    metadata = fields["metadata"]
-    unless metadata.is_a?(Hash) && metadata.all? { |key, value| key.is_a?(String) && value.is_a?(String) }
-      raise ArgumentError, "frontmatter metadata must map strings to strings"
-    end
+  unless description.is_a?(String) && description.match?(/[^[:space:]]/) &&
+         description.length <= 1024 && !description.match?(/[\r\n\u0085\u2028\u2029]/)
+    raise ArgumentError, "frontmatter description must be one non-empty line of 1-1024 characters"
   end
   unless approved_digest
     STDOUT.binmode
@@ -162,16 +169,17 @@ fm_local_skill_rename() {
 # fm_local_skill_exclude_remove <exclude-file> <line>: drop exact matches.
 fm_local_skill_exclude_remove() {
   local file=$1 line=$2 tmp
-  [ -f "$file" ] || return 0
-  grep -qxF -- "$line" "$file" || return 0
-  tmp="$file.fm-local-skill.$$"
-  grep -vxF -- "$line" "$file" > "$tmp" || true
-  mv -f "$tmp" "$file"
+  tmp=$(mktemp "$file.fm-local-skill.XXXXXX") || return 1
+  if { grep -vxF -- "$line" "$file" > "$tmp" || [ "$?" -eq 1 ]; } && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 fm_local_skill_install() (
   local src=$1 name=$2 event=$3 detail=$4 digest=${5:-}
-  local rel=".agents/skills/$2" exclude line added=0 tmp dest
+  local rel=".agents/skills/$2" exclude line added=0 needs_rule=0 tmp='' placement dest
   dest="$ROOT_DIR/$rel"
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     fm_local_skill_err "$rel already exists; pick another name or archive the existing skill first"
@@ -179,24 +187,33 @@ fm_local_skill_install() (
   fi
   exclude=$(fm_local_skill_exclude_file "$ROOT_DIR") || return 1
   line=$(fm_local_skill_exclude_line "$name")
-  mkdir -p "$(dirname "$exclude")" "$ROOT_DIR/.agents/skills" "$SKILL_STATE" || return 1
-  tmp=$(mktemp -d "$SKILL_STATE/.install.XXXXXX") || return 1
+  mkdir -p "$ROOT_DIR/.agents/skills" || return 1
   trap '
     rc=$?
-    rm -rf "$tmp"
+    if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
     if [ "$rc" -ne 0 ] && [ "$added" -eq 1 ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
-      fm_local_skill_exclude_remove "$exclude" "$line"
+      fm_local_skill_exclude_remove "$exclude" "$line" ||
+        fm_local_skill_err "could not remove the unused rule for $rel from $exclude"
     fi
   ' EXIT
 
   fm_local_skill_has_file "$src" || return 1
+  placement=$src
   if [ "$event" = installed ]; then
-    mkdir "$tmp/skill" && cp "$src/SKILL.md" "$tmp/skill/SKILL.md" || return 1
-    fm_local_skill_review "$tmp/skill/SKILL.md" "$name" "$digest" || return 1
-  else
-    cp -RP "$src" "$tmp/skill" || return 1
+    tmp=$(mktemp -d "$SKILL_STATE/.install.XXXXXX") || return 1
+    placement="$tmp/skill"
+    mkdir "$placement" && cp "$src/SKILL.md" "$placement/SKILL.md" || return 1
+    fm_local_skill_review "$placement/SKILL.md" "$name" "$digest" || return 1
   fi
-  if ! { [ -f "$exclude" ] && grep -qxF -- "$line" "$exclude"; }; then
+  if [ -e "$exclude" ]; then
+    grep -qxF -- "$line" "$exclude" || {
+      [ "$?" -eq 1 ] || return 1
+      needs_rule=1
+    }
+  else
+    needs_rule=1
+  fi
+  if [ "$needs_rule" -eq 1 ]; then
     if [ -s "$exclude" ] && [ -n "$(tail -c 1 "$exclude")" ]; then
       printf '\n' >> "$exclude" || return 1
     fi
@@ -204,9 +221,9 @@ fm_local_skill_install() (
     added=1
   fi
   fm_local_skill_ignored_dir "$ROOT_DIR" "$rel" || return 1
-  fm_local_skill_rename "$tmp/skill" "$dest" || return 1
+  fm_local_skill_rename "$placement" "$dest" || return 1
   if ! fm_local_skill_record "$event" "$name" "$detail"; then
-    if ! fm_local_skill_rename "$dest" "$tmp/skill"; then
+    if ! fm_local_skill_rename "$dest" "$placement"; then
       fm_local_skill_err "'$name' remains installed but $event could not be recorded"
       return 1
     fi
