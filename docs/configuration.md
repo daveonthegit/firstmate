@@ -3336,6 +3336,22 @@ Each home watches and posts to one board, so a second mate can target its own bo
 The watcher only reads the issue and its comments; the posting helper only creates one tagged comment.
 The adapter header owns the cursor, baseline-without-replay, payload, cadence, retirement commands, and failure/recovery mechanics; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling and review-request dispatch.
 
+The optional schedule adapter, [`bin/fm-procevent-cron.sh`](../bin/fm-procevent-cron.sh), wakes Firstmate on a plain five-field cron schedule, evaluated in the host's local time zone, with a named one-line prompt.
+It never runs a command; each fire is only a wake carrying the prompt.
+A fired slot is recorded before its result is printed, so a slot is never fired twice, and every slot missed while nothing was polling (a sleeping host or a stopped watcher) is coalesced into one late fire that reports how many it covers.
+Its child runs only while the home is supervised, so a fire is delivered on the first supervision cycle after it is due.
+Python 3 evaluates the schedule.
+
+The optional inbound webhook adapter, [`bin/fm-procevent-webhook.sh`](../bin/fm-procevent-webhook.sh), listens only on a loopback address or a Tailscale address and refuses every other bind address, including `0.0.0.0`; exposing it to the public internet is out of scope.
+Each request must carry an HMAC-SHA256 signature over its raw body, using either the generic scheme or GitHub's `X-Hub-Signature-256`, and may then be required to match simple JSON-body and header filters.
+The shared secret lives in a private, user-owned file whose absolute path is the only thing registered; the listener reads it at startup and never writes it to a log, result, or response, and a secret file that becomes readable by others stops the listener.
+A refused or filtered request is answered with an HTTP status and never wakes Firstmate.
+The first accepted request ends that listener's poll with one captured result, and the listener restarts on the next supervision cycle, so a sender must retry a refused connection in that gap.
+A listener that cannot start, such as one whose port is in use, wakes Firstmate once with a terminal error instead of retrying.
+A valid signature proves only that the sender holds the secret: the captured body is untrusted evidence, and the adapter never acts on webhook content.
+Python 3 runs the listener.
+Both adapter headers own their flags, result documents, and HTTP answers; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling.
+
 A long-polling external process is registered as a *source* through its adapter, whose header and `--help` own the commands and flags.
 `bin/fm-procevent.sh` owns the generic contract; built-in adapters retain their tracked `bin/fm-procevent-<adapter>.sh` commands, while an explicitly bound external adapter routes through the trusted host contract above.
 

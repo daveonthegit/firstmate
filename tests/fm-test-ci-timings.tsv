@@ -221,9 +221,11 @@ tests/fm-pr-state-live-e2e.test.sh	184
 tests/fm-pr-state.test.sh	1130
 tests/fm-primary-migrate.test.sh	5000
 tests/fm-procevent-board.test.sh	35000
+tests/fm-procevent-cron.test.sh	9788
 tests/fm-procevent-extension-errors.test.sh	101509
 tests/fm-procevent-grokbot.test.sh	38958
 tests/fm-procevent-quota.test.sh	19558
+tests/fm-procevent-webhook.test.sh	13626
 tests/fm-procevent-when.test.sh	29071
 tests/fm-procevent.test.sh	364214
 tests/fm-project-capacity.test.sh	83310
