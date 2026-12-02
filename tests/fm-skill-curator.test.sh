@@ -83,6 +83,84 @@ test_stale_listing_uses_ledger_and_pins() {
   pass "staleness uses the common threshold, explicit usage, and pins"
 }
 
+test_running_watcher_reports_newly_stale_skill() {
+  local home skill
+  home=$(new_home watch)
+  install_skill "$home" preview-release
+  skill="$home/.agents/skills/preview-release/SKILL.md"
+  fm_touch_epoch "$NOW" "$skill"
+  mkdir -p "$home/tmux"
+  fm_test_track_watcher_state "$home/state"
+  env -u TMUX -u TMUX_PANE FM_HOME="$home" FM_BACKEND=tmux TMUX_TMPDIR="$home/tmux" \
+    FM_POLL=1 FM_CHECK_INTERVAL=1 FM_HEARTBEAT=999999 python3 - "$ROOT/bin" "$skill" <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+bin_dir, skill = map(Path, sys.argv[1:])
+state = Path(os.environ["FM_HOME"]) / "state"
+queue = state / ".wake-queue"
+sweep = state / ".last-check"
+notice = "check: STALE LOCAL SKILL preview-release"
+
+
+def wait_for_sweep(watcher, after):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and watcher.poll() is None:
+        if sweep.exists() and sweep.stat().st_mtime > after:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"watcher did not complete a check sweep, exit={watcher.poll()}")
+
+
+def watch():
+    return subprocess.Popen(["bash", bin_dir / "fm-watch.sh"], stdout=subprocess.PIPE, text=True)
+
+
+def stop(watcher):
+    if watcher.poll() is None:
+        watcher.terminate()
+        try:
+            watcher.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            watcher.kill()
+            watcher.wait()
+
+
+# The 30-day curator contract requires a notice only after the skill becomes
+# idle. Change the last edit time after a completed sweep to avoid a real delay.
+with watch() as watcher:
+    try:
+        wait_for_sweep(watcher, 0)
+        assert not queue.exists(), "fresh skill unexpectedly queued a wake"
+        os.utime(skill, (int(time.time()) - 30 * 86400,) * 2)
+        out, _ = watcher.communicate(timeout=20)
+        assert watcher.returncode == 0, f"watcher failed: {out}"
+        assert notice in out and "idle_days=30" in out, out
+    finally:
+        stop(watcher)
+
+assert notice in queue.read_text(), "watcher did not durably queue the notice"
+assert skill.is_file(), "watcher archived the skill without approval"
+
+drain = ["bash", bin_dir / "fm-wake-drain.sh"]
+report = subprocess.run(drain, capture_output=True, text=True, check=True)
+ack = re.search(r"--ack-through ([0-9]+) --recovery-generation ([^\s]+)", report.stderr)
+assert ack is not None, report.stderr
+subprocess.run([*drain, "--ack-through", ack[1], "--recovery-generation", ack[2]], check=True)
+with watch() as watcher:
+    try:
+        wait_for_sweep(watcher, sweep.stat().st_mtime)
+        assert not queue.exists() or notice not in queue.read_text(), "stale notice repeated after rearm"
+    finally:
+        stop(watcher)
+PY
+  pass "the running watcher wakes once for a newly stale skill and leaves it installed"
+}
+
 assert_asset_modes() {
   ruby -e '
     root = ARGV.fetch(0)
@@ -166,4 +244,5 @@ set -e
 umask 022
 fm_test_run \
   test_stale_listing_uses_ledger_and_pins \
+  test_running_watcher_reports_newly_stale_skill \
   test_archive_and_restore_exact_skill_with_private_assets

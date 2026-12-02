@@ -40,7 +40,7 @@ The `/stow` pass itself still never writes a skill; when a stow sweep notices a 
 ## Staleness and archival
 
 `stale` is read-only: it lists unpinned local skills idle at least the threshold, counting the skill file's edits and recorded usage.
-The session-start digest reports these candidates as STALE LOCAL SKILL notices.
+The session-start digest lists stale candidates as STALE LOCAL SKILL notices, and the running watcher surfaces new stale episodes during its periodic checks.
 Record `used <name>` when you put a local skill to work, so an actively used skill does not look idle.
 Report stale skills to the captain as a list with their idle days, and run `archive --stale` only on the captain's request.
 Archival moves the full skill into private local state, and `restore` moves it back.

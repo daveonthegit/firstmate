@@ -123,6 +123,8 @@
 #                          steering-inbox recovery; bin/fm-task-inbox-lib.sh owns
 #                          delivery-attempt, busy-deferral, and unavailable-endpoint policy
 #   check: <script>: <out> authenticated check output, always actionable
+#   check: STALE LOCAL SKILL <name> last_used=<day> idle_days=<days>
+#                          periodic curator notice for a new stale episode
 #   check: open decision overdue: <task> key=<key> age=<seconds>s
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
@@ -3643,6 +3645,48 @@ run_check_capture() {
   }
 }
 
+# The curator owns eligibility and the idle threshold. Remember each reported
+# (name, last-use day) in STATE/.last-stale-local-skills across watcher arms.
+# A successful sweep drops entries that are no longer stale or installed.
+stale_local_skill_tick() {
+  local ledger="$STATE/.last-stale-local-skills" previous='' current='' notices=''
+  local kind skill last_used idle identity tmp
+  STALE_LOCAL_SKILL_NOTICE=
+  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
+    [ -f "$ledger" ] && [ ! -L "$ledger" ] || return 1
+    previous=$(cat "$ledger") || return 1
+  fi
+  if [ -d "$FM_HOME/.agents/skills" ]; then
+    FM_HOME="$FM_HOME" run_check_capture "$SCRIPT_DIR/fm-skill-curator.sh" stale || return 1
+    # The summary terminates a complete result. A failed or cut scan must
+    # leave the previous observations intact.
+    case "${FM_CHECK_RESULT##*$'\n'}" in
+      'local_skills='*) ;;
+      *) triage_log "stale local skill scan unavailable"; return 0 ;;
+    esac
+    while read -r kind skill last_used idle; do
+      [ "$kind" = stale ] || continue
+      identity="$skill $last_used"
+      current="${current:+$current$'\n'}$identity"
+      case $'\n'"$previous"$'\n' in
+        *$'\n'"$identity"$'\n'*) continue ;;
+      esac
+      notices="${notices:+$notices; }STALE LOCAL SKILL ${skill#skill=} $last_used $idle"
+    done <<< "$FM_CHECK_RESULT"
+  fi
+  [ "$current" != "$previous" ] || return 0
+  # Queue first so a failed snapshot write cannot suppress an unsent notice.
+  if [ -n "$notices" ]; then
+    fm_wake_append check stale-local-skills "check: $notices" || return 1
+    STALE_LOCAL_SKILL_NOTICE="check: $notices"
+  fi
+  tmp=$(mktemp "$STATE/.last-stale-local-skills.XXXXXX") || return 1
+  if ! printf '%s\n' "$current" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
 FM_CAPTURE_OUTPUT=
 WATCHER_CAPTURE=
 
@@ -4772,11 +4816,13 @@ EOF
       touch "$STATE/.last-check"
       wake "$reason"
     fi
+    stale_local_skill_tick || triage_log "could not record stale local skill notices"
     touch "$STATE/.last-check"
     [ -z "$pr_register_reason" ] || wake "$pr_register_reason"
     if [ -n "$contribution_check_output" ]; then
       wake "$contribution_check_output"
     fi
+    [ -z "$STALE_LOCAL_SKILL_NOTICE" ] || wake "$STALE_LOCAL_SKILL_NOTICE"
   fi
 
   # On the first changed signal, linger one grace period and re-scan before
