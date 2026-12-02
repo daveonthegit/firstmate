@@ -99,16 +99,18 @@
 #            Extension invocation cleanup refusals count as `uncertain`;
 #            docs/configuration.md owns their failure-wake and recovery policy.
 # handled    Durably and idempotently record that a captured result has been
-#            fully handled: <source-id> <sequence>. Prints "handled: id seq"
-#            the first time for that exact source-and-sequence generation and
-#            "already-handled: id seq" on every repeat call, atomically
-#            deduplicated so a paired external effect is never authorized
-#            twice. Until this is called, the result stays eligible for
-#            bounded re-announcement on every reconcile. Marking a result
+#            fully handled: <source-id> <sequence>. On success, prints
+#            "handled: id seq" if this call recorded handling or
+#            "already-handled: id seq" if it was already recorded for that
+#            exact source-and-sequence generation. The atomic marker deduplicates
+#            authorization for a paired effect. An unmarked result stays eligible
+#            for bounded re-announcement on every reconcile. Marking a result
 #            handled does not retire its source registration or claim, with one
 #            exception: acknowledging the terminal round of a task-owned source
 #            is that board's conclude step, so it also drops the registration
 #            that kept the board with its owner, and reports `retired:` too.
+#            For webhook body removal and retry behavior, see the webhook
+#            operating contract in docs/configuration.md.
 # retire     Drop a registration, stop a runner this home owns, release the claim.
 #            Idempotent, and still the supported explicit path after a source has
 #            already retired itself on its adapter's terminal verdict. Existing

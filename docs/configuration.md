@@ -3352,11 +3352,14 @@ Rejected or filtered input produces no event wake.
 A listener that cannot bind or use its secret reports a terminal error to the runner.
 The Python 3 listener exits after its first accepted request and restarts on a subsequent supervision cycle.
 Senders must retry a refused connection during that gap.
-HTTP `202` confirms that the listener wrote the event to the runner's input before durable capture.
-Webhook capture requires a same-user mode-`0700` `state/procevent-inbox/`, and webhook launch requires a same-user mode-`0700` `state/procevent/` for staging.
-On macOS, launch refuses ACLs on the state root or staging directory, and capture refuses ACLs on the inbox.
+HTTP `202` confirms that the listener wrote the event to the runner's input, and capture can still fail afterward.
+Webhook launch requires a same-user mode-`0700` `state/procevent/` for staging, and capture and body removal require a same-user mode-`0700` `state/procevent-inbox/`.
+On macOS, launch refuses ACLs on the state root or staging directory, and capture and body removal refuse ACLs on the inbox.
+The runner removes its staging file before publishing the inbox result and fails capture if staging removal fails.
 A valid signature establishes possession of the secret, and the captured body remains untrusted evidence subject to the usual approval and merge rules.
-Acknowledging a webhook result with `bin/fm-procevent.sh handled <source-id> <sequence>` removes its stored request body and retains the result metadata.
+Webhook acknowledgement records handling before removing the stored request body and retaining the result metadata.
+If body removal fails, `handled` returns an error while the recorded acknowledgement still stops further source re-announcement.
+After correcting the storage problem, retry `handled` for the same source and sequence to finish body removal.
 The adapter headers own command flags and result formats, and the webhook header owns HTTP replies and request limits.
 [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns wake handling.
 
@@ -3738,7 +3741,8 @@ The webhook listener returns HTTP 413 if its complete event document would excee
 
 **Durability guarantees and limits**
 
-The runner proves exactly one durability boundary: output that reached the runner is stored at mode `0600` before any event referencing it is published, and a captured result with no durable handled acknowledgement remains eligible for bounded re-announcement across any number of drains and restarts, not only the crash window right after capture.
+The runner stores each captured result at mode `0600` before publishing any event that references it.
+A captured result with no durable handled acknowledgement remains eligible for bounded re-announcement across drains and restarts.
 
 - `bin/fm-procevent.sh handled <source-id> <sequence>` is the only thing that stops re-announcement: a generation-keyed, private, path-safe, durable, and idempotent acknowledgement that atomically checks and deduplicates by the exact source and sequence, so a paired effect gated on its first-time-vs-repeat report is never authorized twice.
 - Default and fallback `check` publication is still best-effort, so the same source and sequence can repeat even before any restart; handlers deduplicate that identity rather than assuming a wake is unique.
