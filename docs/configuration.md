@@ -2073,16 +2073,16 @@ Completion gates are optional shell checks for direct-PR ships, local-only ships
 Use the repeatable `--gate` option for one task, or keep standing checks in the home-local, gitignored `config/brief-gates/<repo-name>` preset.
 See [`fm-brief.sh`](../bin/fm-brief.sh) or its `--help` output for the command syntax.
 The preset takes one command per line and skips blank lines and lines whose first nonblank character is `#`.
-A fresh brief renders the preset gates first, followed by the task's `--gate` commands in order.
+A fresh local scaffold renders its home's preset gates first, followed by the task's `--gate` commands in order.
 
 The worker runs the `# Completion gates` checks in order from the worktree root and must pass all of them against the final work before reporting `done:`.
 The brief instructs the worker to report a blocker and stop if a gate cannot pass for reasons outside its work, keeping commands and output out of status lines.
-Firstmate leaves gate execution and pass reporting to the worker.
-The launch brief points the worker to the task's `brief.md` for the commands.
+Firstmate relies on the worker to execute the checks and report the result.
+The launch brief carries a pointer to the gate commands in the task's private `brief.md`.
 A continuation uses the source brief's gates in place of the current preset, followed by any explicit `--gate` flags.
 See [worker-host placement](remote-workers.md#how-it-works) for how a host receives gates.
 Direct-PR and local-only promotions require passing the scout's gates on the final ship work, while no-mistakes promotion drops the gates from the relaunch brief.
-Scaffolding stops before writing the brief if it finds a preset path that cannot be read as a regular file or if an explicit gate is blank or spans lines.
+Scaffolding stops before writing the brief if it finds a preset path that cannot be read as a regular file or a gate command that violates the single-line, nonblank format.
 When filling `# Task`, replace the placeholder lines in their named subsections and close any Markdown fence before the generated scaffold sections.
 
 [`fm-brief-gates-lib.sh`](../bin/fm-brief-gates-lib.sh) owns command validation and how gates are rendered and read back.
@@ -2103,7 +2103,7 @@ The text is static and never executed or expanded, and an edit takes effect when
 The optional local, gitignored `config/herdr-lifecycle-spawn-guard` presence flag opts this home into refusing, at spawn, a ship or scout brief that drives Herdr lifecycle without the Herdr isolation contract.
 Create it with `touch "$FM_HOME/config/herdr-lifecycle-spawn-guard"`; remove it to launch such briefs again.
 It is off by default: without the flag, `bin/fm-spawn.sh` launches the brief as before, and only the unguarded scaffold's own `# Herdr lifecycle declaration - NOT ENABLED` gate text asks the author to regenerate it.
-With the flag present, a brief that names `bin/fm-herdr-lab.sh`, or a `herdr session` or `herdr server` command with the verb `start`, `stop`, `delete`, `restart`, `reload-config`, or `live-handoff`, must carry the `# Herdr isolation - HARD SAFETY CONTRACT` section that `bin/fm-brief.sh --herdr-lab` emits.
+With the flag present, a brief that names `bin/fm-herdr-lab.sh`, or a `herdr session` or `herdr server` command with the verb `start`, `stop`, `delete`, `restart`, `reload-config`, or `live-handoff`, must carry the unfenced `# Herdr isolation - HARD SAFETY CONTRACT` section that `bin/fm-brief.sh --herdr-lab` emits.
 The refusal names the first matching command, so the author can tell a brief that truly drives Herdr lifecycle from one that only quotes a verb incidentally, and points at `bin/fm-brief.sh --herdr-lab` as the remedy.
 A refused spawn writes no task record, so the brief can be regenerated and the spawn repeated.
 The flag is read only for ship and scout spawns, secondmate charters never take it, and it is not inherited by secondmate homes.
@@ -2427,7 +2427,8 @@ If the parser cannot isolate the Task or gate sections, or a gated brief has an 
 The resolver adds `Brief kind: scout (report only)` when it sends extracted Task text from a brief with the scaffold's scout contract line.
 Extracted Task text omits the scaffold's delivery mode because naming it pushed a routine ship brief toward the hardest tier in [live verification](verification/dispatch-resolve.md).
 
-The scaffold's standard setup, rules, and definition-of-done text is the same in every brief, so leaving it out keeps its safety language from reading as a signal about the task.
+Sending extracted Task text keeps the recognized completion gate section out of the model request and prevents routine scaffold instructions from influencing routing.
+Keep private gate commands in the generated completion gate section because the resolver can send commands quoted under `# Task` as task text.
 
 **Never-send list (config/dispatch-never-send)**
 
