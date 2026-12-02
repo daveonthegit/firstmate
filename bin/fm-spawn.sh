@@ -688,9 +688,11 @@
 #                  this -e and still does not name its auto-discovered primary extensions)
 #     __OMPWORKERCFG__ absolute path to the tracked .omp/fm-worker-overlay.yml posture overlay
 #     __OPINPUT__   absolute path to the canonical operational-input encoder
-#     __BRIEFPROMPT__ positional brief carrier, using a record for large prompts
-#     __BRIEFDOORBELL__ quoted printable doorbell naming the launch-brief record this
-#                  script published into the receiving home's operational inbox
+#     __BRIEFPROMPT__ positional brief carrier; outside T3 Code it uses a
+#                  record for standing sections or briefs of at least 64 KiB
+#     __BRIEFDOORBELL__ quoted printable doorbell naming the launch record in
+#                  data/<task-id>/operational-inbox when it carries standing
+#                  knowledge, or the receiving home's state/operational-inbox
 #     __WORKTREE__  absolute path to the task worktree
 #     __CURSORBIN__ resolved, cursor-verified executable for a cursor launch
 #     __GEMINISETTINGS__ firstmate-owned per-task gemini settings file (busy-state hooks)
@@ -2350,7 +2352,7 @@ spawn_worker_host() {
   fi
   SPAWN_META_LOCK_HELD=0
   fm_lock_release "$SPAWN_META_LOCK" || true
-  if ! FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_STATE_OVERRIDE="$STATE" FM_PROJECTS_OVERRIDE="$PROJECTS" \
+  if ! FM_HOME="$FM_HOME" \
     "$SCRIPT_DIR/fm-standing.sh" resend "$proj_name" "$ID" >/dev/null; then
     echo "error: $ID is recorded on worker host $HOST_ARG, but its standing knowledge could not be reconciled; re-run this placement" >&2
     exit 1
@@ -5005,9 +5007,9 @@ rovo_config_override_flag() {
 # permissions.blockReadsOutsideWorkingDirectories in user settings, which
 # then refuses the same reads under --dangerously-skip-permissions too. A
 # Firstmate worker always reads outside its cwd - a secondmate's steers live
-# in the PARENT home's state/<id>.inbox, and a ship or scout worker's launch
-# record, steers, and brief live in this home's state/operational-inbox,
-# state/<id>.inbox, and data/<id>, plus the code root's .agents/skills so the
+# in the PARENT home's state/<id>.inbox, and a ship or scout worker's channels
+# use this home's state/operational-inbox, state/<id>.inbox, and data/<id>
+# (including task-scoped launch records), plus the code root's .agents/skills so the
 # worker can read the skill file the launch role names as the fallback for a
 # session where the skill name does not resolve - so every Claude launch,
 # fresh spawn and relaunch, in both permission modes, grants exactly those

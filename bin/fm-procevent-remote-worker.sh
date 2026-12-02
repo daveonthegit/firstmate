@@ -37,12 +37,12 @@
 #   - content-bearing lines are mirrored once per normalized source line, with
 #     transport normalization of control bytes and no blank separators, the
 #     same contract bin/fm-procevent-remote-reply.sh applies to second mates
-#   - before a `done` line is mirrored, the task's journal and its scout
-#     report or ship's sources-used declaration are fetched through bin/fm-remote-worker-control.sh `file` into
-#     this home's data/<id>/, so a done line never arrives ahead of its report.
-#     A refused scout report fails open with one unkeyed note; a missing
-#     journal is silent; an unconfirmed transport (exit 255) leaves the whole
-#     capture unhandled for the runner's retry
+#   - before mirroring a `done` line, fetch the task's journal and its scout
+#     report or ship's sources-used declaration into data/<id>/ through
+#     bin/fm-remote-worker-control.sh `file`. A refusal to fetch the scout
+#     report adds one unkeyed note. Refusals for the journal and sources-used
+#     declaration are silent. An unconfirmed transport (exit 255) or a local
+#     storage error leaves the capture unhandled for the runner's retry.
 #   - a continuity break appends one keyed blocked line for that task and
 #     parks only that task (state/remote-workers/<id>/<task>.broken), so the
 #     host's other tasks keep flowing; after inspection, remove both the

@@ -5,7 +5,10 @@
 # again. Promotion also writes the crewmate's ship instructions to
 # data/<task-id>/ship-instructions.md, appends that same superseding contract to
 # data/<task-id>/brief.md for future relaunches, and prints the fm-send.sh command
-# that delivers it to the current worker. Those instructions carry the
+# that delivers it to the current worker through stdin. For a local task on
+# the registered checkout, promotion replaces the generated standing section
+# with the ship version (bin/fm-standing.sh owns rendering). bin/fm-send.sh
+# checks snapshot currency before enqueue. Those instructions carry the
 # scratch-state inventory, the clean
 # default-branch base, the immutable ship branch, and - rendered from
 # bin/fm-dod-lib.sh, the single owner an ordinary ship brief also uses - the

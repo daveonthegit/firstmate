@@ -531,7 +531,7 @@ append_brief_include() {
 }
 
 # The project's standing knowledge is rendered whole before anything is
-# written, so a file render refuses stops the scaffold instead of leaving a
+# written, so a render refusal stops the scaffold instead of leaving a
 # partial brief or a truncated copy (bin/fm-standing.sh owns the section).
 STANDING_SECTION=
 if [ "$KIND" != secondmate ]; then
