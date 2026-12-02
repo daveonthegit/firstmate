@@ -19,7 +19,8 @@
 #                                          secret: a regular, non-symlink,
 #                                          non-empty file of at most 65536
 #                                          bytes owned by this user
-#                                          with mode 600 or stricter. Only the
+#                                          with mode 600 or stricter and no
+#                                          macOS ACL (chmod -N). Only the
 #                                          path is stored; the secret is read
 #                                          at startup and before each
 #                                          authentication. It is never

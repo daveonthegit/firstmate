@@ -10,7 +10,7 @@ Subcommands:
   check-secret <path>
       Exit 0 when <path> is a usable secret file: an absolute path to a
       regular, non-symlink, non-empty file owned by this user with no group or
-      other permission bits and at most 65536 bytes. Prints only a reason
+      other permission bits or macOS ACL and at most 65536 bytes. Prints only a reason
       on failure, never content.
 
   serve --source-id <id> --bind <address> --port <port>
@@ -28,6 +28,8 @@ the UTF-8 body is copied after a marker line as evidence only. The secret is
 checked at startup and read again for each request, and is never written.
 """
 
+import ctypes
+import errno
 import hashlib
 import hmac
 import http.server
@@ -78,6 +80,21 @@ def bind_reason(address):
     return f"refusing address outside loopback and this host's tailnet: {address}"
 
 
+def require_no_macos_acl(fd):
+    if sys.platform != "darwin":
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.acl_get_fd.argtypes = [ctypes.c_int]
+    libc.acl_get_fd.restype = ctypes.c_void_p
+    libc.acl_free.argtypes = [ctypes.c_void_p]
+    acl = libc.acl_get_fd(fd)
+    if acl:
+        libc.acl_free(acl)
+        raise SetupError("secret file must have no macOS ACL (chmod -N)")
+    if ctypes.get_errno() != errno.ENOENT:
+        raise SetupError("cannot verify the secret file's macOS ACL")
+
+
 def read_secret(path):
     if not os.path.isabs(path):
         raise SetupError("secret file path must be absolute")
@@ -91,6 +108,7 @@ def read_secret(path):
                 raise SetupError("secret file must be owned by this user")
             if info.st_mode & 0o077:
                 raise SetupError("secret file must have no group or other permissions (chmod 600)")
+            require_no_macos_acl(handle.fileno())
             secret = handle.read(MAX_SECRET_BYTES + 1)
     except OSError as exc:
         raise SetupError(f"cannot read secret file: {exc.strerror}") from None
@@ -205,7 +223,7 @@ def filters_pass(opts, text):
     return True
 
 
-def result_document(opts, headers, body, text):
+def result_document(opts, headers, body):
     if opts["scheme"] == "github":
         event = headers.get("X-GitHub-Event")
         delivery = headers.get("X-GitHub-Delivery")
@@ -225,7 +243,7 @@ def result_document(opts, headers, body, text):
         f"body_sha256: {hashlib.sha256(body).hexdigest()}",
         BODY_MARKER,
     ]
-    return ("\n".join(lines) + "\n" + text + ("" if text.endswith("\n") else "\n")).encode("utf-8")
+    return ("\n".join(lines) + "\n").encode("utf-8") + body
 
 
 def error_document(source_id, detail):
@@ -311,7 +329,7 @@ def make_handler(opts, state):
             if not filters_pass(opts, text):
                 self.reply(200, "ignored")
                 return
-            document = result_document(opts, self.headers, body, text)
+            document = result_document(opts, self.headers, body)
             if opts["capture_limit"] is not None and len(document) > opts["capture_limit"]:
                 self.reply(413, "payload too large")
                 return

@@ -1091,6 +1091,14 @@ cmd_start() {
     fm_procevent_source_lock_release "$id"
     return 1
   fi
+  if [ "$extension_owner" -eq 0 ] && [ "$adapter" = webhook ] && ! {
+    fm_procevent_webhook_directory_no_acl "$STATE" \
+      && fm_procevent_private_directory_valid "$REG" 1 \
+      && fm_procevent_webhook_directory_no_acl "$REG"
+  }; then
+    fm_procevent_source_lock_release "$id"
+    die "webhook state and staging directories must be private and free of macOS ACLs"
+  fi
   exec 7<"$(source_file "$id")" || {
     fm_procevent_source_lock_release "$id"
     die "cannot retain registration identity: $id"
@@ -1306,6 +1314,10 @@ EOF
       die "cannot stage output"
     }
     STAGED_OUTPUT=$out
+    if [ "$adapter" = webhook ] && ! chmod 0600 "$out"; then
+      fm_procevent_source_lock_release "$id"
+      die "cannot make webhook staging output private"
+    fi
     launch_ready="$REG/.$id.$CLAIM_TOKEN.launch-pipe"
     mkfifo -m 600 "$launch_ready" || {
       fm_procevent_source_lock_release "$id"

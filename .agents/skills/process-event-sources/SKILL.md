@@ -81,7 +81,8 @@ bin/fm-procevent-webhook.sh arm <name> --port <port> --secret-file <absolute-pat
 ```
 
 Arming a schedule prints its next fire time.
-Create the webhook secret file with mode 600 outside every project and never print, echo, or paste its value; the captain shares it with the sending system.
+Create the webhook secret file outside every project using the private-file requirements in the adapter's help, and never print, echo, or paste its value.
+The captain shares it with the sending system.
 
 To be woken when the captain's Grok Bot bots reply, arm `bin/fm-procevent-grokbot.sh arm` only on the captain's request.
 [`docs/configuration.md`](../../../docs/configuration.md#process-to-event-sources-stateprocevent) owns its operating contract; the adapter's header owns its config, cadence, and result document.

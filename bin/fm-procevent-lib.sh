@@ -1052,6 +1052,13 @@ fm_procevent_private_directory_valid() {
   [ "$canonical" = "$normalized" ]
 }
 
+fm_procevent_webhook_directory_no_acl() {
+  local listing
+  [ "$(uname -s)" = Darwin ] || return 0
+  listing=$(LC_ALL=C /bin/ls -blde "$1") || return 1
+  [[ "$listing" != *$'\n'* && "${listing:10:1}" != + ]]
+}
+
 fm_procevent_cron_baseline_path() {
   local state=$1 id=$2 dir
   fm_procevent_source_id_valid "$id" || return 1
@@ -1161,6 +1168,9 @@ fm_procevent_capture() {
       return $?
     fi
     inbox=.
+  elif [ "$adapter" = webhook ]; then
+    inbox=$(fm_procevent_capture_inbox_prepare "$state") || return 1
+    fm_procevent_webhook_directory_no_acl "$inbox" || return 1
   else
     inbox=$(fm_procevent_inbox_dir "$state")
     (umask 077; mkdir -p "$inbox") || return 1
