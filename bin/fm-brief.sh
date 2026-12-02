@@ -724,7 +724,7 @@ LESSONS_JOURNAL="$DATA/$ID/journal.md"
 IFS= read -r -d '' LESSONS_SECTION <<EOF || true
 
 # Lessons
-Before your first \`done:\` line, record what this task taught firstmate as a \`## Lessons\` block in \`$LESSONS_JOURNAL\`, in the format printed by \`$FM_ROOT/bin/fm-lessons.sh template\`: one entry per thing that went wrong or cost an extra round, with its root cause, the cheapest deterministic check or rule that would have prevented it, and theme tags, or the single line \`- none\` when nothing did.
+Before your first \`done:\` line, record what this task taught firstmate as a \`## Lessons\` block in \`$LESSONS_JOURNAL\`, in the format printed by \`$FM_ROOT/bin/fm-lessons.sh template\`: one entry per thing that went wrong or cost an extra round, with its root cause, the cheapest deterministic check or rule that would have prevented it, and one canonical theme tag, or the single line \`- none\` when nothing did.
 When this brief has a Work journal section, the block is that file's \`## Lessons\` section; otherwise the file holds only this block.
 Run \`$(shell_quote "$FM_ROOT/bin/fm-lessons.sh") check $(shell_quote "$LESSONS_JOURNAL")\` and correct the block until it passes.
 If a later stage, such as a validation fix round, costs another round, add an entry for it before your next \`done:\` line.

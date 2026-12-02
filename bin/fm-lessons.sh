@@ -15,8 +15,7 @@
 # "- none" or one or more entries in the template format. Each entry starts
 # with "- Went wrong:" and has indented Root cause, Prevention, and Tags
 # fields. Indented text can continue a prose field. HTML comments are ignored.
-# Tags are one to three comma-separated lowercase kebab names, each 1-48
-# characters. Spaces around commas are allowed.
+# The Tags field holds one lowercase kebab name of 1-48 characters.
 #
 # Firstmate uses the remaining commands. The journal scan includes tasks with
 # a completed backlog outcome (including archived Done rows, excluding discard).
@@ -94,7 +93,7 @@ Add one entry for each thing that went wrong or cost an extra round.
 When nothing did, replace all entries with the single line "- none".
 Prevention names the cheapest deterministic check or rule that would have
 caught the problem, such as a test, lint rule, script check, or brief requirement.
-Use 1-3 comma-separated lowercase-kebab theme tags. Validate with bin/fm-lessons.sh check.
+Use one canonical lowercase-kebab theme tag. Validate with bin/fm-lessons.sh check.
 Generalise client and partner names by industry. Exclude customer data, private
 mail, email addresses, phone numbers, personal data, secrets, tokens, keys,
 credentials, env values, account IDs, and client or partner commercial terms.
@@ -102,7 +101,7 @@ credentials, env values, account IDs, and client or partner commercial terms.
 - Went wrong: <what went wrong or cost an extra round>
   Root cause: <why it happened>
   Prevention: <the cheapest deterministic check or rule that would have prevented it>
-  Tags: <1-3 lowercase-kebab theme tags>
+  Tags: <one lowercase-kebab theme tag>
 EOF
 }
 
@@ -112,27 +111,16 @@ PARSE_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function clean(s) { gsub(/\t/, " ", s); return trim(s) }
 function is_placeholder(s) { return (s == "" || s ~ /^<[^>]*>$/) }
-function checked_tags(s,   count, parts, i, tag, result, seen) {
-  count = split(s, parts, ",")
-  if (count == 0 || count > 3) return ""
-  for (i = 1; i <= count; i++) {
-    tag = trim(parts[i])
-    if (tag !~ TAG || length(tag) > 48) return ""
-    if (!(tag in seen)) result = result (result == "" ? "" : " ") tag
-    seen[tag] = 1
-  }
-  return result
-}
-function flush(   status, tags) {
+function flush(   status, tag) {
   if (!have) return
-  tags = checked_tags(values["Tags"])
+  tag = values["Tags"]
   if (is_placeholder(values["Went wrong"]) || is_placeholder(values["Root cause"]) ||
       is_placeholder(values["Prevention"])) status = "incomplete"
-  else if (tags == "") status = "bad-tags"
+  else if (tag !~ TAG || length(tag) > 48) status = "bad-tag"
   else status = "ok"
   n++
   if (status == "ok") usable++
-  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", journal_task, n, status, values["Went wrong"], values["Prevention"], tags, values["Root cause"]
+  printf "E\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", journal_task, n, status, values["Went wrong"], values["Prevention"], tag, values["Root cause"]
   split("", values)
   have = 0; last = ""
 }
@@ -223,7 +211,7 @@ BEGIN {
   if (CHECK) journal(ENVIRON["LESSONS_JOURNAL"], "-", "-")
   else while ((input = getline) > 0) {
     split($0, row, "\t")
-    journal(ENVIRON["LESSONS_DATA"] "/" row[1] "/journal.md", row[1], row[2])
+    journal(row[3], row[1], row[2])
   }
   if (input < 0) exit 1
   exit
@@ -250,32 +238,46 @@ markdown_rows() {
 }
 
 completed_tasks() {
-  local archive rows="$WORK/backlog-rows" backlog_file
+  local archive archive_root data root rows="$WORK/backlog-rows" backlog_file
   # shellcheck source=bin/fm-tasks-axi-lib.sh disable=SC1091
   . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
   # shellcheck source=bin/fm-backlog-transition-lib.sh disable=SC1091
   . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
   local FM_TASKS_AXI_TIMEOUT=5
-  fm_backlog_tasks_axi_addressing "$DATA" || return 1
+  fm_backlog_record_parent_authorized "$DATA/backlog.md" "backlog data directory" "$DATA" parent-only || return 1
+  data=$(fm_backlog_data_absolute "$DATA") || return 1
+  root=$(fm_backlog_root "$data") || return 1
+  fm_backlog_config_present "$root" "$(fm_backlog_authorized_root "$DATA")" || return 1
+  fm_backlog_tasks_axi_addressing "$data" || return 1
   backlog_file=$FM_BACKLOG_AXI_FILE
   : > "$WORK/archived-counts" || return 1
   : > "$rows" || return 1
   if [ -z "$backlog_file" ]; then
-    fm_backlog_row_list "$DATA" --fields closed > "$rows" || { cat "$rows" >&2; return 1; }
+    fm_backlog_row_list "$data" --fields closed > "$rows" || { cat "$rows" >&2; return 1; }
   else
     printf 'backend = "markdown"\n[markdown]\narchive = "archive.md"\n' > "$WORK/.tasks.toml" || return 1
-    if [ -f "$backlog_file" ]; then
+    if [ -e "$backlog_file" ] || [ -L "$backlog_file" ]; then
+      fm_backlog_record_present "$backlog_file" "backlog file" "$DATA" || return 1
       markdown_rows "$backlog_file" > "$rows" || return 1
     fi
-    archive=$(fm_backlog_markdown_archive_path "$DATA") || return 1
-    if [ -f "$archive" ]; then
+    archive=$(fm_backlog_markdown_archive_path "$data") || return 1
+    if [ -e "$archive" ] || [ -L "$archive" ]; then
+      archive_root=$DATA
+      if [ -n "$(fm_backlog_markdown_archive_setting "$root")" ]; then
+        archive_root=${archive%/*}
+        archive_root=$(fm_backlog_canonical_existing "${archive_root:-/}") || return 1
+      fi
+      fm_backlog_record_present "$archive" "backlog archive" "$archive_root" || return 1
       fm_backlog_markdown_archive_rows "$archive" "" "$WORK/archived-counts" > "$WORK/backlog.md" || return 1
       markdown_rows "$WORK/backlog.md" > "$WORK/archived-rows" || return 1
     fi
   fi
   [ -e "$WORK/archived-rows" ] || : > "$WORK/archived-rows" || return 1
-  LESSONS_DATA="$DATA" LESSONS_STATE="$STATE" LESSONS_TASK_PATTERN="$TASK_PATTERN" LESSONS_MARKDOWN="$backlog_file" perl -ne '
-    BEGIN { ($ARGV_counts, $ARGV_live) = @ARGV }
+  LESSONS_DATA="$data" LESSONS_STATE="$STATE" LESSONS_TASK_PATTERN="$TASK_PATTERN" LESSONS_MARKDOWN="$backlog_file" perl -MCwd=realpath -ne '
+    BEGIN {
+      ($ARGV_counts, $ARGV_live) = @ARGV;
+      $journal_root = $ENV{LESSONS_DATA} =~ s{/?$}{/}r;
+    }
     if ($ARGV eq $ARGV_counts) {
       my ($id, $count) = split;
       $archived{$id} = $count;
@@ -288,10 +290,11 @@ completed_tasks() {
     next unless defined($id);
     next if $seen{$id}++ || $state ne "done";
     next if -e "$ENV{LESSONS_STATE}/$id.meta" || -l "$ENV{LESSONS_STATE}/$id.meta";
-    next unless -f "$ENV{LESSONS_DATA}/$id/journal.md";
     next if -e "$ENV{LESSONS_STATE}/$id.lessons-discarded";
+    my $journal = realpath("$ENV{LESSONS_DATA}/$id/journal.md");
+    next unless defined($journal) && index($journal, $journal_root) == 0 && $journal !~ /[\t\r\n]/ && -f $journal;
     my $attempt = ($archived{$id} // 0) + ($ARGV eq $ARGV_live);
-    print "$id\t$attempt:$closed\n";
+    print "$id\t$attempt:$closed\t$journal\n";
   ' "$WORK/archived-counts" "$rows" "$WORK/archived-rows" | sort
 }
 
@@ -303,7 +306,7 @@ collect() {
   done
   [ -f "$file" ] || return 0
   completed_tasks > "$WORK/completed" || fail 3 "cannot read completed backlog tasks"
-  LESSONS_DATA="$DATA" awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" < "$WORK/completed" \
+  awk -v TAG="^$TAG_PATTERN$" "$PARSE_AWK" < "$WORK/completed" \
     > "$WORK/records.tsv" || fail 3 "cannot read lesson journals"
 }
 
@@ -339,8 +342,8 @@ themes() {
       my $key = join "\t", @key;
       $reviewed{$key} = $epoch if $epoch > ($reviewed{$key} // 0);
     } elsif ($fields[0] eq "E" && $fields[3] eq "ok") {
-      my ($symptom, $prevention, $tags, $cause) = @fields[4..7];
-      push @{$entries{$_}}, [$symptom, $prevention, $cause] for split / /, $tags;
+      my ($symptom, $prevention, $tag, $cause) = @fields[4..7];
+      push @{$entries{$tag}}, [$symptom, $prevention, $cause];
     } elsif ($fields[0] eq "S") {
       my (undef, $task, undef, $attempt, $usable) = @fields;
       if ($usable > 0) {
@@ -393,7 +396,7 @@ cmd_check() {
     $1 == "E" {
       entries++
       if ($4 == "incomplete") issue("entry " $3 " needs a real Went wrong, Root cause, and Prevention")
-      if ($4 == "bad-tags") issue("entry " $3 " needs 1-3 comma-separated lowercase-kebab Tags")
+      if ($4 == "bad-tag") issue("entry " $3 " needs one lowercase-kebab tag in Tags")
     }
     $1 == "S" { state = $3 }
     END {
@@ -552,7 +555,7 @@ cmd_mark_reviewed() {
 cmd=$1
 shift
 case "$cmd" in
-  -h|--help|help) usage ;;
+  -h|--help) usage ;;
   template|due)
     [ "$#" -eq 0 ] || usage_error "$cmd takes no arguments"
     case "$cmd" in

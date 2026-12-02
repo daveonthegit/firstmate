@@ -1391,7 +1391,7 @@ There is no shared learnings file by captain decision.
 
 ## Lessons loop
 
-Every generated ship and scout brief requires a structured `## Lessons` block in `data/<task-id>/journal.md`, whether or not the vault journal below is on: what went wrong or cost an extra round, its root cause, the cheapest deterministic check that would have prevented it, and theme tags.
+Every generated ship and scout brief requires a structured `## Lessons` block in `data/<task-id>/journal.md`, whether or not the vault journal below is on: what went wrong or cost an extra round, its root cause, the cheapest deterministic check that would have prevented it, and one canonical theme tag per entry.
 With the vault off, that file holds only the block; with it on, the block is part of the journal template.
 [`bin/fm-lessons.sh`](../bin/fm-lessons.sh) owns the block format, its check, the deterministic clustering of recurring themes, and the gitignored review ledger `data/lessons-reviewed.tsv`, created on the first review.
 On its heartbeat schedule, the watcher queues a lessons check when review is due or the scan fails, alongside any eligible fleet heartbeat.

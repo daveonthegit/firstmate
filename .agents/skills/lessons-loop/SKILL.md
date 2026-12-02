@@ -10,7 +10,7 @@ metadata:
 
 # lessons-loop
 
-Every ship and scout worker leaves a structured `## Lessons` block in its task journal: what went wrong or cost an extra round, the root cause, the cheapest deterministic check that would have prevented it, and theme tags.
+Every ship and scout worker leaves a structured `## Lessons` block in its task journal: what went wrong or cost an extra round, the root cause, the cheapest deterministic check that would have prevented it, and one canonical theme tag per entry.
 This skill closes the loop: a mistake that recurs across tasks becomes a proposal the captain approves, and an approved proposal becomes a check, a skill, or a learning so later work stops repeating it.
 `bin/fm-lessons.sh`'s header owns the block format, the clustering rules, the review ledger, and every command's exact behaviour; `bin/fm-brief.sh` owns what workers are told.
 
@@ -55,7 +55,6 @@ For a Bearings board answer, follow the `bearings` skill's board-wake sequence s
 ## Before briefing a ship or scout
 
 Before filling the brief's `## Firstmate spec`, look up approvals by project and work scope in `data/learnings.md`, `data/captain.md`, and existing backlog decision records, including the configured Done archive when present.
-When the `firstmate-vault` skill applies to an older decision lookup, use its dated decision notes to locate the canonical approval.
 Put a short list of applicable, already-approved lessons or checks in the spec so the worker can apply them from the start.
 The worker records its finishing Lessons block in its own journal and uses the `template` and `check` commands.
 Firstmate can use fleet recall to find evidence when available and carry approved checks into the project's completion gates.

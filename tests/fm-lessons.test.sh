@@ -122,11 +122,11 @@ test_check_accepts_only_usable_blocks() {
   lessons check "$j" >/dev/null 2>&1
   expect_code 1 "$?" "a fenced example cannot supply the Lessons block"
 
-  for tags in '' '!!!' 'ci, !!!' 'ci, <tag>' 'ci lint' 'ci; lint' 'Lint' 'lint__check' 'lint--check' 'lint,ci,brief,deploy' "$(printf '%049d' 1)"; do
+  for tags in '' '!!!' 'ci, lint' 'ci, ci' 'ci, !!!' 'ci, <tag>' 'ci lint' 'ci; lint' 'Lint' 'lint__check' 'lint--check' "$(printf '%049d' 1)"; do
     journal example "$(entry 'ci broke' 'skipped lint' 'run lint' "$tags")"
     out=$(lessons check "$j" 2>&1)
-    expect_code 1 "$?" "reject unusable tag list"
-    assert_contains "$out" "needs 1-3 comma-separated lowercase-kebab Tags" "tag validation names the failing field"
+    expect_code 1 "$?" "reject anything other than one canonical tag"
+    assert_contains "$out" "needs one lowercase-kebab tag in Tags" "tag validation names the failing field"
   done
   for bad in '## lessons' '## Lessons Learned' '## Outcome'; do
     printf '%s\n- none\n' "$bad" > "$j"
@@ -145,35 +145,75 @@ test_check_accepts_only_usable_blocks() {
 test_digest_ranks_separate_canonical_tags() {
   local out id
   new_home digest
-  journal a "$(entry 'shellcheck failed in CI' 'no local lint' 'run lint before done' 'lint, brief-wording')"
-  journal b "$(entry 'lint failed again' 'skipped lint' 'pre-push lint hook' 'lint, ci, checks')"
-  journal c "$(entry 'lint broke the build' 'no hook' 'install the hook' 'lint,ci,checks')" \
+  journal a "$(entry 'shellcheck failed in CI' 'no local lint' 'run lint before done' 'lint')"
+  journal b "$(entry 'lint failed again' 'skipped lint' 'pre-push lint hook' 'lint')"
+  journal c "$(entry 'lint broke the build' 'no hook' 'install the hook' 'lint')" \
     "$(entry 'stale test text' 'wording drift' 'run brief tests' 'stale-test')"
   journal d "$(entry 'stale assertion' 'docs changed alone' 'grep tests' 'stale-test')" \
     "$(entry 'second stale assertion' 'same drift' 'grep tests' 'stale-test')"
   journal e '- an older free-form insight'
   journal f "$(entry 'brief wording unclear' '<why it happened>' 'use examples' 'brief-wording')"
   journal g '- none'
-  journal h "$(entry 'shellcheck failed' 'skipped lint' 'install hook' '!!!')"
+  journal h "$(entry 'shellcheck failed' 'skipped lint' 'install hook' 'lint, stale-test')"
   journal i "$(entry 'shellcheck failed' 'skipped lint' 'install hook' 'lint')" '- none'
   for id in a b c d e f g h i; do finish "$id" --note 'local main'; done
 
   out=$(lessons digest --new)
   assert_contains "$out" "from 6 lesson entries in 4 journals" "the new digest counts only usable entries and contributing journals"
   assert_contains "$(lessons digest)" "from 6 lesson entries in 4 journals" "the full digest uses the same eligible population"
-  assert_contains "$out" "4 new recurring themes (seen in 2+ tasks)" "each recurring explicit tag gets its own digest row"
+  assert_contains "$out" "2 new recurring themes (seen in 2+ tasks)" "each recurring canonical tag gets its own digest row"
   assert_contains "$out" "1. lint - 3 tasks, 3 entries" "the most widespread theme ranks first"
   assert_contains "$out" "2. stale-test - 2 tasks, 3 entries" "entry counts break task-count ties"
-  assert_contains "$out" "3. checks - 2 tasks, 2 entries" "shared evidence keeps separate theme identities"
-  assert_contains "$out" "4. ci - 2 tasks, 2 entries" "shared evidence keeps separate theme identities"
-  assert_contains "$out" "2 incomplete entries skipped" "placeholder and invalid-tag entries are excluded"
+  assert_contains "$out" "2 incomplete entries skipped" "placeholder and multi-tag entries are excluded"
+  assert_not_contains "$out" "h (new)" "an alias list contributes to neither recurrence"
   assert_contains "$out" "prevention: pre-push lint hook" "each source has a proposed prevention"
   assert_not_contains "$out" "brief-wording" "one complete task does not make a recurrence"
 
   out=$(lessons due)
-  assert_equals "due: 4 recurring lesson themes with unreviewed evidence; never reviewed" "$out" \
+  assert_equals "due: 2 recurring lesson themes with unreviewed evidence; never reviewed" "$out" \
     "due and digest agree on canonical theme count"
   pass "digest and due share the explicit-tag evidence"
+}
+
+test_scan_stays_within_its_home() {
+  local out foreign
+  new_home containment 1
+  foreign="$TMP_ROOT/foreign-home"
+  mkdir -p "$foreign/task"
+  printf '%s\n' '## Lessons' "$(entry 'private foreign lesson' 'private cause' 'private check' lint)" \
+    > "$foreign/task/journal.md"
+  journal a "$(entry 'first local lesson' 'skipped lint' 'run lint' lint)"
+  journal b "$(entry 'second local lesson' 'skipped lint' 'run lint' lint)"
+  mkdir -p "$HOME_DIR/data/file-link"
+  ln -s "$foreign/task/journal.md" "$HOME_DIR/data/file-link/journal.md"
+  ln -s "$foreign/task" "$HOME_DIR/data/directory-link"
+  for id in a b file-link directory-link; do finish "$id" --note 'local main'; done
+  mv "$HOME_DIR/data/archived-tasks.md" "$foreign/explicit-archive.md"
+  printf 'backend = "markdown"\n[markdown]\narchive = "../foreign-home/explicit-archive.md"\n' > "$HOME_DIR/.tasks.toml"
+
+  out=$(lessons digest --new) || fail "the explicitly configured archive should be readable"
+  assert_contains "$out" "lint - 2 tasks, 2 entries" "only local journals count, including those on archived Done rows"
+  assert_contains "$out" "second local lesson" "the explicitly configured archive supplies the completed row"
+  assert_not_contains "$out" "private foreign lesson" "foreign journal symlinks supply no review evidence"
+
+  mv "$HOME_DIR/data/backlog.md" "$foreign/backlog.md"
+  ln -s "$foreign/backlog.md" "$HOME_DIR/data/backlog.md"
+  out=$(lessons digest 2>&1)
+  expect_code 3 "$?" "reject a foreign live backlog"
+  assert_not_contains "$out" "lesson entries in" "a foreign live backlog yields no digest"
+  rm "$HOME_DIR/data/backlog.md"
+  mv "$foreign/backlog.md" "$HOME_DIR/data/backlog.md"
+
+  mv "$HOME_DIR/.tasks.toml" "$foreign/.tasks.toml"
+  ln -s "$foreign/.tasks.toml" "$HOME_DIR/.tasks.toml"
+  lessons digest >/dev/null 2>&1
+  expect_code 3 "$?" "reject foreign backend configuration before addressing"
+  rm "$HOME_DIR/.tasks.toml"
+  printf 'backend = "markdown"\n' > "$HOME_DIR/.tasks.toml"
+  ln -s "$foreign/explicit-archive.md" "$HOME_DIR/data/done-archive.md"
+  lessons digest >/dev/null 2>&1
+  expect_code 3 "$?" "reject a foreign default archive"
+  pass "the lesson scan rejects foreign evidence and honors an explicitly configured archive"
 }
 
 test_only_completed_backlog_outcomes_count() {
@@ -399,6 +439,9 @@ test_empty_home_and_usage() {
 
   lessons digest --min 2 >/dev/null 2>&1; expect_code 2 "$?" "removed recurrence override"
   lessons due --days 7 >/dev/null 2>&1; expect_code 2 "$?" "removed cadence override"
+  lessons help >/dev/null 2>&1; expect_code 2 "$?" "bare help is not a command"
+  lessons -h >/dev/null 2>&1; expect_code 0 "$?" "short help flag"
+  lessons --help >/dev/null 2>&1; expect_code 0 "$?" "long help flag"
   lessons mark-reviewed >/dev/null 2>&1; expect_code 2 "$?" "review requires explicit pairs"
   lessons mark-reviewed lint:a >/dev/null 2>&1; expect_code 2 "$?" "bare task IDs cannot acknowledge evidence"
   lessons check >/dev/null 2>&1; expect_code 2 "$?" "check without a file"
@@ -527,6 +570,7 @@ test_vault_template_embeds_a_fillable_lessons_block
 test_vault_classifies_work_narrative
 if command -v tasks-axi >/dev/null 2>&1; then
   test_digest_ranks_separate_canonical_tags
+  test_scan_stays_within_its_home
   test_only_completed_backlog_outcomes_count
   test_review_ledger_acknowledges_only_displayed_evidence
   test_unreadable_ledger_cannot_be_replaced
