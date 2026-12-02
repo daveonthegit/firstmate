@@ -1407,7 +1407,9 @@ EOF
         || { rm -f -- "$out"; die "cannot durably capture the result"; }
     fi
   fi
-  [ "$extension_owner" -eq 1 ] || rm -f -- "$out"
+  if [ "$extension_owner" -eq 0 ] && [ "$adapter" != webhook ]; then
+    rm -f -- "$out"
+  fi
   STAGED_OUTPUT=
   [ "$truncated" -eq 1 ] && printf 'truncated: %s at %s bytes\n' "$id" "$MAX_OUTPUT_BYTES" >&2
 

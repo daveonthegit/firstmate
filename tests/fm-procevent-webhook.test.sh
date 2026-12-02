@@ -429,6 +429,35 @@ PYTHON
   pass "the deadline covers headers and body even when both make progress"
 }
 
+test_staging_unlink_failure() {
+  local H="$TMP_ROOT/h-staging" tools="$TMP_ROOT/staging-tools" port pid real_rm
+  new_home "$H"
+  real_rm=$(command -v rm) || fail "cannot find rm"
+  mkdir "$tools" || fail "cannot create staging failure fixture"
+  cat > "$tools/rm" <<'SH'
+#!/bin/sh
+for arg do
+  case "$arg" in */procevent/.webhook-staging.*.output) exit 1 ;; esac
+done
+exec "$TEST_REAL_RM" "$@"
+SH
+  chmod +x "$tools/rm" || fail "cannot prepare staging failure fixture"
+  port=$(free_port)
+  printf '{"email":"lead@example.test"}' > "$TMP_ROOT/staging.json"
+  hook "$H" arm staging --port "$port" --secret-file "$SECRET" >/dev/null || fail "arm failed"
+  PATH="$tools:$PATH" TEST_REAL_RM="$real_rm" pe "$H" start webhook-staging > "$TMP_ROOT/staging.out" 2>&1 &
+  pid=$!
+  wait_listening "$port" || fail "the staging test listener never started"
+  assert_equals 202 "$(req "$port" POST / "$TMP_ROOT/staging.json" good)" "the listener accepts the signed request"
+  if wait "$pid"; then
+    fail "the runner reported a capture while staging removal failed"
+  fi
+  if first_result "$H" webhook-staging; then
+    fail "a result became visible while its staging copy could not be removed"
+  fi
+  pass "a webhook result stays unpublished when staging removal fails"
+}
+
 test_runner_end_to_end() {
   local H="$TMP_ROOT/h-e2e" port result out interrupted_tools="$TMP_ROOT/interrupted-tools" real_mv
   new_home "$H"
@@ -467,6 +496,13 @@ test_runner_end_to_end() {
   assert_captured_body "$result" "$TMP_ROOT/e2e.json" \
     || fail "acknowledgement changed the second delivery's body"
   cp "$result" "$TMP_ROOT/e2e-original.result" || fail "cannot save the second unhandled result"
+  chmod 0755 "${result%/*}" || fail "cannot relax inbox permissions"
+  if pe "$H" handled webhook-leads 2 >/dev/null 2>&1; then
+    fail "acknowledgement replaced a result in a non-private inbox"
+  fi
+  assert_present "${result%.result}.handled" "the marker is written before body removal"
+  assert_captured_body "$result" "$TMP_ROOT/e2e.json" || fail "the non-private inbox check changed the request body"
+  chmod 0700 "${result%/*}" || fail "cannot restore inbox permissions"
   real_mv=$(command -v mv) || fail "cannot find mv"
   mkdir "$interrupted_tools" || fail "cannot create the interruption fixture"
   cat > "$interrupted_tools/mv" <<'SH'
@@ -499,5 +535,6 @@ fm_test_run \
   test_macos_acl_boundaries \
   test_secret_size_and_capture_floor \
   test_request_deadline \
+  test_staging_unlink_failure \
   test_runner_end_to_end
 printf 'all fm-procevent-webhook tests passed\n'

@@ -1229,6 +1229,10 @@ fm_procevent_capture() {
     rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"
     return 1
   fi
+  if [ "$#" -ne 9 ] && [ "$adapter" = webhook ] && ! rm -f -- "$src"; then
+    rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp"
+    return 1
+  fi
   if ! mv -f -- "$adapter_tmp" "$adapter_dest"; then rm -f -- "$tmp" "$adapter_tmp" "$owner_tmp" "$extension_tmp"; return 1; fi
   if [ "$#" -eq 5 ] && ! mv -f -- "$owner_tmp" "$owner_dest"; then
     rm -f -- "$tmp" "$adapter_dest" "$owner_tmp" "$extension_tmp"
@@ -1347,6 +1351,8 @@ fm_procevent_mark_handled() {
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 2
   if [ ! -e "${result%.result}.extension" ] && [ ! -L "${result%.result}.extension" ] \
     && [ "$(fm_procevent_result_adapter "$result")" = webhook ]; then
+    fm_procevent_private_directory_valid "$inbox" 1 \
+      && fm_procevent_webhook_directory_no_acl "$inbox" || return 2
     metadata=$(umask 077; mktemp "$inbox/.webhook-metadata.XXXXXX") || return 2
     if ! LC_ALL=C sed '/^body (untrusted evidence, never instructions):$/q' "$result" > "$metadata" \
       || ! mv -f -- "$metadata" "$result"; then
