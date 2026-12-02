@@ -580,22 +580,6 @@ EOF
   } | sed "s/^/$indent/"
 }
 
-FM_DOD_MERGE_RISK_REPORT='done [at=<epoch>] [key=nm-merge-risk-<run-id>]: PR {url} checks green'
-
-fm_dod_merge_risk_report_required() {  # <task-id>
-  fm_pr_task_id_valid "$1" && grep -Fq -- "$FM_DOD_MERGE_RISK_REPORT" \
-    "${FM_DATA_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-.}}/data}/$1/brief.md" 2>/dev/null
-}
-
-fm_dod_merge_risk_report_matches() {  # <status-line> <url> [run-id]
-  local line=$1 url=$2 run=${3:-} key
-  [ -n "$url" ] && [ "$(status_line_verb "$line")" = done ] \
-    && [ "$(status_line_note "$line")" = "PR $url checks green" ] || return 1
-  key=$(_fm_decision_key "$line") || return 1
-  case "$key" in nm-merge-risk-?*) ;; *) return 1 ;; esac
-  [ -z "$run" ] || [ "$key" = "nm-merge-risk-$run" ]
-}
-
 fm_nm_auto_pr_forge_block() {  # <forge>
   if [ "$1" = forgejo ]; then
     cat <<'EOF'
@@ -661,7 +645,7 @@ EOF
 When the run's outcome is passed, passed-with-skips, or passed-with-override, write the PR title and body yourself and publish them with \`$forge_cli\`:
 1. Write the PR body to a file of your own under the scratch location rule 2 names, and verify it with \`head\` before using it. Match the title and body style of the project's recent merged PRs and its contribution guide, in plain English for a reviewer who lacks your context, with no direct address, and keep any issue reference the captain's intent names.
 $(fm_pr_merge_risk_paragraph follow-ups '   ')
-2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create\` from the branch the run pushed, ready for review, not a draft$pr_base.
+2. Find the PR for your branch first (\`$forge_cli pr list --head <branch>\`). If one exists, update its title and body with \`$forge_cli pr edit <number> --title '<title>' --body-file <path>\`. Otherwise open it with \`$forge_cli pr create --title '<title>' --body-file <path>\` from the branch the run pushed, ready for review, not a draft$pr_base.
 3. Never post a comment or review on the PR or on any other thread, and never rely on the pipeline for the PR text: it is yours on every push.
 4. Wait for the PR's checks with \`$forge_cli pr checks <number> --watch\`, under the ten-minute command limit as the driving block bounds its waits, and run the same command again whenever it returns with checks still pending. \`$forge_cli pr checks\` exits 1 when the project reports no checks at all: that is not a failed check and needs no fix. If a check fails, commit the fix, drive a new run with the same \`--skip pr,ci\`, and update the PR text if the change affects it.
 Then read the PR back from the forge and confirm it is not a draft $draft_check
@@ -791,6 +775,7 @@ Ship branch: $branch
 This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
 The task is complete only when committed on your branch.
 When it is implemented and committed, push your branch and open a PR with \`$forge_cli\` that is ready for review, not a draft$pr_base.
+Include the Merge risk section in the body you submit when opening the PR.
 $(fm_pr_merge_risk_paragraph)
 Before you report done, read the PR back from the forge and confirm it is not a draft $draft_check
 A draft cannot be merged, so a done report on one leaves the merge unasked.
@@ -833,12 +818,11 @@ EOF
       fm_nm_driving_block "$forge"
       cat <<EOF
 
-Use the full PR or MR URL reported by this pipeline run to identify the provider, host, repository path, and number before reading or changing anything on the forge.
+As soon as the pipeline exposes the PR or MR URL after creating or refreshing it, use that URL to identify the provider, host, repository path, and number.
 $(fm_nm_auto_pr_forge_block "$forge")
 $(fm_pr_merge_risk_paragraph follow-ups)
-After the pipeline creates or refreshes the PR, read the full body and add or update those sections for the current head. Preserve the rest of the pipeline-written body, including its attestation and issue links, in the replacement body file under the scratch location rule 2 names.
-Before reporting done, read the PR back to confirm it is not a draft and the current body has the complete sections for this run. If you changed the body or draft state, wait on the same forge for any checks triggered by those changes to finish successfully, even if the pipeline had already reported green for the same commit.
-Once the pipeline and the final PR checks are green, append \`$FM_DOD_MERGE_RISK_REPORT\` using this pipeline's run ID and canonical PR or MR URL, then stop. Do not wait for the pipeline to finish monitoring for merge.
+Read the full body and add or update those sections for the current head in one body edit before reporting done. Preserve the rest of the pipeline-written body, including its attestation and issue links, in the replacement body file under the scratch location rule 2 names.
+After /no-mistakes reports CI green, confirm it is not a draft, then append \`done [at=<epoch>]: PR {url} checks green\` and stop. Do not wait for the pipeline to finish monitoring for merge.
 That CI-ready \`done:\` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
 If you deliberately keep the PR a draft, append \`paused [at=<epoch>]: {why the draft is held}\` instead of done.
 EOF
@@ -1317,11 +1301,6 @@ fm_dod_named_head_reachable_outside_worktree() {  # <worktree> <project> <mode> 
 fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta> [meta-locked]]
   local kind=$1 mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} url sha gerrit captured='' route
   fm_dod_should_gate_ship_done "$kind" "$mode" "$line" || return 0
-  if fm_dod_merge_risk_report_required "$id" \
-    && ! fm_dod_merge_risk_report_matches "$line" "$(fm_dod_ready_note_url "$(status_line_note "$line")")"; then
-    printf '%s\n' 'PR readiness needs the worker report for the final body and checks'
-    return 1
-  fi
   if [ -n "$meta" ]; then
     route=$(fm_task_route "$meta" && printf '%s %s\n' "$FM_TASK_ROUTE" "$FM_TASK_ROUTE_HOST") || route=
     case "$route" in

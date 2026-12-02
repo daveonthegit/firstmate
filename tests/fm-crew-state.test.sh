@@ -1280,31 +1280,6 @@ EOF
   pass "ci-monitoring run with checks already green surfaces done"
 }
 
-test_automatic_pr_waits_for_final_body_and_checks() {
-  reset_fakes
-  local d out id=feat-risk url=https://github.com/o/r/pull/2
-  d=$(new_case ci-merge-risk)
-  make_repo_on_branch "$d/wt" "fm/$id"
-  make_fakebin "$d" >/dev/null
-  mkdir -p "$d/data"
-  FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" "$id" proj --mode no-mistakes >/dev/null \
-    || fail "automatic ship brief must scaffold"
-  fm_write_meta "$d/state/$id.meta" "window=fm:fm-$id" "worktree=$d/wt" "kind=ship" "mode=no-mistakes"
-  FM_FAKE_AXI_STATUS="$(run_ci_monitoring "fm/$id")"
-  FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
-  for key in '' ' [key=nm-merge-risk-01OLD]'; do
-    printf 'done [at=100]%s: PR %s checks green\n' "$key" "$url" > "$d/state/$id.status"
-    out=$(FM_DATA_OVERRIDE="$d/data" run_crew_state "$d" "$id")
-    assert_contains "$out" "state: working" "green pipeline CI without the current final PR report must wait"
-    assert_not_contains "$out" "pr=$url" "pending final checks must withhold the ready PR field"
-  done
-  printf 'done [at=101] [key=nm-merge-risk-01RUN]: PR %s checks green\n' "$url" > "$d/state/$id.status"
-  out=$(FM_DATA_OVERRIDE="$d/data" run_crew_state "$d" "$id")
-  assert_contains "$out" "state: done" "current run's final PR report must release readiness"
-  assert_contains "$out" "pr=$url" "the ready state must name the reported PR"
-  pass "automatic PR readiness waits for the final body and checks on the current run"
-}
-
 test_top_level_ci_checks_green_surfaces_done() {
   reset_fakes
   local d; d=$(new_case top-level-ci-green)
@@ -6832,7 +6807,6 @@ test_scalar_gate_parked_not_superseded
 test_gate_block_parked_not_superseded
 test_ci_ready_done_log_beats_monitoring_run
 test_ci_monitoring_checks_green_surfaces_done
-test_automatic_pr_waits_for_final_body_and_checks
 test_top_level_ci_checks_green_surfaces_done
 test_ci_monitoring_no_checks_stays_working
 test_ci_no_checks_status_log_override_stays_working

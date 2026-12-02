@@ -294,13 +294,8 @@ emit() {  # <state> <source> [detail]
   exit 0
 }
 
-emit_run() {  # <state> <detail> [pr] [run-id]
-  local detail=$2 url=${3:-${RUN_PR:-}}
-  if [ "$1" = done ] && { [ -n "$url" ] || [[ "$detail" == 'checks green:'* ]]; } \
-    && fm_dod_merge_risk_report_required "$ID" \
-    && ! fm_dod_merge_risk_report_matches "$LOG_LINE" "$url" "${4:-}"; then
-    emit working run-step "waiting for the final PR body and checks report${SELECTED_RUN_ID:+${SEP}run: $SELECTED_RUN_ID}"
-  fi
+emit_run() {  # <state> <detail> [pr]
+  local detail=$2
   case "$1" in
     done|failed) [ -z "${3:-}" ] || detail="$detail${SEP}pr=$3" ;;
   esac
@@ -828,10 +823,6 @@ EOF
 }
 log_reports_ci_ready() {
   [ "$LOG_VERB" = "done" ] || return 1
-  if fm_dod_merge_risk_report_required "$ID"; then
-    fm_dod_merge_risk_report_matches "$LOG_LINE" "${RUN_PR:-}" "${RUN_ID:-}"
-    return
-  fi
   fm_dod_note_reports_ci_ready "$(status_line_note "$LOG_LINE")"
 }
 
@@ -1585,7 +1576,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     esac
   fi
 
-  emit_run "$RUN_STATE" "$RUN_DETAIL" "$TERMINAL_PR" "${RUN_ID:-}"
+  emit_run "$RUN_STATE" "$RUN_DETAIL" "$TERMINAL_PR"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------
