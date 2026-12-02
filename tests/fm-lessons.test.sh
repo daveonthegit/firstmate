@@ -493,7 +493,7 @@ test_vault_classifies_work_narrative() {
 }
 
 test_lessons_wake_preserves_fleet_heartbeat() {
-  local state out pid posture now expected sig sequence generation i out_pairs a_pair b_pair
+  local state out pid posture now expected sig sequence generation i j out_pairs a_pair b_pair
   for posture in quiet attended away failure; do
     new_home "wake-$posture"
     make_case "wake-$posture" >/dev/null
@@ -528,13 +528,11 @@ test_lessons_wake_preserves_fleet_heartbeat() {
     case "$posture" in
       attended|failure)
         assert_equals heartbeat "$(cat "$out")" "$posture watcher gives fleet review its own heartbeat trigger"
-        PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
-          FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
-        pid=$!
-        wait_for_exit "$pid" 100 || fail "$posture successor did not deliver the queued lessons check"
+        assert_equals "$expected" "$(awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { print $5 }' "$state/.wake-queue")" \
+          "$posture heartbeat wake carries the actionable lessons reason"
         ;;
+      *) assert_equals "$expected" "$(cat "$out")" "$posture watcher preserves the actionable lessons reason" ;;
     esac
-    assert_equals "$expected" "$(cat "$out")" "$posture watcher preserves the actionable lessons reason"
     awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' \
       "$state/.wake-queue" || fail "$posture watcher did not enqueue the lessons check"
     if [ "$posture" != quiet ]; then
@@ -542,6 +540,26 @@ test_lessons_wake_preserves_fleet_heartbeat() {
         "$state/.wake-queue" || fail "$posture watcher lost the eligible heartbeat"
     fi
     assert_equals 0 "$(cat "$state/.heartbeat-streak")" "$posture watcher resets idle backoff for actionable evidence"
+    case "$posture" in
+      attended|failure)
+        ack_stopped_cycle "$state" >/dev/null || fail "could not acknowledge the $posture heartbeat wake"
+        rm -f "$state/miss.status" "$state/.seen-miss_status"
+        set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
+        PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
+          FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
+        pid=$!
+        i=0
+        while [ "$(cat "$state/.heartbeat-streak" 2>/dev/null || echo 0)" -lt 1 ] && [ "$i" -lt 100 ]; do
+          is_live_non_zombie "$pid" || break
+          sleep 0.1
+          i=$((i + 1))
+        done
+        is_live_non_zombie "$pid" || fail "$posture lessons carried by a heartbeat woke Firstmate again: $(cat "$out")"
+        ! awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' "$state/.wake-queue" 2>/dev/null \
+          || fail "$posture lessons carried by a heartbeat were queued again at the next heartbeat"
+        reap "$pid"
+        ;;
+    esac
     if [ "$posture" = quiet ]; then
       FM_HOME="$HOME_DIR" "$ROOT/bin/fm-wake-drain.sh" > /dev/null 2> "$HOME_DIR/drain.err" \
         || fail "could not drain the first lesson wake"
@@ -566,6 +584,28 @@ test_lessons_wake_preserves_fleet_heartbeat() {
       [ ! -s "$out" ] || fail "a persisting due review surfaced again: $(cat "$out")"
       ! awk -F '\t' '$3 == "check" && $4 ~ /^lessons:/ { found=1 } END { exit !found }' "$state/.wake-queue" 2>/dev/null \
         || fail "a persisting due review queued another lesson wake"
+
+      mkdir "$HOME_DIR/data/lessons-reviewed.tsv"
+      wait_for_exit "$pid" 300 || fail "a new scan failure did not surface while a review was deferred"
+      assert_equals 'check: lessons scan failed (exit 3)' "$(cat "$out")" "a scan failure surfaces once"
+      ack_stopped_cycle "$state" >/dev/null || fail "could not acknowledge the scan failure wake"
+      rmdir "$HOME_DIR/data/lessons-reviewed.tsv"
+      set_mtime "$(( $(date +%s) - 30 ))" "$state/.last-heartbeat"
+      PATH="$HOME_DIR/fakebin:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$state" FM_BACKEND=tmux \
+        FM_LESSONS_NOW="$now" FM_POLL=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=1 "$WATCH" > "$out" &
+      pid=$!
+      for i in 1 2; do
+        j=0
+        while [ "$(cat "$state/.heartbeat-streak" 2>/dev/null || echo 0)" -lt "$i" ] && [ "$j" -lt 100 ]; do
+          is_live_non_zombie "$pid" || break
+          sleep 0.1
+          j=$((j + 1))
+        done
+        is_live_non_zombie "$pid" || fail "an alternating lessons condition surfaced twice within 24 hours: $(cat "$out")"
+        [ "$i" = 2 ] || mkdir "$HOME_DIR/data/lessons-reviewed.tsv"
+      done
+      rmdir "$HOME_DIR/data/lessons-reviewed.tsv"
+      [ ! -s "$out" ] || fail "an alternating lessons condition surfaced again: $(cat "$out")"
 
       printf 'lessons:review-due\t%s\n' "$(( $(date +%s) - DAY - 60 ))" > "$state/.seen-lessons-wake"
       wait_for_exit "$pid" 300 || fail "a review still due after 24 hours was not raised again"

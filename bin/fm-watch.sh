@@ -3538,14 +3538,17 @@ procevent_surface_queued() {
 }
 
 lessons_surface_after_output() {
+  local marker="$STATE/.seen-lessons-wake"
   [ "$1" -eq 0 ] || return 0
-  printf '%s\t%s\n' "$LESSONS_WAKE_KEY" "$(date +%s)" > "$STATE/.seen-lessons-wake"
+  {
+    awk -F '\t' -v key="$LESSONS_WAKE_KEY" '$1 != key' "$marker" 2>/dev/null
+    printf '%s\t%s\n' "$LESSONS_WAKE_KEY" "$(date +%s)"
+  } > "$marker.tmp" && mv -f "$marker.tmp" "$marker"
 }
 
 lessons_wake_recent() {  # <key>
-  local key at
-  [ -f "$STATE/.seen-lessons-wake" ] && IFS=$'\t' read -r key at < "$STATE/.seen-lessons-wake" || return 1
-  [ "$key" = "$1" ] || return 1
+  local at
+  at=$(awk -F '\t' -v key="$1" '$1 == key { at = $2 } END { print at }' "$STATE/.seen-lessons-wake" 2>/dev/null)
   case "$at" in ''|*[!0-9]*) return 1 ;; esac
   [ "$(( $(date +%s) - at ))" -lt 86400 ]
 }
@@ -5286,9 +5289,11 @@ EOF
     else
       lessons_reason="check: lessons scan failed: could not capture result"
     fi
-    if [ -n "$lessons_reason" ] && ! lessons_wake_recent "$lessons_key" \
-      && ! printf '%s\n' "$(fm_wake_queued_keys check)" | grep -Fqx "$lessons_key"; then
-      fm_wake_append check "$lessons_key" "$lessons_reason" || exit 1
+    lessons_carried=
+    if [ -n "$lessons_reason" ] && ! lessons_wake_recent "$lessons_key"; then
+      lessons_carried=$lessons_key
+      printf '%s\n' "$(fm_wake_queued_keys check)" | grep -Fqx "$lessons_key" \
+        || fm_wake_append check "$lessons_key" "$lessons_reason" || exit 1
     fi
 
     heartbeat_reason=
@@ -5308,6 +5313,10 @@ EOF
 
     touch "$STATE/.last-heartbeat"
     if [ -n "$heartbeat_reason" ] && [ -n "$lessons_reason" ] && ! afk_present && ! away_record_present; then
+      if [ -n "$lessons_carried" ]; then
+        LESSONS_WAKE_KEY=$lessons_carried
+        FM_WAKE_POST_OUTPUT_ACTION=lessons_surface_after_output
+      fi
       wake "$heartbeat_reason" "$heartbeat_cadence"
     fi
     [ -z "$lessons_reason" ] || lessons_surface_queued
