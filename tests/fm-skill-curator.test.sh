@@ -82,13 +82,15 @@ test_stale_listing_uses_ledger_and_pins() {
   pass "staleness uses the common threshold, explicit usage, and pins"
 }
 
-assert_private_tree() {
+assert_asset_modes() {
   ruby -e '
-    ARGV.each do |path|
-      expected = File.directory?(path) ? 0700 : 0600
-      abort "unexpected mode on #{path}" unless (File.stat(path).mode & 0777) == expected
+    root = ARGV.fetch(0)
+    { "." => 0700, "SKILL.md" => 0600, "references" => 0755,
+      "references/notes.md" => 0644, "references/check.sh" => 0755 }.each do |name, mode|
+      path = File.join(root, name)
+      abort "unexpected mode on #{path}" unless (File.stat(path).mode & 0777) == mode
     end
-  ' "$1" "$1/SKILL.md" "$1/references" "$1/references/notes.md"
+  ' "$1"
 }
 
 test_archive_and_restore_exact_skill_with_private_assets() {
@@ -105,6 +107,8 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   printf -- '---\nname: mesh # local note\ndescription: >-\n  Existing mesh procedure.\n---\n\nSteps.\n' > "$base/SKILL.md"
   mkdir "$base/references"
   printf 'existing private reference\n' > "$base/references/notes.md"
+  printf '#!/bin/sh\nprintf "skill check ran\\n"\n' > "$base/references/check.sh"
+  chmod 755 "$base/references/check.sh"
   fm_touch_epoch "$OLD" "$base/SKILL.md"
   expected="$TMP_ROOT/before-archive"
   cp -R "$base" "$expected"
@@ -122,13 +126,14 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   assert_no_grep $'\tarchived\t' "$ledger" "archive appended a usage event"
   archive=$(printf '%s\n' "$home"/state/local-skills/archive/mesh-????????T??????Z)
   diff -r "$expected" "$archive" || fail "archive changed the original skill tree"
-  assert_private_tree "$archive"
+  assert_asset_modes "$archive"
 
   printf '!/.agents/skills/mesh/\n/.agents/skills/mesh/SKILL.md\n' >> "$home/.gitignore"
   if out=$(curator "$home" restore mesh 2>&1); then fail "restore into a partially ignored directory succeeded"; fi
   assert_contains "$out" "is not ignored" "whole-directory ignore failure not reported"
   assert_absent "$base" "failed restore left content"
   diff -r "$expected" "$archive" || fail "refused restore changed the archived tree"
+  assert_asset_modes "$archive"
   printf '/state/\n/data/\n' > "$home/.gitignore"
 
   mv "$ledger" "$ledger.saved"
@@ -137,6 +142,7 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   assert_contains "$out" "could not record restored" "restore usage failure not reported"
   assert_absent "$base" "failed restore left a colliding install"
   diff -r "$expected" "$archive" || fail "failed usage write did not roll back the restore"
+  assert_asset_modes "$archive"
   rmdir "$ledger"
   mv "$ledger.saved" "$ledger"
 
@@ -144,7 +150,8 @@ test_archive_and_restore_exact_skill_with_private_assets() {
   assert_contains "$out" "restored skill=.agents/skills/mesh/SKILL.md" "exact name restore not reported"
   diff -r "$expected" "$base" || fail "restore changed the original skill tree"
   assert_absent "$archive" "successful restore retained a duplicate"
-  assert_private_tree "$base"
+  assert_asset_modes "$base"
+  assert_equals "skill check ran" "$("$base/references/check.sh")" "restored asset could not run"
   git -C "$home" check-ignore -q -- .agents/skills/mesh/references/notes.md || fail "restored reference was not ignored"
   assert_not_contains "$(curator "$home" stale)" "skill=mesh " "restored skill still stale"
   if out=$(curator "$home" restore mesh 2>&1); then fail "restore over an installed skill succeeded"; fi

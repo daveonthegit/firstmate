@@ -59,10 +59,6 @@ fm_local_skill_exclude_line() {
   printf '/.agents/skills/%s/\n' "$name"
 }
 
-fm_local_skill_private_tree() {
-  find "$1" -type d -exec chmod 700 {} + -o -type f -exec chmod 600 {} +
-}
-
 fm_local_skill_private_state() {
   local path
   fm_local_skill_require_git "$ROOT_DIR" || return 1
@@ -195,7 +191,6 @@ fm_local_skill_install() (
   placement=$src
   if [ "$event" = restored ]; then
     fm_local_skill_has_file "$src" || return 1
-    fm_local_skill_private_tree "$src" || return 1
   else
     mkdir -p "$SKILL_STATE" || return 1
     tmp=$(mktemp -d "$SKILL_STATE/.install.XXXXXX") || return 1

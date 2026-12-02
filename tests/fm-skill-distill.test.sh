@@ -77,6 +77,7 @@ test_draft_stages_valid_private_frontmatter() {
     abort "draft directory must have mode 0700" unless (File.stat(File.dirname(ARGV[0])).mode & 0777) == 0700
     ARGV.each { |path| abort "draft file must have mode 0600" unless (File.stat(path).mode & 0777) == 0600 }
   ' "$skill" "${skill%/*}/source"
+  assert_equals $'task=task-a\nsources=data/task-a/report.md' "$(cat "${skill%/*}/source")" "draft provenance fields differ"
   assert_equals 'draft=123 task=task-a' "$(distill "$home" list)" "staged draft not listed"
   assert_absent "$home/.agents/skills/123" "draft touched a skill path"
   git -C "$home/data" add -A -- .
@@ -244,10 +245,9 @@ test_stow_and_linked_exclusions_share_the_rollback_boundary() {
 #!/usr/bin/env bash
 if [ "$1" != -vxF ]; then exec "$REAL_GREP" "$@"; fi
 "$REAL_GREP" "$@" || exit "$?"
-if perl -MFcntl=LOCK_EX,LOCK_NB -e '
-  open my $lock, ">>", $ARGV[0] or die $!;
-  exit(flock($lock, LOCK_EX | LOCK_NB) ? 0 : 1);
-' "${@: -1}.fm-local-skills.lock"; then
+lock="${@: -1}.fm-local-skills.lock.d"
+if mkdir "$lock" 2>/dev/null; then
+  rmdir "$lock"
   exit 2
 fi
 touch "$COORDINATION/rollback-ready"
@@ -257,7 +257,8 @@ for ((n=0; n<100; n++)); do
 done
 exit 2
 BASH
-  chmod +x "$shim/grep"
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$shim/perl"
+  chmod +x "$shim/grep" "$shim/perl"
   PATH="$shim:$PATH" REAL_GREP="$actual_grep" COORDINATION="$shim" \
     distill "$home" approve neg-skill "$digest" > "$shim/approve.log" 2>&1 &
   rollback_pid=$!
@@ -269,6 +270,7 @@ BASH
     fail "approval rollback did not reach the locked filter: $(cat "$shim/approve.log")"
   fi
   (
+    export PATH="$shim:$PATH" REAL_GREP="$actual_grep"
     # shellcheck source=bin/fm-git-exclude-lib.sh
     . "$ROOT/bin/fm-git-exclude-lib.sh"
     exclude=$(fm_git_exclude_file "$linked")
@@ -288,6 +290,7 @@ BASH
   if wait "$rollback_pid"; then fail "approval succeeded in a re-included directory"; fi
   wait "$hook_pid" || fail "linked hook exclusion failed"
   wait "$offload_pid" || fail "$(cat "$shim/stow.log")"
+  assert_absent "$home/.git/info/exclude.fm-local-skills.lock.d" "finished writers left the exclusion lock behind"
   assert_not_contains "$(cat "$shim/approve.log")" "could not remove" "rollback failed to remove its own rule"
   git -C "$linked" check-ignore -q -- .fm-test-hook || fail "rollback lost the linked hook exclusion"
   git -C "$home" check-ignore -q -- '.agents/skills/Legacy[stow]/SKILL.md' || fail "stow skill is stageable"

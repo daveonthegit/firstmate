@@ -116,7 +116,6 @@ archive_one() {
   dest="$ARCHIVE/$name-$stamp"
   mkdir -p "$SKILL_STATE" || return 1
   (umask 077 && mkdir -p "$ARCHIVE") || return 1
-  fm_local_skill_private_tree "$ROOT_DIR/.agents/skills/$name" || return 1
   fm_local_skill_rename "$ROOT_DIR/.agents/skills/$name" "$dest" || return 1
   printf 'archived skill=%s kept=%s\n' "$name" "${dest#"$ROOT_DIR"/}"
 }

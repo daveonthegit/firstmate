@@ -11,12 +11,20 @@ fm_git_exclude_file() {
 }
 
 fm_git_exclude_lock() {
-  local exclude=$1
+  local exclude=$1 lock="$1.fm-local-skills.lock.d" deadline=$((SECONDS + 30))
   mkdir -p "$(dirname "$exclude")" || return 1
-  exec 9<>"$exclude.fm-local-skills.lock" || return 1
-  perl -MFcntl=LOCK_EX -e '
-    flock(STDIN, LOCK_EX) or die "could not lock repository exclusions: $!\n";
-  ' <&9
+  until mkdir "$lock" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      printf 'could not acquire repository exclusion lock %s\n' "$lock" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  FM_GIT_EXCLUDE_LOCK_DIR=$lock
+  trap 'rmdir "$FM_GIT_EXCLUDE_LOCK_DIR" || true' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 }
 
 fm_git_exclude_append() {
