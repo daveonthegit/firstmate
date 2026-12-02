@@ -267,7 +267,7 @@ test_unclosed_task_fence_refuses_placement() {
     [ "$fence" != '~~~' ] || fence_name=tilde
     make_case "unclosed-gate-$fence_name"
     if [ "$fence" = '~~~' ]; then
-      printf '%s\n' '~~~' 'Home example' '~~~' > "$PARENT/config/brief-include.md"
+      printf '%s\n' '~~~' '# Setup' 'Home example' '~~~' > "$PARENT/config/brief-include.md"
     fi
     make_brief u1 --scout --gate 'private-gate-command'
     FM_TEST_FENCE="$fence" perl -0pi -e 's/Edit README only\./$ENV{FM_TEST_FENCE}sh\ngit status/' "$PARENT/data/u1/brief.md"

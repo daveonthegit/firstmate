@@ -78,19 +78,19 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
           if (hidden_heading && line == gate_intro) hidden_gate = 1
           if (line ~ /[^[:space:]]/) hidden_heading = line == gate_heading
           if (hidden_gate && line == "# Definition of done") hidden_tail = 1
-          if (hidden_gate && previous == home_heading && line == home_intro) hidden_home = 1
+          if (hidden_gate && previous == home_heading && line == home_intro) exit 3
         } else {
           if (hidden_gate && line == "A gate passes only when it exits 0.") exit 3
           hidden_gate = hidden_heading = 0
           if (line == "# Setup" || line == "# Continuation" || line == "# Herdr lifecycle declaration - NOT ENABLED" || line == "# Herdr isolation - HARD SAFETY CONTRACT") {
-            hidden_tail = hidden_home = 0
-          } else if (line == "# Definition of done" && !hidden_home) hidden_tail = 0
+            hidden_tail = 0
+          } else if (line == "# Definition of done") hidden_tail = 0
         }
       }
       if (marked) {
         if (!was_fenced && line == "# Definition of done") saw_dod = 1
         if (!was_fenced && saw_dod && previous == home_heading && line == home_intro) {
-          if (hidden_tail || hidden_home) exit 3
+          if (hidden_tail) exit 3
           past_home = 1
         }
         previous = line
@@ -102,7 +102,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
           pending = 0
           if (line == prefix) {
             if (blanks != "" || found) exit 3
-            hidden_tail = hidden_home = 0
+            hidden_tail = 0
             found = grab = 1
             if (mode == "body") print line
             next
@@ -119,7 +119,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
         next
       }
       previous = line
-      if (task_body && grab && boundary && (hidden_tail || hidden_home)) exit 3
+      if (task_body && grab && boundary && hidden_tail) exit 3
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
@@ -163,7 +163,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
-      if (hidden_tail || hidden_home || (fenced && ((task_body && grab) || (marked && !past_home && hidden_gate)))) exit 3
+      if (hidden_tail || (fenced && ((task_body && grab) || (marked && !past_home && hidden_gate)))) exit 3
       if (mode == "replace" && !found) exit 1
       if (mode == "omit" && pending) printf "%s\n%s", heading, blanks
       if (mode == "fence-close" && fenced) {
