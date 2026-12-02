@@ -1536,6 +1536,22 @@ TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
 assert_contains "$err" 'ambiguous brief boundary' "the resolver did not report the unclosed Task fence"
 assert_absent "$LOG/body" "the resolver sent an ambiguous brief"
 
+{
+  printf '%s\n' '# Task' 'Edit only pager.sh.' '# Home brief additions' \
+    "These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts."
+  bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_gate_section private-router-gate' _ "$ROOT"
+  printf '%s\n' '# Definition of done' 'Report the final branch.'
+} > "$GATED_BRIEF"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
+assert_equals 'Edit only pager.sh.' "$(jq -r .state.task.brief "$LOG/body")" "a premature Home additions heading masked the real gate"
+
+perl -0pi -e 's/^# Completion gates\n/# Completion gates\n\n/m' "$GATED_BRIEF"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
+assert_contains "$err" 'ambiguous brief boundary' "the resolver treated a separated gate heading as absent"
+assert_absent "$LOG/body" "the resolver sent a brief with an ambiguous gate heading"
+
 SPEC_ONLY_BRIEF="$TMP_ROOT/spec-only-brief.md"
 printf '%s\n' '# Task' '## Firstmate spec' 'Spec text.' '## Rules' 'RULES-TEXT' > "$SPEC_ONLY_BRIEF"
 reset_log

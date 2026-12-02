@@ -568,8 +568,8 @@ fi
 append_brief_include() {
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
   printf '\n%s\n%s\n%s\n' \
-    '# Home brief additions' \
-    "These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts." \
+    "$FM_BRIEF_HOME_HEADING" \
+    "$FM_BRIEF_HOME_INTRO" \
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 

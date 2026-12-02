@@ -165,6 +165,9 @@ Before your first `done:` line, run every gate below from the top level of your 
 example-command
 ```
 A gate passes only when it exits 0.
+
+# Definition of done
+An example completion contract.
 ````
 MD
   FM_TEST_SPEC="$spec" perl -0pi -e 's/Edit README only\./$ENV{FM_TEST_SPEC}/' "$PARENT/data/t1/brief.md"
@@ -257,16 +260,24 @@ test_gate_text_cannot_supply_herdr_isolation() {
 }
 
 test_unclosed_task_fence_refuses_placement() {
-  local out rc=0
-  make_case unclosed-gate
-  make_brief u1 --scout --gate 'private-gate-command'
-  perl -0pi -e 's/Edit README only\./```sh\ngit status/' "$PARENT/data/u1/brief.md"
-  add_item u1 scout
-  out=$(primary "$SPAWN" u1 sample --scout --host mbp --harness claude 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "placement accepted a Task fence that hid its generated gates"
-  assert_contains "$out" 'ambiguous brief boundary' "placement did not identify the ambiguous Task boundary"
-  assert_absent "$CASE/ssh.log" "placement forwarded the ambiguous brief"
-  assert_absent "$HOST_HOME/state/u1.meta" "the ambiguous brief launched a worker"
+  local out rc fence fence_name
+  for fence in '```' '~~~'; do
+    rc=0
+    fence_name=backtick
+    [ "$fence" != '~~~' ] || fence_name=tilde
+    make_case "unclosed-gate-$fence_name"
+    if [ "$fence" = '~~~' ]; then
+      printf '%s\n' '~~~' 'Home example' '~~~' > "$PARENT/config/brief-include.md"
+    fi
+    make_brief u1 --scout --gate 'private-gate-command'
+    FM_TEST_FENCE="$fence" perl -0pi -e 's/Edit README only\./$ENV{FM_TEST_FENCE}sh\ngit status/' "$PARENT/data/u1/brief.md"
+    add_item u1 scout
+    out=$(primary "$SPAWN" u1 sample --scout --host mbp --harness claude 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "placement accepted a $fence Task fence that hid its generated gates"
+    assert_contains "$out" 'ambiguous brief boundary' "placement did not identify the ambiguous Task boundary"
+    assert_absent "$CASE/ssh.log" "placement forwarded the ambiguous brief"
+    assert_absent "$HOST_HOME/state/u1.meta" "the ambiguous brief launched a worker"
+  done
   pass "an unclosed Task fence stops placement before SSH"
 }
 

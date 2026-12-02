@@ -16,16 +16,27 @@
 # contract supersede a scout's earlier contract while ignoring fenced examples.
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit|replace> [prefix|replacement-file] [stop-heading]
-  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} stop=${5:-} rc=0
+FM_GATE_HEADING='# Completion gates'
+FM_GATE_INTRO='Before your first `done:` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command.'
+FM_BRIEF_HOME_HEADING='# Home brief additions'
+FM_BRIEF_HOME_INTRO="These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts."
+
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|omit|replace> [prefix|replacement-file]
+  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-} rc=0
   if [ "$file" = - ]; then
     input=/dev/stdin
   else
     [ -f "$file" ] || { [ "$mode" != present ] && [ "$mode" != replace ]; return; }
   fi
-  FM_BRIEF_HEADING_ARG="$prefix" awk -v heading="$heading" -v mode="$mode" -v stop="$stop" '
+  FM_BRIEF_HEADING_ARG="$prefix" FM_GATE_INTRO="$FM_GATE_INTRO" FM_GATE_HEADING="$FM_GATE_HEADING" \
+    FM_BRIEF_HOME_INTRO="$FM_BRIEF_HOME_INTRO" FM_BRIEF_HOME_HEADING="$FM_BRIEF_HOME_HEADING" \
+    awk -v heading="$heading" -v mode="$mode" '
     BEGIN {
       prefix = ENVIRON["FM_BRIEF_HEADING_ARG"]
+      gate_heading = ENVIRON["FM_GATE_HEADING"]
+      gate_intro = ENVIRON["FM_GATE_INTRO"]
+      home_heading = ENVIRON["FM_BRIEF_HOME_HEADING"]
+      home_intro = ENVIRON["FM_BRIEF_HOME_INTRO"]
       target_level = 0
       while (substr(heading, target_level + 1, 1) == "#") target_level++
       task_body = (mode == "body" || mode == "replace") && heading == "# Task"
@@ -62,37 +73,53 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       level = 0
       while (substr(scan, level + 1, 1) == "#") level++
       boundary = !was_fenced && level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/
-      if ((task_body && grab) || (marked && !found)) {
+      if ((task_body && grab) || (marked && !past_home && !grab)) {
         if (was_fenced) {
-          if (hidden_heading && line ~ /^Before your first `done:` line, run every gate below /) hidden_gate = 1
-          hidden_heading = line == "# Completion gates"
+          if (hidden_heading && line == gate_intro) hidden_gate = 1
+          if (line ~ /[^[:space:]]/) hidden_heading = line == gate_heading
+          if (hidden_gate && line == "# Definition of done") hidden_tail = 1
+          if (hidden_gate && previous == home_heading && line == home_intro) hidden_home = 1
         } else {
           if (hidden_gate && line == "A gate passes only when it exits 0.") exit 3
           hidden_gate = hidden_heading = 0
+          if (line == "# Setup" || line == "# Continuation" || line == "# Herdr lifecycle declaration - NOT ENABLED" || line == "# Herdr isolation - HARD SAFETY CONTRACT") {
+            hidden_tail = hidden_home = 0
+          } else if (line == "# Definition of done" && !hidden_home) hidden_tail = 0
         }
       }
       if (marked) {
+        if (!was_fenced && line == "# Definition of done") saw_dod = 1
+        if (!was_fenced && saw_dod && previous == home_heading && line == home_intro) {
+          if (hidden_tail || hidden_home) exit 3
+          past_home = 1
+        }
+        previous = line
         if (pending) {
+          if (line !~ /[^[:space:]]/) {
+            blanks = blanks line "\n"
+            next
+          }
           pending = 0
           if (line == prefix) {
+            if (blanks != "" || found) exit 3
+            hidden_tail = hidden_home = 0
             found = grab = 1
             if (mode == "body") print line
             next
           }
-          if (mode == "omit") print heading
+          if (mode == "omit") printf "%s\n%s", heading, blanks
+          blanks = ""
         }
-        if (grab && boundary) {
-          if (mode == "body") exit
-          grab = 0
-        }
-        if (!was_fenced && stop != "" && line == stop) found = 1
-        if (!found && !was_fenced && line == heading) {
+        if (grab && boundary) grab = 0
+        if (!past_home && !was_fenced && line == heading) {
           pending = 1
           next
         }
         if ((mode == "body" && grab) || (mode == "omit" && !grab)) print line
         next
       }
+      previous = line
+      if (task_body && grab && boundary && (hidden_tail || hidden_home)) exit 3
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
         if (mode == "present") next
@@ -136,9 +163,9 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
-      if (fenced && ((task_body && grab) || (marked && !found && hidden_gate))) exit 3
+      if (hidden_tail || hidden_home || (fenced && ((task_body && grab) || (marked && !past_home && hidden_gate)))) exit 3
       if (mode == "replace" && !found) exit 1
-      if (mode == "omit" && pending) print heading
+      if (mode == "omit" && pending) printf "%s\n%s", heading, blanks
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker
         printf "\n"

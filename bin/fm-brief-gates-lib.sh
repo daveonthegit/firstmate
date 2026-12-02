@@ -27,8 +27,6 @@ fi
 
 FM_GATE_ERROR=
 FM_GATE_PRESET=()
-FM_GATE_HEADING='# Completion gates'
-FM_GATE_INTRO='Before your first `done:` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command.'
 
 # Validate one gate command; on failure set FM_GATE_ERROR and return 1.
 fm_gate_valid() {  # <command>
@@ -94,7 +92,7 @@ fm_gate_section() {  # <command>...
 # line, in order. A brief without the section prints nothing.
 fm_brief_gates() {  # <brief>
   local section
-  section=$(fm_brief_heading_parse "$1" "$FM_GATE_HEADING" body "$FM_GATE_INTRO" '# Home brief additions') || return
+  section=$(fm_brief_heading_parse "$1" "$FM_GATE_HEADING" body "$FM_GATE_INTRO") || return
   [ -n "$section" ] || return 0
   if ! awk '
     NR == 2 && /^```+sh$/ { fence = substr($0, 1, length($0) - 2); next }
@@ -110,5 +108,5 @@ fm_brief_gates() {  # <brief>
 }
 
 fm_brief_without_gates() {  # <brief>
-  fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO" '# Home brief additions'
+  fm_brief_heading_parse "$1" "$FM_GATE_HEADING" omit "$FM_GATE_INTRO"
 }
