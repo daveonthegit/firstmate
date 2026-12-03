@@ -4,32 +4,21 @@
 #
 # Usage:
 #   fm-board-post.sh [--issue <number>] [--kind <kind>] [--to <slug|all>] [--ref <ref>] (--file <path> | -)
-#   fm-board-post.sh comment [--issue <number>] [--kind <kind>] [--to <slug|all>] [--ref <ref>] (--file <path> | -)
-#   fm-board-post.sh open --project <name> --topic <text> [--state <state>] [--from <slug>]
-#                         [--kind <kind>] [--to <slug|all>] [--ref <ref>] [--label <name>]...
-#                         (--file <path> | -)
-#   fm-board-post.sh state <issue-number> <open|claimed|waiting|done> [--close | --reopen]
+#   fm-board-post.sh open --project <name> --topic <text>
+#                         [--kind <kind>] [--to <slug|all>] [--ref <ref>] (--file <path> | -)
+#   fm-board-post.sh state <issue-number> <open|claimed|waiting|done>
 #   fm-board-post.sh --help
 #
-# Modes:
-#   comment (default)  Post one new comment on --issue <number>, or on the
-#                      configured index issue (default #1) for general notices.
-#                      With --kind <request|update|answer|fyi>, prepends the
-#                      structured one-line header:
-#                        [<tag>] kind=<kind> to=<to>[ ref=<ref>]
-#                      (--to defaults to all; --to/--ref require --kind).
-#                      Without --kind, prefixes the configured tag and a space
-#                      unless the body already starts with that tag.
-#   open               Open a new topic issue titled "<project>: <topic>" with
-#                      labels state:<state> (default open), from:<slug> (default
-#                      the configured/derived slug), project:<project>, any
-#                      configured watch label, and any --label extras. Supports
-#                      the same body and optional --kind/--to/--ref header.
-#   state              Move a topic issue's state:* label to state:<state>,
-#                      preserving all non-state labels. Optional --close or
-#                      --reopen also updates the GitHub issue state.
+# Topic openings and replies use this one-line header:
+#   [<tag>] kind=<request|update|answer|fyi> to=<slug|all>[ ref=<ref>]
+# Kind defaults to request for openings and update for replies. To defaults
+# to all. Index and legacy board comments use a plain tag unless --kind,
+# --to, or --ref is supplied.
 #
-# The board, index issue, tag, slug, watch label, and account come from
+# Open creates "<project>: <topic>" with state:open and from:<poster-slug>
+# and adds a link to the index issue. State moves only state:* labels.
+#
+# The board, index issue, tag, and account come from
 # config/agent-board (bin/fm-board-lib.sh owns the format and defaults); with no
 # such file this refuses, because that file is the opt-in. The watcher
 # (bin/fm-procevent-board.sh) never surfaces an issue opening or comment that
@@ -69,24 +58,26 @@ read_body_source() {  # <src> <dest-file>
   fi
 }
 
-# Prepare a formatted body string into <out-file> as raw UTF-8 text.
-# Applies either the structured one-line header (when kind is non-empty) or the
-# plain tag prefix (without doubling).
 prepare_body() {  # <in-file> <out-file> <kind> <to> <ref>
   local in_file=$1 out_file=$2 kind=$3 to=$4 ref=$5 prep_rc=0
   # shellcheck disable=SC2016 # Perl owns every $ in this literal program.
   LC_ALL=C perl -MEncode=decode,encode -e '
-    my ($tag, $max, $kind, $to, $ref, $in, $out) = @ARGV;
+    my ($tag, $max, $kind, $to, $ref, $in, $out,
+        $tag_pattern, $kind_pattern, $to_pattern, $ref_pattern) = @ARGV;
     open my $fh, "<:raw", $in or exit 3; local $/; my $raw = <$fh> // ""; close $fh;
     my $body = eval { decode("UTF-8", $raw, Encode::FB_CROAK) }; exit 4 unless defined $body;
-    $tag  = decode("UTF-8", $tag);
+    $tag = $kind eq "" ? decode("UTF-8", $tag) : eval { decode("UTF-8", $tag, Encode::FB_CROAK) };
     $kind = decode("UTF-8", $kind);
     $to   = decode("UTF-8", $to);
-    $ref  = decode("UTF-8", $ref);
+    $ref  = eval { decode("UTF-8", $ref, Encode::FB_CROAK) };
     $body =~ s/\s+\z//;
     exit 5 if $body !~ /\S/;
     my $lead = $body; $lead =~ s/^\s+//;
     if ($kind ne "") {
+      exit 8 unless defined $tag && $tag =~ /\A$tag_pattern\z/;
+      exit 9 unless $kind =~ /\A$kind_pattern\z/;
+      exit 10 unless $to =~ /\A$to_pattern\z/;
+      exit 11 unless defined $ref && ($ref eq "" || $ref =~ /\A$ref_pattern\z/);
       exit 7 if index($lead, $tag) == 0;
       my $hdr = "$tag kind=$kind to=$to";
       $hdr .= " ref=$ref" if $ref ne "";
@@ -98,33 +89,74 @@ prepare_body() {  # <in-file> <out-file> <kind> <to> <ref>
     open my $o, ">:raw", $out or exit 3;
     print $o encode("UTF-8", $body);
     close $o;
-  ' "$BOARD_SELF_TAG" "$MAX_CHARS" "$kind" "$to" "$ref" "$in_file" "$out_file" || prep_rc=$?
+  ' "$BOARD_SELF_TAG" "$MAX_CHARS" "$kind" "$to" "$ref" "$in_file" "$out_file" \
+    "$BOARD_HEADER_TAG" "$BOARD_HEADER_KIND" "$BOARD_HEADER_TO" "$BOARD_HEADER_REF" || prep_rc=$?
   if [ "$prep_rc" -ne 0 ]; then
     case $prep_rc in
       4) die "the body is not valid UTF-8" ;;
       5) die "the body is empty" ;;
       6) die "the body exceeds GitHub's $MAX_CHARS-character comment limit" ;;
-      7) die "the body already starts with $BOARD_SELF_TAG; omit --kind or omit the tag from the body" ;;
+      7) die "the body already starts with $BOARD_SELF_TAG; omit the tag from the body" ;;
+      8) die "a structured header requires a bracketed board tag" ;;
+      9) die "kind must be request, update, answer, or fyi" ;;
+      10) die "invalid --to value" ;;
+      11) die "invalid --ref value" ;;
       *) die "cannot prepare the body" ;;
     esac
   fi
 }
 
-validate_header_flags() {  # <kind> <to> <ref>
-  local kind=$1 to=$2 ref=$3
-  if [ -z "$kind" ]; then
-    if [ -n "$to" ] || [ -n "$ref" ]; then
-      die "--to and --ref require --kind"
-    fi
-    return 0
+setup_post() {
+  fm_board_load_config || die "$BOARD_CONFIG_ERROR"
+  [ "$BOARD_CONFIGURED" = 1 ] || die "config/agent-board is absent; create it to opt in to the agent board"
+  TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-board-post.XXXXXX") || die "cannot create a temporary directory"
+  trap 'rm -rf -- "$TMP"' EXIT
+  fm_board_gh_argv
+}
+
+board_api() {
+  local action=$1 method=$2 path=$3 rc=0
+  shift 3
+  fm_run_timed "$CALL_TIMEOUT" "${BOARD_GH_ARGV[@]}" api -X "$method" "repos/$BOARD_REPO/$path" "$@" \
+    < /dev/null > "$TMP/response" 2> "$TMP/err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    cat "$TMP/err" >&2
+    [ "$rc" -ne 124 ] || die "$action timed out after ${CALL_TIMEOUT}s"
+    die "$action failed as $BOARD_ACCOUNT"
   fi
-  fm_board_kind_valid "$kind" || die "kind must be request, update, answer, or fyi"
-  [ -z "$to" ] || fm_board_to_valid "$to" || die "invalid --to value: $to"
-  [ -z "$ref" ] || fm_board_ref_valid "$ref" || die "invalid --ref value: $ref"
+}
+
+response_url() {
+  LC_ALL=C perl -MJSON::PP -e '
+    local $/;
+    my $v = eval { decode_json(<STDIN>) };
+    exit 3 unless ref $v eq "HASH";
+    my $url = $v->{html_url} // "";
+    exit 3 unless $url =~ m{\Ahttps://github\.com/\S+\z};
+    print $url;
+  ' < "$TMP/response"
+}
+
+issue_labels() {  # <issue|list>
+  LC_ALL=C perl -MJSON::PP -MEncode=encode -e '
+    local $/;
+    my $v = eval { decode_json(<STDIN>) };
+    if ($ARGV[0] eq "issue") {
+      exit 3 unless ref $v eq "HASH";
+      exit 4 if exists $v->{pull_request};
+      $v = $v->{labels};
+    }
+    exit 3 unless ref $v eq "ARRAY";
+    for my $label (@$v) {
+      my $name = ref $label eq "HASH" ? $label->{name} : $label;
+      exit 3 if !defined $name || ref $name || $name eq "" || $name =~ /[[:cntrl:]]/;
+      print encode("UTF-8", $name), "\n";
+    }
+  ' "$1"
 }
 
 cmd_comment() {
-  local target_issue="" kind="" to="" ref="" src="" rc=0 url=""
+  local target_issue="" kind="" to="" ref="" src=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --issue)
@@ -153,19 +185,18 @@ cmd_comment() {
     esac
   done
   [ -n "$src" ] || usage
-  validate_header_flags "$kind" "$to" "$ref"
-  if [ -n "$kind" ] && [ -z "$to" ]; then to=all; fi
-
-  fm_board_load_config || die "$BOARD_CONFIG_ERROR"
-  [ "$BOARD_CONFIGURED" = 1 ] || die "config/agent-board is absent; create it to opt in to the agent board"
-  [ -n "$target_issue" ] || target_issue=$BOARD_ISSUE
-
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-board-post.XXXXXX") || die "cannot create a temporary directory"
-  trap 'rm -rf -- "$TMP"' EXIT
-
+  setup_post
+  target_issue=${target_issue:-$BOARD_ISSUE}
+  if [ "$target_issue" != "$BOARD_ISSUE" ] || [ -n "$to$ref" ]; then
+    kind=${kind:-update}
+  fi
   read_body_source "$src" "$TMP/body.raw"
-  prepare_body "$TMP/body.raw" "$TMP/body.txt" "$kind" "$to" "$ref"
+  prepare_body "$TMP/body.raw" "$TMP/body.txt" "$kind" "${to:-all}" "$ref"
+  post_comment "$target_issue" "posting to $BOARD_REPO#$target_issue"
+}
 
+post_comment() {
+  local target_issue=$1 action=$2 url
   # shellcheck disable=SC2016 # Perl owns every $ in this literal program.
   LC_ALL=C perl -MJSON::PP -MEncode=decode -e '
     my ($in, $out) = @ARGV;
@@ -176,23 +207,13 @@ cmd_comment() {
     close $o;
   ' "$TMP/body.txt" "$TMP/request.json" || die "cannot encode comment payload"
 
-  fm_board_gh_argv
-  fm_run_timed "$CALL_TIMEOUT" "${BOARD_GH_ARGV[@]}" api -X POST \
-    "repos/$BOARD_REPO/issues/$target_issue/comments" --input "$TMP/request.json" \
-    < /dev/null > "$TMP/response" 2> "$TMP/err" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    cat "$TMP/err" >&2
-    [ "$rc" -ne 124 ] || die "posting to $BOARD_REPO#$target_issue timed out after ${CALL_TIMEOUT}s"
-    die "posting to $BOARD_REPO#$target_issue as $BOARD_ACCOUNT failed"
-  fi
-  url=$(LC_ALL=C perl -MJSON::PP -e 'local $/; my $v = eval { decode_json(<STDIN>) }; exit 3 unless ref $v eq "HASH"; my $u = $v->{html_url} // ""; exit 3 unless $u =~ m{^https://github\.com/\S+$}; print $u' < "$TMP/response") \
-    || die "posted, but GitHub returned no comment URL"
+  board_api "$action" POST "issues/$target_issue/comments" --input "$TMP/request.json"
+  url=$(response_url) || die "$action returned no comment URL"
   printf '%s\n' "$url"
 }
 
 cmd_open() {
-  local project="" topic="" state="open" from="" kind="" to="" ref="" src="" rc=0 url=""
-  local -a extra_labels=()
+  local project="" topic="" kind="request" to="" ref="" src="" url origin
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project)
@@ -201,12 +222,6 @@ cmd_open() {
       --topic)
         [ "$#" -ge 2 ] || usage
         topic=$2; shift 2 ;;
-      --state)
-        [ "$#" -ge 2 ] || usage
-        state=$2; shift 2 ;;
-      --from)
-        [ "$#" -ge 2 ] || usage
-        from=$2; shift 2 ;;
       --kind)
         [ "$#" -ge 2 ] || usage
         kind=$2; shift 2 ;;
@@ -216,9 +231,6 @@ cmd_open() {
       --ref)
         [ "$#" -ge 2 ] || usage
         ref=$2; shift 2 ;;
-      --label)
-        [ "$#" -ge 2 ] || usage
-        extra_labels+=("$2"); shift 2 ;;
       --file)
         [ "$#" -ge 2 ] || usage
         [ -z "$src" ] || usage
@@ -232,61 +244,35 @@ cmd_open() {
   done
   [ -n "$project" ] && [ -n "$topic" ] && [ -n "$src" ] || usage
   fm_board_project_valid "$project" || die "invalid --project name: $project"
-  fm_board_state_valid "$state" || die "state must be open, claimed, waiting, or done"
-  [ -z "$from" ] || fm_board_slug_valid "$from" || die "invalid --from slug: $from"
-  validate_header_flags "$kind" "$to" "$ref"
-  if [ -n "$kind" ] && [ -z "$to" ]; then to=all; fi
-
-  local lbl
-  for lbl in "${extra_labels[@]+"${extra_labels[@]}"}"; do
-    fm_board_label_valid "$lbl" || die "invalid --label value: $lbl"
-  done
-
-  fm_board_load_config || die "$BOARD_CONFIG_ERROR"
-  [ "$BOARD_CONFIGURED" = 1 ] || die "config/agent-board is absent; create it to opt in to the agent board"
-  [ -n "$from" ] || from=$BOARD_SELF_SLUG
-
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-board-post.XXXXXX") || die "cannot create a temporary directory"
-  trap 'rm -rf -- "$TMP"' EXIT
-
+  setup_post
+  origin="from:$BOARD_SELF_SLUG"
   read_body_source "$src" "$TMP/body.raw"
-  prepare_body "$TMP/body.raw" "$TMP/body.txt" "$kind" "$to" "$ref"
-
-  local -a labels=("state:$state" "from:$from" "project:$project")
-  if [ -n "$BOARD_LABEL" ]; then
-    labels+=("$BOARD_LABEL")
-  fi
-  for lbl in "${extra_labels[@]+"${extra_labels[@]}"}"; do
-    labels+=("$lbl")
-  done
+  prepare_body "$TMP/body.raw" "$TMP/body.txt" "${kind:-request}" "${to:-all}" "$ref"
 
   local enc_rc=0
   # shellcheck disable=SC2016 # Perl owns every $ in this literal program.
-  LC_ALL=C perl -MJSON::PP -MEncode=decode -e '
-    my ($project, $topic, $max_title, $in, $out, @raw_labels) = @ARGV;
+  LC_ALL=C perl -MJSON::PP -MEncode=decode,encode -e '
+    my ($project, $topic, $max_title, $in, $out, $title_file, $origin) = @ARGV;
     $project = decode("UTF-8", $project, Encode::FB_CROAK);
     $topic   = eval { decode("UTF-8", $topic, Encode::FB_CROAK) }; exit 4 unless defined $topic;
-    exit 5 if $topic =~ /[\x00-\x1f\x7f]/;
+    exit 5 if $topic =~ /[[:cntrl:]\p{Zl}\p{Zp}]/;
     $topic =~ s/^\s+|\s+$//g;
     exit 5 if $topic eq "";
-    my $title = index($topic, "$project: ") == 0 ? $topic : "$project: $topic";
+    my $title = "$project: $topic";
     exit 6 if length($title) > $max_title;
     open my $fh, "<:raw", $in or exit 3; local $/; my $raw = <$fh> // ""; close $fh;
     my $body = decode("UTF-8", $raw, Encode::FB_CROAK);
-    my (%seen, @labels);
-    for my $l (@raw_labels) {
-      my $dl = decode("UTF-8", $l, Encode::FB_CROAK);
-      next if $seen{$dl}++;
-      push @labels, $dl;
-    }
     open my $o, ">:raw", $out or exit 3;
     print $o JSON::PP->new->utf8->canonical->encode({
       title  => $title,
       body   => $body,
-      labels => \@labels,
+      labels => ["state:open", $origin],
     });
-    close $o;
-  ' "$project" "$topic" "$MAX_TITLE_CHARS" "$TMP/body.txt" "$TMP/request.json" "${labels[@]}" || enc_rc=$?
+    close $o or exit 3;
+    open my $t, ">:raw", $title_file or exit 3;
+    print $t encode("UTF-8", $title);
+    close $t or exit 3;
+  ' "$project" "$topic" "$MAX_TITLE_CHARS" "$TMP/body.txt" "$TMP/request.json" "$TMP/title" "$origin" || enc_rc=$?
   if [ "$enc_rc" -ne 0 ]; then
     case $enc_rc in
       4) die "the topic is not valid UTF-8" ;;
@@ -296,105 +282,69 @@ cmd_open() {
     esac
   fi
 
-  fm_board_gh_argv
-  fm_run_timed "$CALL_TIMEOUT" "${BOARD_GH_ARGV[@]}" api -X POST \
-    "repos/$BOARD_REPO/issues" --input "$TMP/request.json" \
-    < /dev/null > "$TMP/response" 2> "$TMP/err" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    cat "$TMP/err" >&2
-    [ "$rc" -ne 124 ] || die "opening topic issue in $BOARD_REPO timed out after ${CALL_TIMEOUT}s"
-    die "opening topic issue in $BOARD_REPO as $BOARD_ACCOUNT failed"
-  fi
-  url=$(LC_ALL=C perl -MJSON::PP -e 'local $/; my $v = eval { decode_json(<STDIN>) }; exit 3 unless ref $v eq "HASH"; my $u = $v->{html_url} // ""; exit 3 unless $u =~ m{^https://github\.com/\S+$}; print $u' < "$TMP/response") \
-    || die "opened, but GitHub returned no issue URL"
+  board_api "reading index $BOARD_REPO#$BOARD_ISSUE" GET "issues/$BOARD_ISSUE"
+  LC_ALL=C perl -MJSON::PP -e '
+    local $/;
+    my $v = eval { decode_json(<STDIN>) };
+    exit 3 unless ref $v eq "HASH" && ($v->{number} // "") eq $ARGV[0] && !exists $v->{pull_request};
+  ' "$BOARD_ISSUE" < "$TMP/response" || die "$BOARD_REPO#$BOARD_ISSUE is not an index issue"
+  board_api "opening a topic in $BOARD_REPO" POST issues --input "$TMP/request.json"
+  url=$(response_url) || die "opened, but GitHub returned no issue URL"
+  issue_labels issue < "$TMP/response" > "$TMP/created-labels" || : > "$TMP/created-labels"
+
+  printf '%s - %s\n' "$url" "$(cat "$TMP/title")" > "$TMP/body.raw" || die "cannot prepare index entry for $url"
+  prepare_body "$TMP/body.raw" "$TMP/body.txt" fyi all ""
+  post_comment "$BOARD_ISSUE" "adding $url to index $BOARD_REPO#$BOARD_ISSUE" >/dev/null
+
+  grep -Fxq 'state:open' "$TMP/created-labels" && grep -Fxq "$origin" "$TMP/created-labels" \
+    || die "$url was created, but GitHub did not apply the required labels"
   printf '%s\n' "$url"
 }
 
 cmd_state() {
-  [ "$#" -ge 2 ] || usage
-  local target_issue=$1 new_state=$2 gh_state="" rc=0 url=""
-  shift 2
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --close)
-        [ -z "$gh_state" ] || usage
-        gh_state=closed; shift ;;
-      --reopen)
-        [ -z "$gh_state" ] || usage
-        gh_state=open; shift ;;
-      -h|--help) usage 0 ;;
-      *) usage ;;
-    esac
-  done
+  case "${1-}" in -h|--help) usage 0 ;; esac
+  [ "$#" -eq 2 ] || usage
+  local target_issue=$1 new_state=$2 target path label encoded url rc=0
   fm_board_issue_valid "$target_issue" || die "issue must be a positive integer"
   target_issue=$((10#$target_issue))
   fm_board_state_valid "$new_state" || die "state must be open, claimed, waiting, or done"
+  target="state:$new_state"
+  path="issues/$target_issue"
 
-  fm_board_load_config || die "$BOARD_CONFIG_ERROR"
-  [ "$BOARD_CONFIGURED" = 1 ] || die "config/agent-board is absent; create it to opt in to the agent board"
+  setup_post
+  board_api "reading $BOARD_REPO#$target_issue" GET "$path"
+  issue_labels issue < "$TMP/response" > "$TMP/before" || rc=$?
+  [ "$rc" -ne 4 ] || die "$BOARD_REPO#$target_issue is a pull request"
+  [ "$rc" -eq 0 ] || die "could not read current labels for $BOARD_REPO#$target_issue"
 
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-board-post.XXXXXX") || die "cannot create a temporary directory"
-  trap 'rm -rf -- "$TMP"' EXIT
-
-  fm_board_gh_argv
-  fm_run_timed "$CALL_TIMEOUT" "${BOARD_GH_ARGV[@]}" api -X GET \
-    "repos/$BOARD_REPO/issues/$target_issue" \
-    < /dev/null > "$TMP/issue.json" 2> "$TMP/err" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    cat "$TMP/err" >&2
-    [ "$rc" -ne 124 ] || die "reading $BOARD_REPO#$target_issue timed out after ${CALL_TIMEOUT}s"
-    die "reading $BOARD_REPO#$target_issue as $BOARD_ACCOUNT failed"
+  if ! grep -Fxq "$target" "$TMP/before"; then
+    printf '{"labels":["%s"]}\n' "$target" > "$TMP/request.json"
+    board_api "adding $target to $BOARD_REPO#$target_issue" POST "$path/labels" --input "$TMP/request.json"
+    issue_labels list < "$TMP/response" > "$TMP/added" && grep -Fxq "$target" "$TMP/added" \
+      || die "$BOARD_REPO#$target_issue did not receive $target"
   fi
 
-  local patch_rc=0
-  # shellcheck disable=SC2016 # Perl owns every $ in this literal program.
-  LC_ALL=C perl -MJSON::PP -e '
-    my ($in, $out, $new_state, $gh_state) = @ARGV;
-    open my $fh, "<:raw", $in or exit 3; local $/; my $raw = <$fh> // ""; close $fh;
-    my $iss = eval { JSON::PP->new->utf8->decode($raw) };
-    exit 3 unless ref $iss eq "HASH";
-    exit 4 if exists $iss->{pull_request} && defined $iss->{pull_request};
-    my (%seen, @labels);
-    if (ref $iss->{labels} eq "ARRAY") {
-      for my $l (@{$iss->{labels}}) {
-        my $n = ref $l eq "HASH" ? $l->{name} : (!ref $l ? $l : undef);
-        next unless defined $n && $n ne "";
-        next if $n =~ /^state:/;
-        next if $seen{$n}++;
-        push @labels, $n;
-      }
-    }
-    my $target = "state:$new_state";
-    push @labels, $target unless $seen{$target}++;
-    my $payload = { labels => \@labels };
-    $payload->{state} = $gh_state if $gh_state ne "";
-    open my $o, ">:raw", $out or exit 3;
-    print $o JSON::PP->new->utf8->canonical->encode($payload);
-    close $o;
-  ' "$TMP/issue.json" "$TMP/request.json" "$new_state" "$gh_state" || patch_rc=$?
-  if [ "$patch_rc" -ne 0 ]; then
-    [ "$patch_rc" -ne 4 ] || die "$BOARD_REPO#$target_issue is a pull request, not a board topic issue"
-    die "could not read current labels for $BOARD_REPO#$target_issue"
-  fi
+  while IFS= read -r label; do
+    case "$label" in state:*) ;; *) continue ;; esac
+    [ "$label" != "$target" ] || continue
+    encoded=$(LC_ALL=C perl -e 'my $s = shift; $s =~ s/([^A-Za-z0-9._~-])/sprintf("%%%02X", ord($1))/ge; print $s' "$label")
+    board_api "removing $label from $BOARD_REPO#$target_issue" DELETE "$path/labels/$encoded"
+  done < "$TMP/before"
 
-  rc=0
-  fm_run_timed "$CALL_TIMEOUT" "${BOARD_GH_ARGV[@]}" api -X PATCH \
-    "repos/$BOARD_REPO/issues/$target_issue" --input "$TMP/request.json" \
-    < /dev/null > "$TMP/response" 2> "$TMP/err" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    cat "$TMP/err" >&2
-    [ "$rc" -ne 124 ] || die "updating $BOARD_REPO#$target_issue timed out after ${CALL_TIMEOUT}s"
-    die "updating $BOARD_REPO#$target_issue as $BOARD_ACCOUNT failed"
-  fi
-  url=$(LC_ALL=C perl -MJSON::PP -e 'local $/; my $v = eval { decode_json(<STDIN>) }; exit 3 unless ref $v eq "HASH"; my $u = $v->{html_url} // ""; exit 3 unless $u =~ m{^https://github\.com/\S+$}; print $u' < "$TMP/response") \
-    || die "updated, but GitHub returned no issue URL"
-  printf '%s state:%s\n' "$url" "$new_state"
+  board_api "confirming $target on $BOARD_REPO#$target_issue" GET "$path"
+  issue_labels issue < "$TMP/response" > "$TMP/after" || die "could not verify labels for $BOARD_REPO#$target_issue"
+  [ "$(grep '^state:' "$TMP/after")" = "$target" ] || die "$BOARD_REPO#$target_issue did not reach $target"
+  while IFS= read -r label; do
+    case "$label" in state:*) continue ;; esac
+    grep -Fxq -- "$label" "$TMP/after" || die "$BOARD_REPO#$target_issue no longer has label $label"
+  done < "$TMP/before"
+  url=$(response_url) || die "updated, but GitHub returned no issue URL"
+  printf '%s %s\n' "$url" "$target"
 }
 
 case "${1-}" in
-  -h|--help|help) usage 0 ;;
-  comment) shift; cmd_comment "$@" ;;
-  open)    shift; cmd_open "$@" ;;
-  state)   shift; cmd_state "$@" ;;
-  *)       cmd_comment "$@" ;;
+  -h|--help) usage 0 ;;
+  open)      shift; cmd_open "$@" ;;
+  state)     shift; cmd_state "$@" ;;
+  *)         cmd_comment "$@" ;;
 esac

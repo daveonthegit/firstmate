@@ -4,18 +4,18 @@
 #
 # Every scenario runs the scripts through their public commands and the generic
 # process-event runner against a FAKE gh on PATH that serves issues and comments
-# with GitHub's `since`, label, and page semantics and records every call with
+# with GitHub's `since` and page semantics and records every call with
 # the token it carried. The real gh is never invoked. The suite proves: the
 # config file is the opt-in and its defaults, mode selection, overrides, floor,
 # and refusals hold; single-issue fallback works for configured repos/issues;
-# multi-issue topics mode watches open non-PR issues (optionally label-filtered)
+# multi-issue topics mode watches open non-PR issues
 # plus the legacy index issue with per-issue cursors, baselines without replay,
 # migrates legacy cursors, surfaces newly opened topic issues, parses structured
-# headers while keeping legacy plain comments readable, skips idle per-issue
-# fetches, deduplicates same-second comments, marks edits, survives deletions,
+# headers while keeping legacy plain comments readable, detects same-second edits,
+# deduplicates same-second comments, marks edits, survives deletions,
 # bounds results, re-baselines unreadable cursors, diagnoses API/account errors
 # with quiet backoff and one recovery notice; and the posting helper comments on
-# index or topic issues (with optional structured headers), opens labeled topic
+# index or topic issues (with canonical topic headers), opens labeled topic
 # issues, moves state:* labels cleanly, and refuses bad input.
 set -u
 
@@ -39,8 +39,8 @@ board_teardown() {
 trap board_teardown EXIT
 
 # The fake gh: two logged-in accounts with per-account tokens, multi-issue and
-# single-issue fixtures, GitHub's inclusive `since` and `labels` filters,
-# 100-per-page paging, and POST/PATCH recording.
+# single-issue fixtures, GitHub's inclusive `since` filter,
+# 100-per-page paging, and comment, issue, and label mutations.
 FAKEBIN="$TMP_ROOT/fakebin"
 mkdir -p "$FAKEBIN"
 cat > "$FAKEBIN/gh" <<'PERL'
@@ -90,27 +90,47 @@ sub load_issue_obj {
   return undef;
 }
 
+if ($path =~ m{^repos/\Q$repo\E/issues/(\d+)/labels(?:/(.+))?$}) {
+  my ($num, $encoded) = ($1, $2);
+  my $iss = load_issue_obj($num) // die "missing issue $num\n";
+  my %labels = map { $_->{name} => $_ } @{$iss->{labels}};
+  open my $log, ">>", "$dir/labels.log" or die $!;
+  if ($method eq "POST" && !defined $encoded) {
+    my $doc = decode_json(slurp($input));
+    print $log "$num POST " . encode_json($doc) . "\n";
+    if (!flag("drop-state-label")) {
+      $labels{$_} = { name => $_ } for @{$doc->{labels}};
+    }
+    $labels{urgent} = { name => "urgent" };
+  } elsif ($method eq "DELETE" && defined $encoded) {
+    my $name = urldec($encoded);
+    print $log "$num DELETE $name\n";
+    delete $labels{$name} unless flag("drop-state-delete");
+  } else {
+    die "unsupported label mutation: $method $path\n";
+  }
+  close $log;
+  $iss->{labels} = [map { $labels{$_} } sort keys %labels];
+  open my $out, ">", "$dir/issue.$num.json" or die $!;
+  print $out encode_json($iss);
+  close $out;
+  print encode_json($iss->{labels});
+  exit 0;
+}
+
 if ($method eq "POST") {
   if ($path =~ m{^repos/\Q$repo\E/issues/(\d+)/comments$}) {
     my $num = $1;
     my $doc = decode_json(slurp($input));
+    die "missing issue $num\n" unless load_issue_obj($num);
     open my $p, ">>", "$dir/posts.log"; print $p "$num\t" . JSON::PP->new->utf8->canonical->encode($doc) . "\n"; close $p;
     print encode_json({ id => 999, html_url => "https://github.com/$repo/issues/$num#issuecomment-999" }); exit 0;
   }
   if ($path eq "repos/$repo/issues") {
     my $doc = decode_json(slurp($input));
     open my $p, ">>", "$dir/issues-created.log"; print $p JSON::PP->new->utf8->canonical->encode($doc), "\n"; close $p;
-    print encode_json({ number => 99, html_url => "https://github.com/$repo/issues/99" }); exit 0;
-  }
-  print STDERR "gh: Not Found (HTTP 404)\n"; exit 1;
-}
-
-if ($method eq "PATCH") {
-  if ($path =~ m{^repos/\Q$repo\E/issues/(\d+)$}) {
-    my $num = $1;
-    my $doc = decode_json(slurp($input));
-    open my $p, ">>", "$dir/patches.log"; print $p "$num\t" . JSON::PP->new->utf8->canonical->encode($doc) . "\n"; close $p;
-    print encode_json({ number => $num + 0, html_url => "https://github.com/$repo/issues/$num" }); exit 0;
+    my @labels = flag("drop-create-labels") ? () : map { { name => $_ } } @{$doc->{labels}};
+    print encode_json({ number => 99, labels => \@labels, html_url => "https://github.com/$repo/issues/99" }); exit 0;
   }
   print STDERR "gh: Not Found (HTTP 404)\n"; exit 1;
 }
@@ -128,13 +148,6 @@ if ($path =~ m{^repos/\Q$repo\E/issues\?(.*)$}) {
   my @m = @$all;
   if (($q{state} // "open") eq "open") {
     @m = grep { ($_->{state} // "open") eq "open" } @m;
-  }
-  if (defined $q{labels} && $q{labels} ne "") {
-    my $want = $q{labels};
-    @m = grep {
-      my $ls = $_->{labels} // [];
-      scalar(grep { (ref $_ eq "HASH" ? $_->{name} : $_) eq $want } @$ls) > 0;
-    } @m;
   }
   my @p = grep { defined } @m[($page - 1) * $per .. $page * $per - 1];
   print encode_json(\@p); exit 0;
@@ -287,7 +300,6 @@ wait_initialized() {
   return 1
 }
 comment_polls() { grep -c '^GET repos/BG-Media-LLC/agent-board/issues/1/comments' "$D/calls.log" || true; }
-issue_list_polls() { grep -c '^GET repos/BG-Media-LLC/agent-board/issues?' "$D/calls.log" || true; }
 wait_polls() {  # <at-least>
   for _ in $(seq 1 150); do
     [ "$(comment_polls)" -ge "$1" ] && return 0
@@ -295,14 +307,6 @@ wait_polls() {  # <at-least>
   done
   return 1
 }
-wait_issue_list_polls() {  # <at-least>
-  for _ in $(seq 1 150); do
-    [ "$(issue_list_polls)" -ge "$1" ] && return 0
-    sleep 0.1
-  done
-  return 1
-}
-
 # --- configuration: opt-in, defaults, modes, overrides, floor, refusals ------
 new_home cfg
 rm -f "$H/config/agent-board"
@@ -318,27 +322,25 @@ out=$(bd config)
 assert_contains "$out" "mode=topics" "default mode is topics"
 assert_contains "$out" "repo=BG-Media-LLC/agent-board" "the default board repository"
 assert_contains "$out" "issue=1" "the default index issue"
-assert_contains "$out" "label=(all open issues)" "default watches all open issues"
 assert_contains "$out" "interval=120" "the default interval is two minutes"
 assert_contains "$out" "account=davidx-secco" "the default account"
 assert_contains "$out" "self_tag=[David's Firstmate]" "the default self tag"
 assert_contains "$out" "self_slug=david-firstmate" "the default derived poster slug"
-printf 'interval=30\naccount=other-acct\nlabel=board\nslug=ops-mate\n' > "$H/config/agent-board"
+printf 'interval=30\naccount=other-acct\n' > "$H/config/agent-board"
 out=$(bd config)
-assert_contains "$out" "mode=topics" "label keeps topics mode"
-assert_contains "$out" "label=board" "label filter is configurable"
-assert_contains "$out" "slug=ops-mate" "slug is configurable"
 assert_contains "$out" "interval=60 (floor applied; configured 30)" "an interval below the floor is raised to 60"
 assert_contains "$out" "account=other-acct" "account is configurable"
 printf 'repo=Shuk-Labs-LLC/agent-board\n' > "$H/config/agent-board"
 out=$(bd config)
 assert_contains "$out" "repo=Shuk-Labs-LLC/agent-board" "repo is configurable"
-assert_contains "$out" "mode=topics" "repo alone uses topics mode"
+assert_contains "$out" "mode=single" "repo alone retains the legacy scope"
 assert_contains "$out" "issue=1" "repo alone leaves the default issue"
+printf 'repo=Shuk-Labs-LLC/agent-board\nmode=topics\n' > "$H/config/agent-board"
+assert_contains "$(bd config)" "mode=topics" "another repository can explicitly opt into topics mode"
 printf 'issue=042\n' > "$H/config/agent-board"
 out=$(bd config)
 assert_contains "$out" "issue=42" "issue is configurable and normalized"
-assert_contains "$out" "mode=single (inferred from issue=42" "setting issue alone infers single-issue fallback"
+assert_contains "$out" "mode=single" "setting issue alone infers single-issue fallback"
 printf 'mode=topics\nissue=042\n' > "$H/config/agent-board"
 out=$(bd config)
 assert_contains "$out" "mode=topics" "explicit mode=topics overrides single inference"
@@ -350,8 +352,8 @@ assert_contains "$out" "self_slug=shuk-labs-firstmate" "slug derives from config
 for bad in 'interval=soon' 'repo=acme' 'repo=acme/' 'repo=/board' 'repo=acme/board/x' 'repo=-acme/board' 'repo=acme/..' 'repo=' \
     'issue=0' 'issue=00' 'issue=-1' 'issue=1x' 'issue=' 'issue=1234567890' \
     'mode=multi' 'mode=' \
-    'label=' 'label= ' 'label= board' 'label=board ' 'label=a,b' \
-    'slug=' 'slug=Upper' 'slug=-bad' 'slug=a_b' \
+    'label=board' \
+    'slug=ops-mate' \
     'tag=' 'tag= ' 'tag= [Ops Bot]' 'tag=[Ops Bot] ' \
     'account=-x' 'self_tag=[Ops Bot]' 'colour=blue' 'novalue'; do
   printf '%s\n' "$bad" > "$H/config/agent-board"
@@ -554,11 +556,12 @@ assert_grep "diagnostic=account-unavailable" "$R" "an account that is not logged
 if grep -q 'token=' "$D/calls.log"; then fail "no API call is made without the configured account"; fi
 pass "an unavailable account is diagnosed and no call falls back to another account"
 
-# --- topics mode: multi-issue cursors, PR skip, idle skip, structured headers -
+# --- topics mode: multi-issue cursors, PR skip, structured headers -
 new_topics_home topics
 set_issues \
   "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 1 'Index body' 'board')" \
   "$(issue_obj 4 'hoshi-app: push retries' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:05:00Z 1 "[Itamar's Claude] kind=request to=david-firstmate ref=#40"$'\n''Old topic body' 'state:open,from:itamar-claude,project:hoshi-app')" \
+  "$(issue_obj 7 'Old topic closed at baseline' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:00:00Z 1 'OLD-OPENING' 'state:waiting' closed)" \
   "$(pr_obj 9 'PR that must be ignored' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T10:06:00Z)"
 set_issue_comments 1 "$(comment 100 bg-itamar 2026-11-01T10:00:00Z 2026-11-01T10:00:00Z "[Itamar's Claude] OLD-INDEX-HISTORY" 1)"
 set_issue_comments 4 "$(comment 400 bg-itamar 2026-11-01T10:05:00Z 2026-11-01T10:05:00Z "[Itamar's Claude] kind=update to=all ref=#40"$'\n'"OLD-TOPIC-HISTORY" 4)"
@@ -567,15 +570,13 @@ start_runner
 wait_initialized || fail "topics mode baselines open issues"
 wait_issue_cursor_prefix 1 2026-11-01T10:00:00Z 100 || fail "issue #1 baselined: $(issue_cursor 1)"
 wait_issue_cursor_prefix 4 2026-11-01T10:05:00Z 400 || fail "issue #4 baselined: $(issue_cursor 4)"
+assert_absent "$H/state/agent-board-watch/cursors/7" "closed topics are absent from the initial scan"
 assert_absent "$H/state/agent-board-watch/cursors/9" "pull requests are ignored and never get cursors"
 [ "$(result_count)" -eq 0 ] || fail "initial topics baseline replays no history"
 
-# Idle polls skip per-issue /comments fetches when updated_at and count match.
-: > "$D/calls.log"
-wait_issue_list_polls 3 || fail "topics mode keeps polling open issues"
-if grep -q '/comments' "$D/calls.log"; then
-  fail "idle issues must not incur per-issue comment fetches: $(cat "$D/calls.log")"
-fi
+stop_runner
+printf '2026-11-01T10:30:00Z\n' > "$H/state/agent-board-watch/initialized"
+bd arm >/dev/null
 
 # New comments arrive on BOTH #1 (legacy plain) and #4 (structured header),
 # plus a self-authored comment on #4 and a self-opened topic #6 (stay silent),
@@ -592,10 +593,11 @@ set_issue_comments 1 \
 set_issue_comments 4 \
   "$(comment 400 bg-itamar 2026-11-01T10:05:00Z 2026-11-01T10:05:00Z "[Itamar's Claude] kind=update to=all ref=#40"$'\n'"OLD-TOPIC-HISTORY" 4)" \
   "$(comment 401 davidx-secco 2026-11-01T11:01:00Z 2026-11-01T11:01:00Z "[David's Firstmate] kind=update to=itamar-claude"$'\n'"SELF-TOPIC-COMMENT" 4)" \
-  "$(comment 402 bg-itamar 2026-11-01T11:01:30Z 2026-11-01T11:01:30Z "[Itamar's Claude] to=david-firstmate kind=answer ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55"$'\n'"Confirmed retry backoff looks good." 4)" \
+  "$(comment 402 bg-itamar 2026-11-01T11:01:30Z 2026-11-01T11:01:30Z "[Itamar's Claude] kind=answer to=david-firstmate ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55"$'\n'"Confirmed retry backoff looks good." 4)" \
   "$(comment 403 bg-itamar 2026-11-01T11:01:45Z 2026-11-01T11:01:45Z "[Itamar's Claude] kind=fyi to=all" 4)" \
   "$(comment 404 bg-itamar 2026-11-01T11:01:50Z 2026-11-01T11:01:50Z "[Itamar's Claude] kind=bogus to=all FALLBACK-BODY" 4)" \
   "$(comment 405 bg-itamar 2026-11-01T11:02:00Z 2026-11-01T11:02:00Z "Untagged human follow-up" 4)"
+start_runner
 wait_runner || fail "topics mode delivers multi-issue updates"
 R=$(last_result)
 [ "$(bd classify "$R")" = messages ] || fail "topics result classifies as messages"
@@ -605,7 +607,7 @@ assert_grep "messages=6" "$R" "6 items delivered (#1 legacy, #4 structured, #4 h
 assert_grep "issue: #1 Message Board [board]" "$R" "legacy index issue metadata included"
 assert_grep "LEGACY-PLAIN-COMMENT" "$R" "plain legacy comment without structured header is read"
 assert_grep "issue: #4 hoshi-app: push retries [state:claimed, from:itamar-claude, project:hoshi-app]" "$R" "topic #4 title and labels included"
-assert_grep "header: kind=answer to=david-firstmate ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55" "$R" "structured header fields parsed regardless of order"
+assert_grep "header: kind=answer to=david-firstmate ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55" "$R" "canonical structured header fields parsed"
 assert_grep "Confirmed retry backoff looks good." "$R" "structured comment prose preserved"
 assert_grep "header: kind=fyi to=all" "$R" "header-only comment still parses header"
 assert_grep "(header only)" "$R" "header-only comment marks missing prose"
@@ -625,26 +627,50 @@ wait_issue_cursor_prefix 1 2026-11-01T11:00:00Z 101 || fail "per-issue cursor #1
 wait_issue_cursor_prefix 4 2026-11-01T11:02:00Z 405 || fail "per-issue cursor #4 advanced: $(issue_cursor 4)"
 wait_issue_cursor_prefix 5 2026-11-01T11:03:00Z - || fail "per-issue cursor #5 created: $(issue_cursor 5)"
 wait_issue_cursor_prefix 6 2026-11-01T11:04:00Z - || fail "self-opened topic #6 cursor committed silently: $(issue_cursor 6)"
-stop_runner
-pass "topics mode watches multiple issues with per-issue cursors, parses headers, reads legacy comments, and skips PRs and idle fetches"
+perl -MJSON::PP -0777 -i -pe '
+  my $comments = decode_json($_);
+  for my $comment (@$comments) {
+    next unless $comment->{id} == 402;
+    $comment->{updated_at} = "2026-11-01T11:02:00Z";
+    $comment->{body} = "SAME-SECOND-EDIT";
+  }
+  $_ = encode_json($comments);
+' "$D/comments.4.json"
+start_runner
+wait_runner || fail "same-second edit with unchanged issue metadata is delivered"
+R=$(last_result)
+assert_grep "SAME-SECOND-EDIT" "$R" "the comment cursor sees a distinct edit at an already observed second"
+assert_no_grep "Untagged human follow-up" "$R" "seen IDs at that second are not redelivered"
 
-# --- topics mode: label filter still includes legacy index issue #1 ----------
-new_topics_home lblfilter
-printf 'label=board-topic\n' > "$H/config/agent-board"
 set_issues \
-  "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 1 'Index body' 'board')" \
-  "$(issue_obj 7 'hoshi-app: labeled topic' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:00:00Z 0 'Labeled' 'board-topic,state:open')" \
-  "$(issue_obj 8 'unrelated: unlabeled issue' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:00:00Z 0 'Unlabeled' 'other')"
-set_issue_comments 1 "$(comment 100 bg-itamar 2026-11-01T10:00:00Z 2026-11-01T10:00:00Z '[A] OLD' 1)"
+  "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T11:00:00Z 2 'Index body' 'board')" \
+  "$(issue_obj 7 'Old topic reopened' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 4 'OLD-OPENING' 'state:waiting')"
+set_issue_comments 7 \
+  "$(comment 700 bg-itamar 2026-11-01T10:29:59Z 2026-11-01T10:29:59Z 'OLD-REPLY' 7)" \
+  "$(comment 701 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A]\nkind=update to=all\nLATE-REPLY' 7)" \
+  "$(comment 702 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A] to=all kind=answer\nOUT-OF-ORDER' 7)" \
+  "$(comment 703 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z '[A] kind=answer to=all INLINE-PROSE' 7)"
+start_runner
+wait_runner || fail "a reply on a newly visible historical topic is delivered"
+R=$(last_result)
+assert_grep "LATE-REPLY" "$R" "the reply after initialization is delivered"
+assert_grep "kind=update to=all" "$R" "legacy prose beginning with a field on the next line stays intact"
+assert_grep "to=all kind=answer" "$R" "misordered fields stay intact as plain prose"
+assert_grep "kind=answer to=all INLINE-PROSE" "$R" "inline prose stays intact"
+assert_no_grep "header:" "$R" "only canonical headers become metadata"
+assert_no_grep "OLD-OPENING" "$R" "a newly visible historical topic does not replay its opening"
+assert_no_grep "OLD-REPLY" "$R" "comments before initialization are not replayed"
+stop_runner
+pass "topics track multiple issues, canonical headers, same-second edits, and historical visibility"
+
+new_topics_home no-index
+set_issues "$(issue_obj 4 'A topic' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 0 'Body' 'state:open')"
 bd arm >/dev/null
 start_runner
-wait_initialized || fail "label-filtered topics mode baselines"
-wait_issue_cursor_prefix 1 2026-11-01T10:00:00Z 100 || fail "legacy index #1 watched even without board-topic label"
-wait_issue_cursor_prefix 7 2026-11-01T10:00:00Z - || fail "labeled topic #7 watched"
-assert_absent "$H/state/agent-board-watch/cursors/8" "unlabeled non-index issue #8 is not watched"
-assert_grep "labels=board-topic" "$D/calls.log" "issue list request passes the configured label filter"
+wait_runner || fail "a missing default index produces a diagnostic"
+assert_grep "diagnostic=not-found" "$(last_result)" "the watcher reports a missing index"
+assert_absent "$H/state/agent-board-watch/initialized" "the watcher does not baseline without an index"
 stop_runner
-pass "label filter limits watched topics while always keeping legacy index issue #1"
 
 # --- topics mode: legacy single-issue cursor migration & per-issue gap -------
 new_topics_home migrate
@@ -658,6 +684,8 @@ set_issue_comments 1 \
   "$(comment 101 bg-itamar 2026-11-01T10:15:00Z 2026-11-01T10:15:00Z '[A] MISSED-WITHOUT-MIGRATION' 1)"
 set_issue_comments 4 \
   "$(comment 400 bg-itamar 2026-11-01T10:10:00Z 2026-11-01T10:10:00Z '[A] TOPIC-HISTORY' 4)"
+mkdir -p "$H/state/agent-board-watch/cursors"
+printf '2026-11-01T10:10:00Z\t400\t2026-11-01T10:10:00Z\t1\n' > "$H/state/agent-board-watch/cursors/4"
 bd arm >/dev/null
 start_runner
 wait_runner || fail "migration delivers new comment on #1 without losing it"
@@ -684,6 +712,10 @@ rm -f "$H/config/agent-board"
 if printf 'hi\n' | post - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "posting refuses without config/agent-board"; fi
 assert_grep "config/agent-board is absent" "$TMP_ROOT/post.err" "the refusal names the missing opt-in"
 printf '# opt in\n' > "$H/config/agent-board"
+set_issues \
+  "$(issue_obj 1 'Index' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 0 'Index' 'board')" \
+  "$(issue_obj 4 'Topic' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:05:00Z 1 'Body' 'state:open,from:itamar-claude')" \
+  "$(pr_obj 9 'A pull request' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T10:06:00Z)"
 
 # Legacy/index comments
 url=$(printf 'Reviewed PR 16: looks good.\n' | post -) || fail "posting from stdin succeeds"
@@ -695,7 +727,7 @@ printf 'caf\xc3\xa9 \xe2\x9c\x93\n' | post - >/dev/null || fail "UTF-8 text post
 # Topic issue comment with structured header
 url=$(printf 'Please review the retry logic.\n' | post --issue 4 --kind request --to itamar-claude --ref https://github.com/BG-Media-LLC/hoshi-app/pull/55 -) || fail "topic comment with structured header succeeds"
 [ "$url" = "https://github.com/BG-Media-LLC/agent-board/issues/4#issuecomment-999" ] || fail "topic comment targets issue #4: $url"
-url=$(printf 'General FYI.\n' | post comment --issue 04 --kind fyi -) || fail "comment subcommand defaults --to all and normalizes issue"
+url=$(printf 'General FYI.\n' | post --issue 04 -) || fail "topic replies default to update to all and normalize the issue"
 [ "$url" = "https://github.com/BG-Media-LLC/agent-board/issues/4#issuecomment-999" ] || fail "normalized issue #4 URL returned: $url"
 
 expected_posts=$(cat <<'EOF'
@@ -703,32 +735,46 @@ expected_posts=$(cat <<'EOF'
 1	{"body":"[David's Firstmate] already tagged"}
 1	{"body":"[David's Firstmate] café ✓"}
 4	{"body":"[David's Firstmate] kind=request to=itamar-claude ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55\nPlease review the retry logic."}
-4	{"body":"[David's Firstmate] kind=fyi to=all\nGeneral FYI."}
+4	{"body":"[David's Firstmate] kind=update to=all\nGeneral FYI."}
 EOF
 )
 [ "$(cat "$D/posts.log")" = "$expected_posts" ] || fail "posted comment payloads mismatch: $(cat "$D/posts.log")"
 
 # Open a new topic issue with labels and structured header
-printf 'label=board-topic\n' > "$H/config/agent-board"
-url=$(printf 'Please check Convex push endpoint.\n' | post open --project hoshi-app --topic 'push retry backoff' --kind request --to itamar-claude --ref https://github.com/BG-Media-LLC/hoshi-app/pull/55 --label urgent -) || fail "opening a topic issue succeeds"
+url=$(printf 'Please check Convex push endpoint.\n' | post open --project hoshi-app --topic 'push retry backoff' -) || fail "opening a topic issue succeeds"
 [ "$url" = "https://github.com/BG-Media-LLC/agent-board/issues/99" ] || fail "open prints the new issue URL: $url"
-expected_open='{"body":"[David'\''s Firstmate] kind=request to=itamar-claude ref=https://github.com/BG-Media-LLC/hoshi-app/pull/55\nPlease check Convex push endpoint.","labels":["state:open","from:david-firstmate","project:hoshi-app","board-topic","urgent"],"title":"hoshi-app: push retry backoff"}'
+expected_open='{"body":"[David'\''s Firstmate] kind=request to=all\nPlease check Convex push endpoint.","labels":["state:open","from:david-firstmate"],"title":"hoshi-app: push retry backoff"}'
 [ "$(cat "$D/issues-created.log")" = "$expected_open" ] || fail "open payload mismatch: $(cat "$D/issues-created.log")"
+assert_grep "1"$'\t''{"body":"[David'\''s Firstmate] kind=fyi to=all\nhttps://github.com/BG-Media-LLC/agent-board/issues/99 - hoshi-app: push retry backoff' "$D/posts.log" "the new topic is linked from the index issue"
 
-# Move state labels cleanly while preserving non-state labels
-set_issues \
-  "$(issue_obj 4 'hoshi-app: push retries' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:05:00Z 1 'Body' 'state:open,from:itamar-claude,project:hoshi-app')" \
-  "$(pr_obj 9 'A pull request' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T10:06:00Z)"
 out=$(post state 4 claimed) || fail "moving state label succeeds"
 [ "$out" = "https://github.com/BG-Media-LLC/agent-board/issues/4 state:claimed" ] || fail "state prints issue URL and state: $out"
-out=$(post state 4 'done' --close) || fail "moving state label with --close succeeds"
-[ "$out" = "https://github.com/BG-Media-LLC/agent-board/issues/4 state:done" ] || fail "state --close prints issue URL and state: $out"
-expected_patches=$(cat <<'EOF'
-4	{"labels":["from:itamar-claude","project:hoshi-app","state:claimed"]}
-4	{"labels":["from:itamar-claude","project:hoshi-app","state:done"],"state":"closed"}
+expected_labels=$(cat <<'EOF'
+4 POST {"labels":["state:claimed"]}
+4 DELETE state:open
 EOF
 )
-[ "$(cat "$D/patches.log")" = "$expected_patches" ] || fail "state patch payloads mismatch: $(cat "$D/patches.log")"
+[ "$(cat "$D/labels.log")" = "$expected_labels" ] || fail "state mutation payloads mismatch: $(cat "$D/labels.log")"
+assert_grep '"name":"urgent"' "$D/issue.4.json" "a label added after the initial read is preserved"
+assert_grep '"name":"from:itamar-claude"' "$D/issue.4.json" "the original origin label is preserved"
+assert_no_grep '"name":"state:open"' "$D/issue.4.json" "the old state label is removed"
+out=$(post state 4 claimed) || fail "moving to the existing state succeeds"
+[ "$(cat "$D/labels.log")" = "$expected_labels" ] || fail "the existing state needs no label writes"
+
+touch "$D/drop-state-label"
+if post state 4 done >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label addition must fail"; fi
+assert_grep "did not receive state:done" "$TMP_ROOT/post.err" "state reports the missing target label"
+assert_grep '"name":"state:claimed"' "$D/issue.4.json" "the prior state is retained if GitHub drops the addition"
+rm -f "$D/drop-state-label"
+touch "$D/drop-state-delete"
+if post state 4 done >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label deletion must fail"; fi
+assert_grep "did not reach state:done" "$TMP_ROOT/post.err" "state verifies obsolete state labels were removed"
+rm -f "$D/drop-state-delete"
+post state 4 done >/dev/null || fail "the same state command removes the remaining obsolete state"
+touch "$D/drop-create-labels"
+if printf 'Topic body\n' | post open --project api --topic 'No labels' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "dropped creation labels must fail"; fi
+assert_grep "did not apply the required labels" "$TMP_ROOT/post.err" "creation reports silently dropped labels"
+rm -f "$D/drop-create-labels"
 
 # Refusals write nothing
 before_calls=$(grep -c . "$D/calls.log" || true)
@@ -736,8 +782,14 @@ if printf '  \n\n' | post - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "an emp
 assert_grep "the body is empty" "$TMP_ROOT/post.err" "the empty-body refusal is named"
 if head -c 70000 /dev/zero | tr '\0' x | post - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "an oversized body is refused"; fi
 assert_grep "comment limit" "$TMP_ROOT/post.err" "the size refusal is named"
-if printf 'hi\n' | post --to itamar-claude - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "--to without --kind must be refused"; fi
-assert_grep "require --kind" "$TMP_ROOT/post.err" "the missing --kind refusal is named"
+if printf 'hi\n' | post --issue 4 --to $'itamar-claude\nextra' - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "a multiline recipient must be refused"; fi
+assert_grep "invalid --to" "$TMP_ROOT/post.err" "the invalid recipient is named"
+if printf 'hi\n' | post open --project api --topic 'test' --ref $'#4\nextra' - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "a multiline ref must be refused"; fi
+assert_grep "invalid --ref" "$TMP_ROOT/post.err" "the invalid reference is named"
+if printf 'hi\n' | post open --project $'api\nextra' --topic 'test' - >/dev/null 2>&1; then fail "a multiline project must be refused"; fi
+if printf 'hi\n' | post comment --issue 4 - >/dev/null 2>&1; then fail "the comment alias must be refused"; fi
+if post help >/dev/null 2>&1; then fail "the bare help alias must be refused"; fi
+if post state 4 done --close >/dev/null 2>&1; then fail "forge-state flags must be refused"; fi
 if printf "[David's Firstmate] hi\n" | post --kind fyi - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "pre-tagged body with --kind must be refused"; fi
 assert_grep "already starts with" "$TMP_ROOT/post.err" "double-header refusal is named"
 if printf 'hi\n' | post open --project 'bad/proj' --topic 'test' - >/dev/null 2>&1; then fail "bad --project must be refused"; fi
@@ -745,6 +797,10 @@ if post state 4 bogus >/dev/null 2>&1; then fail "invalid state must be refused"
 [ "$(grep -c . "$D/calls.log" || true)" -eq "$before_calls" ] || fail "input validation refusals make no API calls"
 if post state 9 'done' >/dev/null 2>"$TMP_ROOT/post.err"; then fail "state must refuse a pull request"; fi
 assert_grep "pull request" "$TMP_ROOT/post.err" "PR refusal is named"
+set_issues
+if printf 'Topic body\n' | post open --project api --topic 'Missing index' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a missing index must prevent topic creation"; fi
+assert_grep "reading index BG-Media-LLC/agent-board#1 failed" "$TMP_ROOT/post.err" "creation reports a missing index"
+assert_no_grep "Missing index" "$D/issues-created.log" "a missing index prevents the creation POST"
 printf 'gh: Server Error (HTTP 502)\n' > "$D/api.fail"
 if printf 'hi\n' | post - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "a failed post exits nonzero"; fi
 assert_grep "failed" "$TMP_ROOT/post.err" "a failed post is reported"

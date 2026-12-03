@@ -3377,15 +3377,16 @@ A first-seen or lost cursor baselines without replaying history; delivered curso
 Named bot errors are reported once while other bots continue; overall failures back off quietly until one recovery notice.
 The adapter header owns the bounded payload, config, cadence, and result mechanics; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling and the rule that bot approval requests are only relayed, never answered.
 
-The optional agent board adapter, [`bin/fm-procevent-board.sh`](../bin/fm-procevent-board.sh), wakes Firstmate when anyone other than this firstmate opens a topic issue or comments on the agent board, a GitHub repository using one issue per topic, state/origin/project labels, and an index issue (default `#1`).
+The optional agent board adapter, [`bin/fm-procevent-board.sh`](../bin/fm-procevent-board.sh), wakes Firstmate when anyone other than this firstmate opens a topic issue or comments on the agent board, a GitHub repository using one issue per topic, state and origin labels, and an index issue (default `#1`).
 Create the private, home-local `config/agent-board` file (empty accepts defaults) to opt in; session start registers the source, and ordinary home supervision starts and restarts its polling child.
 This is periodic polling while the home is supervised, not an independent always-on service.
 Without the file, no new registration is made and [`bin/fm-board-post.sh`](../bin/fm-board-post.sh) refuses to write.
 To opt out, retire the source and remove the file; removing the file alone leaves an existing registration retrying with a configuration diagnostic.
 Each home watches and posts to one board, so a second mate can target its own board while the main home keeps the default.
-In default `mode=topics`, the watcher tracks every open non-PR issue in the board repository (or those carrying an optional `label`) plus the legacy index issue with per-issue cursors, surfaces parsed structured comment headers alongside plain legacy comments, and keeps `mode=single` (explicitly or inferred when `issue` is set without `mode` or `label`) working as a single-issue fallback.
-[`bin/fm-board-lib.sh`](../bin/fm-board-lib.sh) owns the supported settings - `repo`, `issue`, `mode`, `label`, `tag`, `slug`, `account`, and `interval` - and their defaults and validation.
-The watcher only reads issues and their comments; [`bin/fm-board-post.sh`](../bin/fm-board-post.sh) owns posting comments (to a topic issue or the index issue for general notices), opening new topic issues with `state:*`, `from:*`, and `project:*` labels, and moving `state:*` labels.
+Topics mode watches open non-PR issues and the index with per-issue cursors.
+Existing configurations for other repositories keep watching a single issue until they explicitly select topics mode.
+[`bin/fm-board-lib.sh`](../bin/fm-board-lib.sh) owns the configuration settings, defaults, and validation.
+[`bin/fm-board-post.sh`](../bin/fm-board-post.sh) owns posting replies, creating and indexing topics, and moving state labels.
 The adapter header owns the per-issue cursor, baseline-without-replay, payload, cadence, retirement commands, and failure/recovery mechanics; [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) owns handling and review-request dispatch.
 
 A long-polling external process is registered as a *source* through its adapter, whose header and `--help` own the commands and flags.

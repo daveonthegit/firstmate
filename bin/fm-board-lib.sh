@@ -6,14 +6,6 @@
 # Sourced, never executed. The caller sets CONFIG_FILE before calling, or
 # accepts the default <config>/agent-board under FM_CONFIG_OVERRIDE or FM_HOME.
 #
-# The agent board is a GitHub repository using one issue per topic/request, with
-# labels as a state machine (state:open|claimed|waiting|done, from:<poster-slug>,
-# project:<name>) and a legacy index issue (default #1). Every comment starts
-# with a poster tag, optionally followed by a structured one-line header:
-#   [<tag>] kind=<request|update|answer|fyi> to=<poster-slug|all> ref=<issue#|PR url>
-# Plain comments without a structured header remain supported for backward
-# compatibility, and single-issue watching remains available as a fallback.
-#
 # Configuration - optional private config/agent-board, one setting per line,
 # `#` comments allowed. An empty file accepts defaults. Its presence is the
 # opt-in: with no file no new watch registration is made and posting refuses.
@@ -25,29 +17,19 @@
 #   repo=<owner/name>    the board repository; default BG-Media-LLC/agent-board
 #   issue=<number>       the index/legacy board issue, 1-9 decimal digits with
 #                        value > 0; default 1. Leading zeros are normalized away.
-#                        Setting issue without mode or label infers mode=single
-#                        so existing single-issue board configs keep working.
-#   mode=<topics|single> watching mode; default topics (watches every open
-#                        non-PR issue in repo, or those carrying label, plus the
-#                        index issue). Set mode=single to watch only issue.
-#   label=<label name>   optional GitHub label filter for mode=topics; limits
-#                        watched open issues to those carrying this label while
-#                        still watching the index issue. Non-empty, 1-50 chars,
-#                        no surrounding whitespace, control characters, or comma.
-#                        Refused with explicit mode=single.
+#   mode=<topics|single> Topics watches open non-PR issues and the index.
+#                        Single watches only issue. Without mode, topics is
+#                        automatic only for BG-Media-LLC/agent-board with no
+#                        explicit issue.
 #   tag=<poster tag>     this firstmate's poster tag; default [David's Firstmate].
-#                        Non-empty, without leading or trailing whitespace.
-#   slug=<poster-slug>   this firstmate's poster slug for from:<slug> labels;
-#                        lowercase [a-z0-9][a-z0-9-]{0,38}. Default derived from
-#                        tag (e.g. [David's Firstmate] -> david-firstmate).
+#                        Topic headers use a bracketed tag.
 # A home watches and posts to exactly one board. The posting helper prefixes the
 # tag, and the watcher never surfaces posts starting with it. See
 # bin/fm-procevent-board.sh's cursor semantics before changing repo, mode, or
 # issue.
 #
 #   fm_board_load_config
-#       Sets BOARD_REPO, BOARD_ISSUE, BOARD_ISSUE_EXPLICIT, BOARD_MODE,
-#       BOARD_MODE_EXPLICIT, BOARD_LABEL, BOARD_INTERVAL (after the floor),
+#       Sets BOARD_REPO, BOARD_ISSUE, BOARD_MODE, BOARD_INTERVAL (after the floor),
 #       BOARD_CONFIGURED_INTERVAL, BOARD_ACCOUNT, BOARD_SELF_TAG, and
 #       BOARD_SELF_SLUG. Returns 0 when the file is absent (defaults) or valid,
 #       and 1 with BOARD_CONFIG_ERROR set when it is invalid. BOARD_CONFIGURED
@@ -58,7 +40,10 @@
 
 BOARD_DEFAULT_REPO=BG-Media-LLC/agent-board
 BOARD_DEFAULT_ISSUE=1
-BOARD_DEFAULT_MODE=topics
+BOARD_HEADER_TAG='\[[^\[\][:cntrl:]\p{Zl}\p{Zp}]{1,80}\]'
+BOARD_HEADER_KIND='(?:request|update|answer|fyi)'
+BOARD_HEADER_TO='@?[A-Za-z0-9][A-Za-z0-9._-]{0,58}'
+BOARD_HEADER_REF='[^\s[:cntrl:]]{1,200}'
 BOARD_DEFAULT_INTERVAL=120
 BOARD_INTERVAL_FLOOR=60
 BOARD_DEFAULT_ACCOUNT=davidx-secco
@@ -73,13 +58,15 @@ fm_board_config_file() {
 }
 
 fm_board_account_valid() {
-  printf '%s' "${1-}" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+  local LC_ALL=C pattern='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+  [[ ${1-} =~ $pattern ]]
 }
 
 # owner/name: a GitHub login, then a repository name other than . or ..
 fm_board_repo_valid() {
   case "${1-}" in */.|*/..) return 1 ;; esac
-  printf '%s' "${1-}" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
+  local LC_ALL=C pattern='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
+  [[ ${1-} =~ $pattern ]]
 }
 
 fm_board_issue_valid() {
@@ -87,39 +74,13 @@ fm_board_issue_valid() {
   [ "${#1}" -le 9 ] && [ "$((10#$1))" -gt 0 ]
 }
 
-fm_board_label_valid() {
-  local v=${1-}
-  case "$v" in ''|[[:space:]]*|*[[:space:]]|*,*) return 1 ;; esac
-  [ "${#v}" -le 50 ] || return 1
-  ! printf '%s' "$v" | LC_ALL=C grep -q '[[:cntrl:]]'
-}
-
-fm_board_slug_valid() {
-  printf '%s' "${1-}" | LC_ALL=C grep -Eq '^[a-z0-9][a-z0-9-]{0,38}$'
-}
-
 fm_board_project_valid() {
-  printf '%s' "${1-}" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,41}$'
+  local LC_ALL=C pattern='^[A-Za-z0-9][A-Za-z0-9._-]{0,41}$'
+  [[ ${1-} =~ $pattern ]]
 }
 
 fm_board_state_valid() {
   case "${1-}" in open|claimed|waiting|done) return 0 ;; *) return 1 ;; esac
-}
-
-fm_board_kind_valid() {
-  case "${1-}" in request|update|answer|fyi) return 0 ;; *) return 1 ;; esac
-}
-
-fm_board_to_valid() {
-  local v=${1-}
-  [ -n "$v" ] && [ "${#v}" -le 60 ] || return 1
-  printf '%s' "$v" | LC_ALL=C grep -Eq '^@?[A-Za-z0-9][A-Za-z0-9._-]{0,58}$'
-}
-
-fm_board_ref_valid() {
-  local v=${1-}
-  [ -n "$v" ] && [ "${#v}" -le 200 ] || return 1
-  ! printf '%s' "$v" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'
 }
 
 # Derive a poster slug from a tag such as "[David's Firstmate]" -> "david-firstmate".
@@ -143,22 +104,21 @@ fm_board_derive_slug() {  # <tag>
 
 # shellcheck disable=SC2034 # Output globals are read by the sourcing scripts.
 fm_board_load_config() {
-  local file line key value n=0 slug_explicit=0
+  local file line key value n=0 issue_explicit=0 mode=
   file=$(fm_board_config_file)
   BOARD_REPO=$BOARD_DEFAULT_REPO
   BOARD_ISSUE=$BOARD_DEFAULT_ISSUE
-  BOARD_ISSUE_EXPLICIT=0
-  BOARD_MODE=$BOARD_DEFAULT_MODE
-  BOARD_MODE_EXPLICIT=0
-  BOARD_LABEL=
+  BOARD_MODE=topics
   BOARD_INTERVAL=$BOARD_DEFAULT_INTERVAL
   BOARD_CONFIGURED_INTERVAL=
   BOARD_ACCOUNT=$BOARD_DEFAULT_ACCOUNT
   BOARD_SELF_TAG=$BOARD_DEFAULT_SELF_TAG
-  BOARD_SELF_SLUG=$(fm_board_derive_slug "$BOARD_DEFAULT_SELF_TAG")
   BOARD_CONFIG_ERROR=
   BOARD_CONFIGURED=0
-  [ -e "$file" ] || [ -L "$file" ] || return 0
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    BOARD_SELF_SLUG=$(fm_board_derive_slug "$BOARD_SELF_TAG")
+    return 0
+  fi
   BOARD_CONFIGURED=1
   if [ ! -f "$file" ] || [ -L "$file" ]; then
     BOARD_CONFIG_ERROR="config/agent-board is not a regular file"
@@ -186,33 +146,24 @@ fm_board_load_config() {
       issue)
         fm_board_issue_valid "$value" || { BOARD_CONFIG_ERROR="config/agent-board line $n: issue must be a positive integer"; return 1; }
         BOARD_ISSUE=$((10#$value))
-        BOARD_ISSUE_EXPLICIT=1 ;;
+        issue_explicit=1 ;;
       mode)
         case "$value" in
-          topics|single) BOARD_MODE=$value; BOARD_MODE_EXPLICIT=1 ;;
+          topics|single) mode=$value ;;
           *) BOARD_CONFIG_ERROR="config/agent-board line $n: mode must be topics or single"; return 1 ;;
         esac ;;
-      label)
-        fm_board_label_valid "$value" || { BOARD_CONFIG_ERROR="config/agent-board line $n: label must be 1-50 printable characters without surrounding whitespace or commas"; return 1; }
-        BOARD_LABEL=$value ;;
       tag)
         case "$value" in ''|[[:space:]]*|*[[:space:]]) BOARD_CONFIG_ERROR="config/agent-board line $n: tag must be non-empty without surrounding whitespace"; return 1 ;; esac
         BOARD_SELF_TAG=$value ;;
-      slug)
-        fm_board_slug_valid "$value" || { BOARD_CONFIG_ERROR="config/agent-board line $n: slug must be lowercase letters, digits, or hyphens"; return 1; }
-        BOARD_SELF_SLUG=$value
-        slug_explicit=1 ;;
       *) BOARD_CONFIG_ERROR="config/agent-board line $n: unknown setting $key"; return 1 ;;
     esac
   done < "$file"
-  if [ "$BOARD_MODE_EXPLICIT" = 0 ] && [ "$BOARD_ISSUE_EXPLICIT" = 1 ] && [ -z "$BOARD_LABEL" ]; then
+  if [ -n "$mode" ]; then
+    BOARD_MODE=$mode
+  elif [ "$issue_explicit" = 1 ] || ! (shopt -s nocasematch; [[ "$BOARD_REPO" = "$BOARD_DEFAULT_REPO" ]]); then
     BOARD_MODE=single
   fi
-  if [ "$BOARD_MODE" = single ] && [ -n "$BOARD_LABEL" ]; then
-    BOARD_CONFIG_ERROR="config/agent-board: label applies only to mode=topics"
-    return 1
-  fi
-  [ "$slug_explicit" = 1 ] || BOARD_SELF_SLUG=$(fm_board_derive_slug "$BOARD_SELF_TAG")
+  BOARD_SELF_SLUG=$(fm_board_derive_slug "$BOARD_SELF_TAG")
   [ "$BOARD_INTERVAL" -ge "$BOARD_INTERVAL_FLOOR" ] || BOARD_INTERVAL=$BOARD_INTERVAL_FLOOR
   return 0
 }
