@@ -1363,6 +1363,13 @@ The flag is per home and is not inherited by secondmate homes, which keep their 
 Only its presence is read, at each fresh spawn, review, and promotion.
 The [`fm-spawn.sh` header](../bin/fm-spawn.sh) owns the exact base rule, and the [`fm-review-diff.sh` header](../bin/fm-review-diff.sh) owns the review anchor.
 
+## Review fix cap
+
+Firstmate includes the Review fix cap when it scaffolds a `no-mistakes` ship brief or generates ship instructions during scout promotion.
+Launching or relaunching from a saved brief carries forward its existing Review instructions, so briefs that predate the cap can still omit it.
+After three accepted Review fix responses in a run, the brief limits further fixes for ordinary Review findings to defects that would cause data loss, leak access or personal data, or break an accepted requirement.
+The [ship brief contract](../bin/fm-dod-lib.sh) governs finding history and approval against the active Review result and preserves `ask-user` escalation at every round.
+
 ## Gate defaults (.no-mistakes.yaml)
 
 The tracked [`.no-mistakes.yaml`](../.no-mistakes.yaml) sets `test.evidence.store_in_repo: true` and runs the canonical [shell/workflow lint](../bin/fm-lint.sh) followed by the [Pi production-consumer typecheck](../tests/fm-pi-primary-types.test.sh) in the compiler-owning lint phase.

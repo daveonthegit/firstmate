@@ -1542,21 +1542,25 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
     "the gerrit worker lost the pipeline initialization step no-mistakes still needs"
 
   # The forge changes the contract's head and tail only: how the pipeline is
-  # driven, what --intent may carry, and the two firstmate-specific rules are the
+  # driven, what --intent may carry, and the three firstmate-specific rules are the
   # same text a GitHub-forge worker receives.
   assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief" \
     "the gerrit worker lost the ask-user escalation rule"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
+  assert_grep 'After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data' "$brief" \
+    "the gerrit worker must receive the same Review-only cap"
   FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
     || fail "a default-forge no-mistakes brief should scaffold"
   plain="$home/data/forge-dod-n1/brief.md"
   awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
+       emit && convergence && /^$/ { exit }
+       emit && /^- Review convergence:/ { convergence = 1 }
+       emit { print }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
   awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
+       emit && convergence && /^$/ { exit }
+       emit && /^- Review convergence:/ { convergence = 1 }
+       emit { print }' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
   [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving section to compare"
   # Only the two statements about a green PR differ: the ci step is skipped on
   # this forge, so there is no checks-passed return to wait for.

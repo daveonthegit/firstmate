@@ -484,6 +484,61 @@ test_pr_based_dod_requires_non_draft() {
   pass "fm-brief.sh: PR-based done requires a non-draft PR; a deliberate draft declares a wait"
 }
 
+test_no_mistakes_dod_caps_review_rounds() {
+  local home mode pr id brief
+  home="$TMP_ROOT/convergence-home"
+  mkdir -p "$home/data"
+  for pr in auto manual; do
+    id="brief-converge-nm-$pr"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes --pr "$pr" >/dev/null 2>&1
+    brief="$home/data/$id/brief.md"
+    assert_present "$brief" "no-mistakes pr=$pr: brief was not scaffolded"
+    assert_no_grep 'assess the new diff since the previous round' "$brief" \
+      "no-mistakes pr=$pr: the brief must not require a patch the worker cannot access"
+    assert_grep 'Preserve settled Review dispositions and avoid reselecting resolved defects' "$brief" \
+      "no-mistakes pr=$pr: the worker must preserve settled dispositions"
+    assert_grep 'for the Review step as one fix round, using the recorded Review decisions and excluding refused responses' "$brief" \
+      "no-mistakes pr=$pr: refused responses and responses to other steps cannot consume a Review fix round"
+    assert_grep 'Apply this cap only to the Review step. Follow the active gate help for every other step.' "$brief" \
+      "no-mistakes pr=$pr: a first Lint, Test, or Document gate must retain its own disposition rules even after three Review fixes"
+    assert_grep "After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted" "$brief" \
+      "no-mistakes pr=$pr: the Review cap must narrow fixes to data loss, access or PII leaks, and broken accepted requirements"
+    # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
+    assert_grep 'Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining' "$brief" \
+      "no-mistakes pr=$pr: selecting a data-loss fix in round three must not allow approval if re-review still reports it"
+    assert_grep 'Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged' "$brief" \
+      "no-mistakes pr=$pr: the same data-loss finding must remain selectable after an unsuccessful repair"
+    assert_grep 'Follow the active Review gate help for incomplete coverage or open reviewer questions' "$brief" \
+      "no-mistakes pr=$pr: the cap must preserve non-disposition Review gates"
+    assert_grep 'Any validation override requires separate authorization' "$brief" \
+      "no-mistakes pr=$pr: a failing validation verdict cannot be overridden by the cap"
+    # shellcheck disable=SC2016
+    assert_grep 'Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it' "$brief" \
+      "no-mistakes pr=$pr: the history command is optional at the supported version floor"
+    assert_grep "Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses" "$brief" \
+      "no-mistakes pr=$pr: a worker on v1.46.0 must have a history path without the rounds command"
+    assert_grep 'Match prior dispositions by finding content to account for current gate IDs' "$brief" \
+      "no-mistakes pr=$pr: the gate history contract matches content across rounds"
+    assert_grep 'A new defect that reuses an old ID still needs a disposition' "$brief" \
+      "no-mistakes pr=$pr: a new defect must not be omitted just because its ID was used before"
+    # shellcheck disable=SC2016
+    assert_grep 'Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`' "$brief" \
+      "no-mistakes pr=$pr: a fix response must include reselected IDs and account for all undecided IDs"
+    assert_grep 'A materially new failure remains eligible for a fix even when its bug class was flagged before' "$brief" \
+      "no-mistakes pr=$pr: a new regression in a known bug class must remain eligible"
+    assert_grep "an ask-user finding is escalated at every round, never approved past or ignored" "$brief" \
+      "no-mistakes pr=$pr: the cap must leave ask-user escalation intact"
+  done
+  for mode in direct-PR local-only; do
+    id="brief-converge-$mode"
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1
+    brief="$home/data/$id/brief.md"
+    assert_present "$brief" "$mode: brief was not scaffolded"
+    assert_no_grep "Review convergence" "$brief" "$mode: a path with no pipeline must not carry the review cap"
+  done
+  pass "fm-brief.sh: no-mistakes briefs cap review rounds without touching ask-user escalation"
+}
+
 # Pin the specific line the bug lived on: the no-mistakes DOD's no-mistakes
 # reference must render as plain prose with no dangling apostrophe artifact.
 test_no_mistakes_dod_wording() {
@@ -1801,6 +1856,7 @@ test_faster_paths_use_configured_authority_without_stacked_review
 test_no_mistakes_dod_wording
 test_no_mistakes_dod_green_detection
 test_pr_based_dod_requires_non_draft
+test_no_mistakes_dod_caps_review_rounds
 test_ask_user_escalation_format
 test_ship_project_memory_wording
 test_herdr_lab_contract_is_explicit_and_complete
