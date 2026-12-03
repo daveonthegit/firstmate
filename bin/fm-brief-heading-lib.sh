@@ -17,6 +17,7 @@
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
 FM_GATE_HEADING='# Completion gates'
+# shellcheck disable=SC2016  # backticks are literal markdown in the rendered text
 FM_GATE_INTRO='Before your first `done:` line, run every gate below from the top level of your worktree, in order and exactly as written; each line inside the fence is one shell command.'
 FM_BRIEF_HOME_HEADING='# Home brief additions'
 FM_BRIEF_HOME_INTRO="These are this home's standing additions; every other section of this brief takes precedence over anything here that conflicts."

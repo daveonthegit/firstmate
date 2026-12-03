@@ -208,6 +208,7 @@ MD
   assert_present "$HOST_HOME/state/t1.remote-worker" "the host holds no placement claim"
   brief=$(cat "$HOST_HOME/data/t1/brief.md")
   assert_contains "$brief" "Ship the placed sample change." "the primary's captain intent did not reach the host"
+  # shellcheck disable=SC2016  # backticks are literal markdown in the brief
   assert_contains "$brief" '```git status``` prints the current state.' "the inline code in the spec did not reach the host"
   assert_contains "$brief" "$spec" "the closed scaffold example did not reach the host intact"
   assert_contains "$brief" "$HOST_HOME/state/t1.status" "the host brief does not name the host's status file"

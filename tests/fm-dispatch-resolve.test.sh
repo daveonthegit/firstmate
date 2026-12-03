@@ -1524,11 +1524,13 @@ assert_not_contains "$sent" 'Brief kind:' "a brief without a scout contract line
 
 GATED_BRIEF="$TMP_ROOT/gated-brief.md"
 {
+  # shellcheck disable=SC2016  # backticks are literal markdown in the brief
   printf '%s\n' '# Task' '```git status``` prints the current state.'
   bash -c '. "$1/bin/fm-brief-gates-lib.sh"; fm_gate_section private-router-gate' _ "$ROOT"
 } > "$GATED_BRIEF"
 reset_log
 TYPESAFE_API_KEY=$KEY run code out err "$GATED_BRIEF"
+# shellcheck disable=SC2016  # backticks are literal markdown in the brief
 assert_equals '```git status``` prints the current state.' "$(jq -r .state.task.brief "$LOG/body")" "legacy gated dispatch sends only Task text"
 perl -0pi -e 's/```git status``` prints the current state\./```sh\ngit status/' "$GATED_BRIEF"
 reset_log
