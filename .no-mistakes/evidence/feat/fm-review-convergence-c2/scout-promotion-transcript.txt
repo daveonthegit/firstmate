@@ -1,0 +1,41 @@
+=== fm-promote.sh sc1 --mode no-mistakes --yolo off
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warn: no registry at <lab>~/projects.md; defaulting proj to no-mistakes off
+warn: no registry at <lab>~/projects.md; defaulting proj to no-mistakes off
+promoted sc1 to ship mode=no-mistakes yolo=off (teardown protection restored)
+wrote ship instructions for mode=no-mistakes: <lab>~/sc1/ship-instructions.md
+next: FM_HOME=<lab>/home bin/fm-send.sh fm-sc1 "$(cat <lab>~/sc1/ship-instructions.md)"
+
+=== ship-instructions.md: delivery + firstmate rules
+Delivery contract: mode=no-mistakes
+Three firstmate-specific rules layer on top of that guidance:
+- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
+  Firstmate applies `ask-user-authority` and obtains any required captain decision.
+  When the decision comes back, feed it to the gate with `no-mistakes axi respond` and let the pipeline apply it - do not route the question to "the user" or implement the fix yourself.
+- NEVER pass `--yes` (or `-y`) to `no-mistakes axi run` or `no-mistakes axi respond`. It is banned fleet-wide.
+  It auto-resolves every gate including ask-user findings with no escalation, and answering your own ask-user finding is a hard rule violation.
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+  Apply this cap only to the Review step. Follow the active gate help for every other step.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
+  A materially new failure remains eligible for a fix even when its bug class was flagged before.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
+  A new defect that reuses an old ID still needs a disposition.
+  After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
+  Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+
+=== brief.md (appended for relaunch) Review convergence count: 1
+direct-PR promotion: Delivery contract: mode=direct-PR; Review convergence occurrences: 0

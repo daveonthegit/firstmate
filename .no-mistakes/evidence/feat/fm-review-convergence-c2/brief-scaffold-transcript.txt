@@ -1,0 +1,88 @@
+=== fm-brief.sh t-nm-auto some-proj --mode no-mistakes --pr auto  (exit 0)
+Delivery contract line: Delivery contract: mode=no-mistakes
+Firstmate rule count header: Three firstmate-specific rules layer on top of that guidance:
+Review convergence rule occurrences: 1
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+  Apply this cap only to the Review step. Follow the active gate help for every other step.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
+  A materially new failure remains eligible for a fix even when its bug class was flagged before.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
+  A new defect that reuses an old ID still needs a disposition.
+  After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
+  Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+=== fm-brief.sh t-nm-manual some-proj --mode no-mistakes --pr manual  (exit 0)
+Delivery contract line: Delivery contract: mode=no-mistakes pr=manual
+Firstmate rule count header: Three firstmate-specific rules layer on top of that guidance:
+Review convergence rule occurrences: 1
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+  Apply this cap only to the Review step. Follow the active gate help for every other step.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
+  A materially new failure remains eligible for a fix even when its bug class was flagged before.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
+  A new defect that reuses an old ID still needs a disposition.
+  After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
+  Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+=== fm-brief.sh t-nm-gerrit some-proj --mode no-mistakes --forge gerrit  (exit 0)
+Delivery contract line: Delivery contract: mode=no-mistakes forge=gerrit shape=squash
+Firstmate rule count header: Three firstmate-specific rules layer on top of that guidance:
+Review convergence rule occurrences: 1
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+  Apply this cap only to the Review step. Follow the active gate help for every other step.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
+  A materially new failure remains eligible for a fix even when its bug class was flagged before.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
+  A new defect that reuses an old ID still needs a disposition.
+  After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
+  Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+=== fm-brief.sh t-nm-forgejo some-proj --mode no-mistakes --forge forgejo  (exit 0)
+Delivery contract line: Delivery contract: mode=no-mistakes forge=forgejo
+Firstmate rule count header: Three firstmate-specific rules layer on top of that guidance:
+Review convergence rule occurrences: 1
+- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+  Apply this cap only to the Review step. Follow the active gate help for every other step.
+  Preserve settled Review dispositions and avoid reselecting resolved defects.
+  A materially new failure remains eligible for a fix even when its bug class was flagged before.
+  Read the Review history with `no-mistakes axi rounds --step review` when the installed version supports it.
+  Otherwise reconstruct the count and decisions from the gate output's recorded dispositions and your earlier accepted Review responses.
+  Match prior dispositions by finding content to account for current gate IDs.
+  A prior fix selection records a decision to repair the defect.
+  Use the active Review result to determine whether it was resolved.
+  Put every selected current ID in `--findings`, including previously selected findings that still need repair. Put every remaining undecided current ID in `--ignore`. Omit an unselected finding only when its content already has a recorded Review disposition.
+  A new defect that reuses an old ID still needs a disposition.
+  After 3 Review fix rounds, select ordinary Review findings for fixes only if they would lose data, leak access or personal data, or break a requirement the captain's intent already accepted.
+  Select an authorized repair again when the active Review result still reports the qualifying defect, even if its finding content is unchanged.
+  Send `--action approve` under the cap only when the Review gate requires only ordinary finding dispositions and the active Review result shows no qualifying defect remaining.
+  Follow the active Review gate help for incomplete coverage or open reviewer questions. Any validation override requires separate authorization.
+  The cap never changes the ask-user rule above: an ask-user finding is escalated at every round, never approved past or ignored.
+=== fm-brief.sh t-direct some-proj --mode direct-PR  (exit 0)
+Delivery contract line: Delivery contract: mode=direct-PR
+Firstmate rule count header: 
+Review convergence rule occurrences: 0
+=== fm-brief.sh t-local some-proj --mode local-only  (exit 0)
+Delivery contract line: Delivery contract: mode=local-only
+Firstmate rule count header: 
+Review convergence rule occurrences: 0
