@@ -106,6 +106,7 @@ if ($path =~ m{^repos/\Q$repo\E/issues/(\d+)/labels(?:/(.+))?$}) {
     my $name = urldec($encoded);
     print $log "$num DELETE $name\n";
     delete $labels{$name} unless flag("drop-state-delete");
+    delete $labels{urgent} if flag("concurrent-remove-urgent");
   } else {
     die "unsupported label mutation: $method $path\n";
   }
@@ -123,6 +124,9 @@ if ($method eq "POST") {
     my $num = $1;
     my $doc = decode_json(slurp($input));
     die "missing issue $num\n" unless load_issue_obj($num);
+    if ($num == $def_issue && flag("fail-index-post")) {
+      print STDERR "gh: Server Error (HTTP 502)\n"; exit 1;
+    }
     open my $p, ">>", "$dir/posts.log"; print $p "$num\t" . JSON::PP->new->utf8->canonical->encode($doc) . "\n"; close $p;
     print encode_json({ id => 999, html_url => "https://github.com/$repo/issues/$num#issuecomment-999" }); exit 0;
   }
@@ -149,7 +153,25 @@ if ($path =~ m{^repos/\Q$repo\E/issues\?(.*)$}) {
   if (($q{state} // "open") eq "open") {
     @m = grep { ($_->{state} // "open") eq "open" } @m;
   }
+  @m = grep { $_->{updated_at} gt $q{since} } @m if defined $q{since};
+  @m = sort { $a->{updated_at} cmp $b->{updated_at} } @m;
   my @p = grep { defined } @m[($page - 1) * $per .. $page * $per - 1];
+  print encode_json(\@p); exit 0;
+}
+
+if ($path =~ m{^repos/\Q$repo\E/issues/comments\?sort=updated&direction=asc&since=([^&]+)&per_page=(\d+)&page=(\d+)$}) {
+  my ($since, $per, $page) = ($1, $2, $3);
+  my @changed;
+  for my $file (glob "$dir/comments.*.json") {
+    my ($num) = $file =~ /comments\.(\d+)\.json$/;
+    for my $comment (@{decode_json(slurp($file))}) {
+      next unless $comment->{updated_at} gt $since;
+      $comment->{issue_url} = "https://api.github.com/repos/$repo/issues/$num";
+      push @changed, $comment;
+    }
+  }
+  @changed = sort { $a->{updated_at} cmp $b->{updated_at} || $a->{id} <=> $b->{id} } @changed;
+  my @p = grep { defined } @changed[($page - 1) * $per .. $page * $per - 1];
   print encode_json(\@p); exit 0;
 }
 
@@ -173,6 +195,16 @@ if ($path =~ m{^repos/\Q$repo\E/issues/(\d+)/comments\?since=([^&]+)&per_page=(\
 print STDERR "gh: Not Found (HTTP 404)\n"; exit 1;
 PERL
 chmod +x "$FAKEBIN/gh"
+
+cat > "$FAKEBIN/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '-u +%Y-%m-%dT%H:%M:%SZ' ] && [ -f "$FAKE_GH_DIR/clock" ]; then
+  cat "$FAKE_GH_DIR/clock"
+else
+  exec /bin/date "$@"
+fi
+SH
+chmod +x "$FAKEBIN/date"
 
 # comment <id> <login> <created> <updated> <body> [issue-num]
 comment() {
@@ -382,6 +414,7 @@ pass "ensure arms only a configured home and is idempotent"
 new_home custom
 printf 'repo=Shuk-Labs-LLC/agent-board\nissue=3\ntag=[Shuk Mate]\naccount=other-acct\n' > "$H/config/agent-board"
 printf 'Shuk-Labs-LLC/agent-board/3\n' > "$D/board"
+printf '{"number":3,"updated_at":"2026-11-01T10:00:00Z"}\n' > "$D/issue.json"
 out=$(bd arm)
 assert_contains "$out" "board=Shuk-Labs-LLC/agent-board#3" "single-issue fallback arm names the configured board#issue"
 start_runner
@@ -404,6 +437,11 @@ url=$(printf 'hello board\n' | post -) || fail "posting to the configured board 
 if grep -v -E '^(GET|POST) repos/Shuk-Labs-LLC/agent-board/issues/3(/comments(\?since=[0-9TZ:-]+&per_page=100&page=[0-9]+)?)? token=gho_token_for_other-acct$' "$D/calls.log" | grep -q .; then
   fail "a call reached another board or account: $(cat "$D/calls.log")"
 fi
+before_calls=$(wc -l < "$D/calls.log")
+if printf 'wrong issue\n' | post --issue 4 - >/dev/null 2>&1; then fail "single mode must refuse replies outside its issue"; fi
+if printf 'wrong mode\n' | post open --project api --topic 'wrong mode' - >/dev/null 2>&1; then fail "single mode must refuse creation"; fi
+if post state 3 done >/dev/null 2>&1; then fail "single mode must refuse state changes even on the configured issue"; fi
+[ "$(wc -l < "$D/calls.log")" -eq "$before_calls" ] || fail "mode refusals perform no GitHub calls"
 bd retire >/dev/null
 pass "single-issue fallback config drives both the watcher and the posting helper"
 
@@ -558,6 +596,7 @@ pass "an unavailable account is diagnosed and no call falls back to another acco
 
 # --- topics mode: multi-issue cursors, PR skip, structured headers -
 new_topics_home topics
+printf '2026-11-01T10:30:00Z\n' > "$D/clock"
 set_issues \
   "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 1 'Index body' 'board')" \
   "$(issue_obj 4 'hoshi-app: push retries' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:05:00Z 1 "[Itamar's Claude] kind=request to=david-firstmate ref=#40"$'\n''Old topic body' 'state:open,from:itamar-claude,project:hoshi-app')" \
@@ -575,7 +614,6 @@ assert_absent "$H/state/agent-board-watch/cursors/9" "pull requests are ignored 
 [ "$(result_count)" -eq 0 ] || fail "initial topics baseline replays no history"
 
 stop_runner
-printf '2026-11-01T10:30:00Z\n' > "$H/state/agent-board-watch/initialized"
 bd arm >/dev/null
 
 # New comments arrive on BOTH #1 (legacy plain) and #4 (structured header),
@@ -644,12 +682,15 @@ assert_no_grep "Untagged human follow-up" "$R" "seen IDs at that second are not 
 
 set_issues \
   "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T11:00:00Z 2 'Index body' 'board')" \
-  "$(issue_obj 7 'Old topic reopened' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 4 'OLD-OPENING' 'state:waiting')"
+  "$(issue_obj 7 'Old topic reopened' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 5 'OLD-OPENING' 'state:waiting')" \
+  "$(pr_obj 9 'PR outside the board' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T11:03:00Z)"
 set_issue_comments 7 \
   "$(comment 700 bg-itamar 2026-11-01T10:29:59Z 2026-11-01T10:29:59Z 'OLD-REPLY' 7)" \
   "$(comment 701 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A]\nkind=update to=all\nLATE-REPLY' 7)" \
   "$(comment 702 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A] to=all kind=answer\nOUT-OF-ORDER' 7)" \
-  "$(comment 703 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z '[A] kind=answer to=all INLINE-PROSE' 7)"
+  "$(comment 703 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z '[A] kind=answer to=all INLINE-PROSE' 7)" \
+  "$(comment 704 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A] kind=answer to=@agent\nAT-RECIPIENT' 7)"
+set_issue_comments 9 "$(comment 900 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z 'PR-COMMENT' 9)"
 start_runner
 wait_runner || fail "a reply on a newly visible historical topic is delivered"
 R=$(last_result)
@@ -657,11 +698,38 @@ assert_grep "LATE-REPLY" "$R" "the reply after initialization is delivered"
 assert_grep "kind=update to=all" "$R" "legacy prose beginning with a field on the next line stays intact"
 assert_grep "to=all kind=answer" "$R" "misordered fields stay intact as plain prose"
 assert_grep "kind=answer to=all INLINE-PROSE" "$R" "inline prose stays intact"
+assert_grep "kind=answer to=@agent" "$R" "an @-prefixed recipient stays plain text"
+assert_no_grep "PR-COMMENT" "$R" "the repository comment feed cannot surface PR comments"
 assert_no_grep "header:" "$R" "only canonical headers become metadata"
 assert_no_grep "OLD-OPENING" "$R" "a newly visible historical topic does not replay its opening"
 assert_no_grep "OLD-REPLY" "$R" "comments before initialization are not replayed"
 stop_runner
 pass "topics track multiple issues, canonical headers, same-second edits, and historical visibility"
+
+new_topics_home idle-topics
+printf '2026-11-01T11:00:00Z\n' > "$D/clock"
+perl -MJSON::PP -e '
+  print encode_json([map {{
+    number => $_, title => "Topic $_", state => "open",
+    created_at => "2026-11-01T09:00:00Z", updated_at => "2026-11-01T10:00:00Z"
+  }} 1..170]);
+' > "$D/issues.json"
+bd arm >/dev/null
+start_runner
+for _ in $(seq 1 300); do
+  [ -f "$H/state/agent-board-watch/scan" ] && break
+  sleep 0.1
+done
+assert_present "$H/state/agent-board-watch/scan" "the initial repository scan is saved"
+: > "$D/calls.log"
+for _ in $(seq 1 150); do
+  [ "$(grep -Fc 'GET repos/BG-Media-LLC/agent-board/issues/comments?' "$D/calls.log")" -ge 3 ] && break
+  sleep 0.1
+done
+[ "$(grep -Fc 'GET repos/BG-Media-LLC/agent-board/issues/comments?' "$D/calls.log")" -ge 3 ] || fail "the idle repository feed keeps polling"
+assert_no_regex '/issues/[0-9]+/comments|page=2 ' "$D/calls.log" "idle polling reads one page per feed regardless of topic count"
+[ "$(result_count)" -eq 0 ] || fail "an idle large board produces no result"
+stop_runner
 
 new_topics_home no-index
 set_issues "$(issue_obj 4 'A topic' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 0 'Body' 'state:open')"
@@ -674,6 +742,7 @@ stop_runner
 
 # --- topics mode: legacy single-issue cursor migration & per-issue gap -------
 new_topics_home migrate
+printf '2026-11-01T10:10:00Z\n' > "$D/clock"
 mkdir -p "$H/state/agent-board-watch"
 printf '2026-11-01T10:00:00Z\t100\n' > "$H/state/agent-board-watch/cursor"
 set_issues \
@@ -771,10 +840,24 @@ if post state 4 done >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a 
 assert_grep "did not reach state:done" "$TMP_ROOT/post.err" "state verifies obsolete state labels were removed"
 rm -f "$D/drop-state-delete"
 post state 4 done >/dev/null || fail "the same state command removes the remaining obsolete state"
+index_before=$(wc -l < "$D/posts.log")
 touch "$D/drop-create-labels"
 if printf 'Topic body\n' | post open --project api --topic 'No labels' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "dropped creation labels must fail"; fi
 assert_grep "did not apply the required labels" "$TMP_ROOT/post.err" "creation reports silently dropped labels"
 rm -f "$D/drop-create-labels"
+[ "$(wc -l < "$D/posts.log")" -eq "$index_before" ] || fail "a topic with dropped labels is not published to the index"
+
+touch "$D/fail-index-post"
+if printf 'Topic body\n' | post open --project api --topic 'Index failure' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "an index POST failure must fail open"; fi
+assert_grep 'Topic https://github.com/BG-Media-LLC/agent-board/issues/99 already exists.' "$TMP_ROOT/post.err" "index recovery identifies the created topic"
+assert_grep 'Do not run open again.' "$TMP_ROOT/post.err" "index recovery directs the caller to finish indexing"
+rm -f "$D/fail-index-post"
+printf '%s\n' "$url" | post - >/dev/null || fail "the ordinary index reply command can finish indexing"
+
+touch "$D/concurrent-remove-urgent"
+post state 4 claimed >/dev/null || fail "concurrent removal of an unrelated label does not fail state"
+assert_no_grep '"name":"urgent"' "$D/issue.4.json" "a concurrent removal stays removed"
+rm -f "$D/concurrent-remove-urgent"
 
 # Refusals write nothing
 before_calls=$(grep -c . "$D/calls.log" || true)
@@ -793,13 +876,20 @@ if post state 4 done --close >/dev/null 2>&1; then fail "forge-state flags must 
 if printf "[David's Firstmate] hi\n" | post --kind fyi - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "pre-tagged body with --kind must be refused"; fi
 assert_grep "already starts with" "$TMP_ROOT/post.err" "double-header refusal is named"
 if printf 'hi\n' | post open --project 'bad/proj' --topic 'test' - >/dev/null 2>&1; then fail "bad --project must be refused"; fi
+if printf 'hi\n' | post --issue 4 --to @itamar-claude - >/dev/null 2>&1; then fail "an @-prefixed reply recipient must be refused"; fi
+if printf 'hi\n' | post open --project api --topic 'test' --to @itamar-claude - >/dev/null 2>&1; then fail "an @-prefixed opening recipient must be refused"; fi
+if post state 1 done >/dev/null 2>&1; then fail "state must refuse the index"; fi
 if post state 4 bogus >/dev/null 2>&1; then fail "invalid state must be refused"; fi
 [ "$(grep -c . "$D/calls.log" || true)" -eq "$before_calls" ] || fail "input validation refusals make no API calls"
 if post state 9 'done' >/dev/null 2>"$TMP_ROOT/post.err"; then fail "state must refuse a pull request"; fi
 assert_grep "pull request" "$TMP_ROOT/post.err" "PR refusal is named"
+before_posts=$(wc -l < "$D/posts.log")
+if printf 'hi\n' | post --issue 9 - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "replies must refuse pull requests"; fi
+assert_grep "pull request" "$TMP_ROOT/post.err" "reply names the pull request refusal"
+[ "$(wc -l < "$D/posts.log")" -eq "$before_posts" ] || fail "PR refusal made no comment write"
 set_issues
 if printf 'Topic body\n' | post open --project api --topic 'Missing index' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a missing index must prevent topic creation"; fi
-assert_grep "reading index BG-Media-LLC/agent-board#1 failed" "$TMP_ROOT/post.err" "creation reports a missing index"
+assert_grep "reading index target BG-Media-LLC/agent-board#1 failed" "$TMP_ROOT/post.err" "creation reports a missing index"
 assert_no_grep "Missing index" "$D/issues-created.log" "a missing index prevents the creation POST"
 printf 'gh: Server Error (HTTP 502)\n' > "$D/api.fail"
 if printf 'hi\n' | post - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "a failed post exits nonzero"; fi

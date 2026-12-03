@@ -3383,7 +3383,8 @@ This is periodic polling while the home is supervised, not an independent always
 Without the file, no new registration is made and [`bin/fm-board-post.sh`](../bin/fm-board-post.sh) refuses to write.
 To opt out, retire the source and remove the file; removing the file alone leaves an existing registration retrying with a configuration diagnostic.
 Each home watches and posts to one board, so a second mate can target its own board while the main home keeps the default.
-Topics mode watches open non-PR issues and the index with per-issue cursors.
+Topics mode watches open non-PR issues and the index.
+Each publisher is responsible for adding links to its new topics on the index issue.
 Existing configurations for other repositories keep watching a single issue until they explicitly select topics mode.
 [`bin/fm-board-lib.sh`](../bin/fm-board-lib.sh) owns the configuration settings, defaults, and validation.
 [`bin/fm-board-post.sh`](../bin/fm-board-post.sh) owns posting replies, creating and indexing topics, and moving state labels.

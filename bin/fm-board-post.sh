@@ -17,6 +17,10 @@
 #
 # Open creates "<project>: <topic>" with state:open and from:<poster-slug>
 # and adds a link to the index issue. State moves only state:* labels.
+# Single mode allows replies only on its configured issue. Topics mode
+# allows replies on non-PR issues and state changes on topics.
+# If open reports that indexing failed, use the existing topic URL to post
+# the missing index entry with the default reply command. Do not run open again.
 #
 # The board, index issue, tag, and account come from
 # config/agent-board (bin/fm-board-lib.sh owns the format and defaults); with no
@@ -45,7 +49,14 @@ MAX_TITLE_CHARS=256
 CALL_TIMEOUT=${FM_BOARD_CALL_TIMEOUT:-60}
 case "$CALL_TIMEOUT" in ''|*[!0-9]*|0) CALL_TIMEOUT=60 ;; esac
 
-die() { printf 'fm-board-post: %s\n' "$1" >&2; exit 1; }
+die() {
+  printf 'fm-board-post: %s\n' "$1" >&2
+  if [ -n "${unindexed_topic:-}" ]; then
+    printf 'Topic %s already exists. Check index #%s and post the missing entry with fm-board-post.sh. Do not run open again.\n' \
+      "$unindexed_topic" "$BOARD_ISSUE" >&2
+  fi
+  exit 1
+}
 usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
 read_body_source() {  # <src> <dest-file>
@@ -126,6 +137,32 @@ board_api() {
   fi
 }
 
+require_topics() {
+  [ "$BOARD_MODE" = topics ] || die "this operation requires mode=topics"
+}
+
+read_write_target() {  # <reply|state|index> <issue>
+  local action=$1 num=$2
+  if [ "$action" = reply ] && [ "$BOARD_MODE" = single ]; then
+    [ "$num" = "$BOARD_ISSUE" ] || die "single mode only allows replies to $BOARD_REPO#$BOARD_ISSUE"
+  else
+    require_topics
+    if [ "$action" = state ] && [ "$num" = "$BOARD_ISSUE" ]; then
+      die "$BOARD_REPO#$num is the board index and has no topic state"
+    fi
+  fi
+  board_api "reading $action target $BOARD_REPO#$num" GET "issues/$num"
+  LC_ALL=C perl -MJSON::PP -e '
+    local $/;
+    my $v = eval { decode_json(<STDIN>) };
+    exit 3 unless ref $v eq "HASH" && ($v->{number} // "") eq $ARGV[0];
+    exit 4 if exists $v->{pull_request};
+  ' "$num" < "$TMP/response" || {
+    [ "$?" -ne 4 ] || die "$BOARD_REPO#$num is a pull request"
+    die "$BOARD_REPO#$num is not a board issue"
+  }
+}
+
 response_url() {
   LC_ALL=C perl -MJSON::PP -e '
     local $/;
@@ -143,7 +180,6 @@ issue_labels() {  # <issue|list>
     my $v = eval { decode_json(<STDIN>) };
     if ($ARGV[0] eq "issue") {
       exit 3 unless ref $v eq "HASH";
-      exit 4 if exists $v->{pull_request};
       $v = $v->{labels};
     }
     exit 3 unless ref $v eq "ARRAY";
@@ -207,13 +243,14 @@ post_comment() {
     close $o;
   ' "$TMP/body.txt" "$TMP/request.json" || die "cannot encode comment payload"
 
+  read_write_target reply "$target_issue"
   board_api "$action" POST "issues/$target_issue/comments" --input "$TMP/request.json"
   url=$(response_url) || die "$action returned no comment URL"
   printf '%s\n' "$url"
 }
 
 cmd_open() {
-  local project="" topic="" kind="request" to="" ref="" src="" url origin
+  local project="" topic="" kind="request" to="" ref="" src="" url origin unindexed_topic=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project)
@@ -245,6 +282,7 @@ cmd_open() {
   [ -n "$project" ] && [ -n "$topic" ] && [ -n "$src" ] || usage
   fm_board_project_valid "$project" || die "invalid --project name: $project"
   setup_post
+  require_topics
   origin="from:$BOARD_SELF_SLUG"
   read_body_source "$src" "$TMP/body.raw"
   prepare_body "$TMP/body.raw" "$TMP/body.txt" "${kind:-request}" "${to:-all}" "$ref"
@@ -282,29 +320,25 @@ cmd_open() {
     esac
   fi
 
-  board_api "reading index $BOARD_REPO#$BOARD_ISSUE" GET "issues/$BOARD_ISSUE"
-  LC_ALL=C perl -MJSON::PP -e '
-    local $/;
-    my $v = eval { decode_json(<STDIN>) };
-    exit 3 unless ref $v eq "HASH" && ($v->{number} // "") eq $ARGV[0] && !exists $v->{pull_request};
-  ' "$BOARD_ISSUE" < "$TMP/response" || die "$BOARD_REPO#$BOARD_ISSUE is not an index issue"
+  read_write_target index "$BOARD_ISSUE"
   board_api "opening a topic in $BOARD_REPO" POST issues --input "$TMP/request.json"
   url=$(response_url) || die "opened, but GitHub returned no issue URL"
-  issue_labels issue < "$TMP/response" > "$TMP/created-labels" || : > "$TMP/created-labels"
+  issue_labels issue < "$TMP/response" > "$TMP/created-labels" \
+    && grep -Fxq 'state:open' "$TMP/created-labels" && grep -Fxq "$origin" "$TMP/created-labels" \
+    || die "$url was created, but GitHub did not apply the required labels"
 
+  unindexed_topic=$url
   printf '%s - %s\n' "$url" "$(cat "$TMP/title")" > "$TMP/body.raw" || die "cannot prepare index entry for $url"
   prepare_body "$TMP/body.raw" "$TMP/body.txt" fyi all ""
   post_comment "$BOARD_ISSUE" "adding $url to index $BOARD_REPO#$BOARD_ISSUE" >/dev/null
 
-  grep -Fxq 'state:open' "$TMP/created-labels" && grep -Fxq "$origin" "$TMP/created-labels" \
-    || die "$url was created, but GitHub did not apply the required labels"
   printf '%s\n' "$url"
 }
 
 cmd_state() {
   case "${1-}" in -h|--help) usage 0 ;; esac
   [ "$#" -eq 2 ] || usage
-  local target_issue=$1 new_state=$2 target path label encoded url rc=0
+  local target_issue=$1 new_state=$2 target path label encoded url
   fm_board_issue_valid "$target_issue" || die "issue must be a positive integer"
   target_issue=$((10#$target_issue))
   fm_board_state_valid "$new_state" || die "state must be open, claimed, waiting, or done"
@@ -312,10 +346,8 @@ cmd_state() {
   path="issues/$target_issue"
 
   setup_post
-  board_api "reading $BOARD_REPO#$target_issue" GET "$path"
-  issue_labels issue < "$TMP/response" > "$TMP/before" || rc=$?
-  [ "$rc" -ne 4 ] || die "$BOARD_REPO#$target_issue is a pull request"
-  [ "$rc" -eq 0 ] || die "could not read current labels for $BOARD_REPO#$target_issue"
+  read_write_target state "$target_issue"
+  issue_labels issue < "$TMP/response" > "$TMP/before" || die "could not read current labels for $BOARD_REPO#$target_issue"
 
   if ! grep -Fxq "$target" "$TMP/before"; then
     printf '{"labels":["%s"]}\n' "$target" > "$TMP/request.json"
@@ -334,10 +366,6 @@ cmd_state() {
   board_api "confirming $target on $BOARD_REPO#$target_issue" GET "$path"
   issue_labels issue < "$TMP/response" > "$TMP/after" || die "could not verify labels for $BOARD_REPO#$target_issue"
   [ "$(grep '^state:' "$TMP/after")" = "$target" ] || die "$BOARD_REPO#$target_issue did not reach $target"
-  while IFS= read -r label; do
-    case "$label" in state:*) continue ;; esac
-    grep -Fxq -- "$label" "$TMP/after" || die "$BOARD_REPO#$target_issue no longer has label $label"
-  done < "$TMP/before"
   url=$(response_url) || die "updated, but GitHub returned no issue URL"
   printf '%s %s\n' "$url" "$target"
 }

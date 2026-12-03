@@ -49,8 +49,8 @@
 # Posting, opening topics, and moving state labels are bin/fm-board-post.sh's job.
 #
 # Modes and cursor semantics:
-#   - Topics mode polls open non-PR issues and the configured index with
-#     separate cursors. First start baselines without replaying history and
+#   - Topics mode polls changes to open non-PR issues and the configured index
+#     using a repository-wide incremental comment feed and per-issue cursors. First start baselines without replaying history and
 #     seeds the index from an existing single-issue cursor. After baseline a
 #     newly visible issue contributes an opening only if created since
 #     initialization and comments only from that boundary onward.
@@ -64,7 +64,9 @@
 #     by autohandle after durable capture.
 #   - Canonical headers from fm-board-post.sh are parsed into item metadata.
 #     Plain comments are surfaced verbatim.
-#   - An edited comment that was already seen is surfaced again, marked edited.
+#   - Edits that advance a comment's updated_at are eligible for delivery.
+#     GitHub timestamps have one-second resolution. In both modes, another
+#     edit to an already seen comment with the same timestamp may go unseen.
 #   - Each item body is truncated to FM_BOARD_MAX_MESSAGE_BYTES (4096) and each
 #     result shows at most FM_BOARD_MAX_MESSAGES (20) items, keeping the newest
 #     and counting omitted ones. Each list or comment fetch reads at most
@@ -94,6 +96,7 @@
 #                                                (single mode)
 #   advance-issue<TAB><issue><TAB><from-ts><TAB><from-seen><TAB><to-ts><TAB><to-seen>
 #                                                (topics mode, one per advancing issue)
+#   advance-scan<TAB><previous-poll-start-or-dash><TAB><poll-start>
 #   <blank line>
 #   human-readable body: one section per item, carrying the poster tag, author
 #   login, timestamp, issue number/title/labels, parsed header fields (when
@@ -126,6 +129,7 @@ WATCH_DIR="$STATE/agent-board-watch"
 CURSOR="$WATCH_DIR/cursor"
 CURSORS_DIR="$WATCH_DIR/cursors"
 INITIALIZED="$WATCH_DIR/initialized"
+SCAN="$WATCH_DIR/scan"
 DIAGNOSTIC="$WATCH_DIR/diagnostic"
 LAST_POLL="$WATCH_DIR/last-poll"
 LOCK="$WATCH_DIR/.lock"
@@ -273,6 +277,17 @@ cursor_issue_cas() {  # <issue> <exp-ts> <exp-seen> <to-ts> <to-seen>
     fi
   fi
   [ "$rc" -eq 0 ] && { write_private "$CURSORS_DIR/$num" "$target"$'\n' || rc=1; }
+  fm_lock_release "$LOCK"
+  return "$rc"
+}
+
+scan_cas() {  # <expected timestamp or -> <new timestamp>
+  local current rc=0
+  fm_lock_acquire_wait "$LOCK"
+  current=$(read_private "$SCAN") || current=-
+  if [ "$current" = "$1" ] && [[ "$2" > "$current" ]]; then
+    write_private "$SCAN" "$2"$'\n' || rc=1
+  fi
   fm_lock_release "$LOCK"
   return "$rc"
 }
@@ -621,24 +636,53 @@ parse_comments() {  # <from-ts> <from-seen> <quota> <mode> <inum> <ititle> <ilab
     "$BOARD_HEADER_TAG" "$BOARD_HEADER_KIND" "$BOARD_HEADER_TO" "$BOARD_HEADER_REF" "$@"
 }
 
-# Fetch every comment page updated since <ts> for issue <num> into <tmp>/page.N.
-# Sets PAGES and CAPPED=1 when more pages remained than one poll reads.
-fetch_issue_comments_since() {  # <tmp> <num> <ts>
-  local tmp=$1 num=$2 ts=$3 page=1 rc count
+fetch_comments_since() {  # <tmp> <issue number or -> <timestamp>
+  local tmp=$1 num=$2 ts=$3 page=1 rc count path target
   PAGES=(); CAPPED=0
   rm -f -- "$tmp"/page.*
+  if [ "$num" = - ]; then
+    path="issues/comments?sort=updated&direction=asc"
+    target=$BOARD_REPO
+  else
+    path="issues/$num/comments"
+    target="$BOARD_REPO#$num"
+  fi
+  case "$path" in *\?*) path="$path&" ;; *) path="$path?" ;; esac
   while :; do
     rc=0
     run_gh "$tmp/page.$page" "$tmp/err" \
-      "repos/$BOARD_REPO/issues/$num/comments?since=$ts&per_page=100&page=$page" || rc=$?
-    [ "$rc" -eq 0 ] || { gh_fail "$rc" "$tmp/err" "reading comments for $BOARD_REPO#$num" "$BOARD_REPO#$num"; return 1; }
+      "repos/$BOARD_REPO/${path}since=$ts&per_page=100&page=$page" || rc=$?
+    [ "$rc" -eq 0 ] || { gh_fail "$rc" "$tmp/err" "reading comments for $target" "$target"; return 1; }
     count=$(LC_ALL=C perl -MJSON::PP -e 'local $/; my $v = eval { decode_json(<STDIN>) }; exit 3 unless ref $v eq "ARRAY"; print scalar @$v' < "$tmp/page.$page") \
-      || poll_fail unexpected-response "the board comments response for #$num was not a JSON list" || return 1
+      || poll_fail unexpected-response "the board comments response for $target was not a JSON list" || return 1
     PAGES+=("$tmp/page.$page")
     [ "$count" -ge 100 ] || return 0
     if [ "$page" -ge "$MAX_PAGES" ]; then CAPPED=1; return 0; fi
     page=$((page + 1))
   done
+}
+
+split_repo_comments() {  # <tmp> <page-files...>
+  LC_ALL=C perl -MJSON::PP -e '
+    my ($dir, $repo, @files) = @ARGV;
+    my %by_issue;
+    for my $file (@files) {
+      open my $in, "<:raw", $file or exit 3;
+      local $/;
+      my $page = decode_json(<$in>);
+      for my $comment (@$page) {
+        exit 3 unless ref $comment eq "HASH";
+        my ($num) = ($comment->{issue_url} // "") =~ m{\Ahttps://api\.github\.com/repos/\Q$repo\E/issues/([1-9][0-9]{0,8})\z}i;
+        exit 3 unless defined $num;
+        push @{$by_issue{$num}}, $comment;
+      }
+    }
+    for my $num (keys %by_issue) {
+      open my $out, ">:raw", "$dir/comments.$num" or exit 3;
+      print $out encode_json($by_issue{$num});
+      close $out or exit 3;
+    }
+  ' "$1" "$BOARD_REPO" "${@:2}"
 }
 
 # Baseline one issue at its current updated_at (plus same-second comments).
@@ -647,7 +691,7 @@ baseline_issue_at() {  # <tmp> <num> <updated_at>
   local tmp=$1 num=$2 ts=$3
   BASE_TS=; BASE_SEEN=
   ts_valid "$ts" || poll_fail unexpected-response "issue #$num carried no usable updated_at" || return 1
-  fetch_issue_comments_since "$tmp" "$num" "$ts" || return 1
+  fetch_comments_since "$tmp" "$num" "$ts" || return 1
   parse_comments "$ts" - 0 baseline "$num" "" "" - - "${PAGES[@]}" > "$tmp/parsed" \
     || poll_fail unexpected-response "the board comments response for #$num was not recognised" || return 1
   IFS=$'\t' read -r _ BASE_TS BASE_SEEN _ < "$tmp/parsed"
@@ -664,17 +708,17 @@ baseline_single() {  # <tmp>
   baseline_issue_at "$tmp" "$BOARD_ISSUE" "$ts"
 }
 
-# Fetch every open non-PR issue plus the index at
-# BOARD_ISSUE into <tmp>/issues.fields and <tmp>/issue.<num>.json. Sets ISSUES_CAPPED.
-fetch_watched_issues() {  # <tmp>
-  local tmp=$1 page=1 rc count api_path
+fetch_watched_issues() {  # <tmp> <since-or-empty>
+  local tmp=$1 since=$2 page=1 rc count query
   local -a ipages=()
   ISSUES_CAPPED=0
   rm -f -- "$tmp"/ipage.* "$tmp"/issue.*.json "$tmp/issues.fields"
+  query="state=open&sort=updated&direction=asc"
+  if [ -n "$since" ]; then query+="&since=$since"; fi
   while :; do
     rc=0
-    api_path="repos/$BOARD_REPO/issues?state=open&sort=updated&direction=desc&per_page=100&page=$page"
-    run_gh "$tmp/ipage.$page" "$tmp/err" "$api_path" || rc=$?
+    run_gh "$tmp/ipage.$page" "$tmp/err" \
+      "repos/$BOARD_REPO/issues?$query&per_page=100&page=$page" || rc=$?
     [ "$rc" -eq 0 ] || { gh_fail "$rc" "$tmp/err" "listing open board issues" "$BOARD_REPO"; return 1; }
     count=$(LC_ALL=C perl -MJSON::PP -e 'local $/; my $v = eval { decode_json(<STDIN>) }; exit 3 unless ref $v eq "ARRAY"; print scalar @$v' < "$tmp/ipage.$page") \
       || poll_fail unexpected-response "the board issues response was not a JSON list" || return 1
@@ -686,24 +730,53 @@ fetch_watched_issues() {  # <tmp>
 
   LC_ALL=C perl -e "$PL_EXTRACT_ISSUES" "$tmp" "${ipages[@]}" > "$tmp/issues.fields" \
     || poll_fail unexpected-response "the board issues list could not be parsed" || return 1
-
   if [ ! -f "$tmp/issue.$BOARD_ISSUE.json" ]; then
-    rc=0
-    run_gh "$tmp/index_issue.json" "$tmp/err" "repos/$BOARD_REPO/issues/$BOARD_ISSUE" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      gh_fail "$rc" "$tmp/err" "reading index issue $BOARD_REPO#$BOARD_ISSUE" "$BOARD_REPO#$BOARD_ISSUE"
-      return 1
-    fi
-    LC_ALL=C perl -MJSON::PP -e '
-      local $/; my $v = eval { decode_json(<STDIN>) };
-      exit 3 unless ref $v eq "HASH" && ($v->{number} // "") eq $ARGV[0] && !exists $v->{pull_request};
-      print JSON::PP->new->utf8->encode([$v]);
-    ' "$BOARD_ISSUE" < "$tmp/index_issue.json" > "$tmp/ipage.index" \
-      || poll_fail unexpected-response "the index response did not contain issue #$BOARD_ISSUE" || return 1
-    ipages+=("$tmp/ipage.index")
-    LC_ALL=C perl -e "$PL_EXTRACT_ISSUES" "$tmp" "${ipages[@]}" > "$tmp/issues.fields" \
-      || poll_fail unexpected-response "the board issues list could not be parsed" || return 1
+    fetch_board_issue "$tmp" "$BOARD_ISSUE" || return 1
   fi
+}
+
+fetch_board_issue() {  # <tmp> <issue>
+  local tmp=$1 num=$2 rc=0
+  run_gh "$tmp/issue.single" "$tmp/err" "repos/$BOARD_REPO/issues/$num" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$num" != "$BOARD_ISSUE" ] && grep -q 'HTTP 404' "$tmp/err"; then
+      return 0
+    fi
+    gh_fail "$rc" "$tmp/err" "reading board issue $BOARD_REPO#$num" "$BOARD_REPO#$num"
+    return 1
+  fi
+  LC_ALL=C perl -MJSON::PP -e '
+    local $/; my $v = eval { decode_json(<STDIN>) };
+    exit 3 unless ref $v eq "HASH" && ($v->{number} // "") eq $ARGV[0];
+    if (exists $v->{pull_request} || ($v->{state} // "") ne "open") {
+      exit 0 unless $ARGV[0] eq $ARGV[1];
+      exit 3 if exists $v->{pull_request};
+    }
+    print encode_json([$v]);
+  ' "$num" "$BOARD_ISSUE" < "$tmp/issue.single" > "$tmp/ipage.single" \
+    || poll_fail unexpected-response "the issue response did not contain board issue #$num" || return 1
+  if [ -s "$tmp/ipage.single" ]; then
+    LC_ALL=C perl -e "$PL_EXTRACT_ISSUES" "$tmp" "$tmp/ipage.single" >> "$tmp/issues.fields" \
+      || poll_fail unexpected-response "board issue #$num could not be parsed" || return 1
+  fi
+}
+
+topics_cursor() {  # <issue>
+  local num=$1 rc=0
+  cursor_issue_get "$num" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -eq 1 ] && [ "$num" = "$BOARD_ISSUE" ] && { [ -e "$CURSOR" ] || [ -L "$CURSOR" ]; }; then
+    cursor_get || return 2
+    return 0
+  fi
+  return "$rc"
+}
+
+before_second() {
+  LC_ALL=C perl -MTime::Piece -e '
+    my $t = Time::Piece->strptime($ARGV[0], "%Y-%m-%dT%H:%M:%SZ");
+    print (($t - 1)->strftime("%Y-%m-%dT%H:%M:%SZ"));
+  ' "$1"
 }
 
 # One poll in single-issue fallback mode.
@@ -724,7 +797,7 @@ poll_round_single() {  # <tmp>
   IFS=$'\t' read -r ts seen <<EOF
 $cur
 EOF
-  fetch_issue_comments_since "$tmp" "$BOARD_ISSUE" "$ts" || return 1
+  fetch_comments_since "$tmp" "$BOARD_ISSUE" "$ts" || return 1
   parse_comments "$ts" "$seen" "$MAX_MESSAGES" deliver "$BOARD_ISSUE" "" "" - - "${PAGES[@]}" > "$tmp/parsed" \
     || poll_fail unexpected-response "the board comments response was not recognised" || return 1
   IFS=$'\t' read -r _ to to_seen others shown edited < "$tmp/parsed"
@@ -756,46 +829,77 @@ poll_round_topics() {  # <tmp>
   local tmp=$1
   local is_init=0 ndjson="$tmp/items.ndjson" notices=""
   local num upd title labels cur rc from_ts from_seen issue_json initialized_at
-  local to to_seen others total shown edited
-  rm -f -- "$ndjson"
+  local to to_seen others total shown edited scan_since="" scan_from scan_to lower comment_file
+  local -a pages
+  rm -f -- "$ndjson" "$tmp"/comments.*
+  scan_to=$(now_iso)
   [ -f "$INITIALIZED" ] && [ ! -L "$INITIALIZED" ] && is_init=1
 
   if [ "$is_init" -eq 1 ]; then
     initialized_at=$(read_private "$INITIALIZED" | head -1)
     ts_valid "$initialized_at" || poll_fail unexpected-response "the board initialization timestamp is unreadable" || return 1
   else
-    initialized_at=$(now_iso)
+    initialized_at=$scan_to
   fi
-  fetch_watched_issues "$tmp" || return 1
+  scan_from=$(read_private "$SCAN") || scan_from=-
+  if [ "$scan_from" = - ]; then
+    lower=$initialized_at
+  else
+    ts_valid "$scan_from" || poll_fail unexpected-response "the board scan timestamp is unreadable" || return 1
+    lower=$scan_from
+    scan_since=$(before_second "$lower") || poll_fail unexpected-response "invalid board scan timestamp" || return 1
+  fi
+
+  fetch_watched_issues "$tmp" "$scan_since" || return 1
   if [ "$ISSUES_CAPPED" = 1 ]; then
     GAPS=$((GAPS + 1))
-    notices+="[more than $((MAX_PAGES * 100)) open issues exist on $BOARD_REPO; only the first $MAX_PAGES pages were read, so some topics may have been missed]"$'\n\n'
+    notices+="[only the first $MAX_PAGES pages of open issues were read on $BOARD_REPO; some topics may have been missed]"$'\n\n'
   fi
+
+  if [ "$scan_from" = - ]; then
+    while IFS=$'\x1f' read -r num upd _; do
+      if cur=$(topics_cursor "$num"); then
+        upd=${cur%%$'\t'*}
+      fi
+      if [[ "$upd" < "$lower" ]]; then lower=$upd; fi
+    done < "$tmp/issues.fields"
+    scan_since=$(before_second "$lower") || poll_fail unexpected-response "invalid board comment timestamp" || return 1
+  fi
+
+  fetch_comments_since "$tmp" - "$scan_since" || return 1
+  split_repo_comments "$tmp" "${PAGES[@]}" \
+    || poll_fail unexpected-response "the repository comments response could not be assigned to issues" || return 1
+  if [ "$CAPPED" = 1 ]; then
+    GAPS=$((GAPS + 1))
+    notices+="[only the first $MAX_PAGES pages of changed comments were read on $BOARD_REPO; some comments may have been missed]"$'\n\n'
+  fi
+
+  for comment_file in "$tmp"/comments.*; do
+    [ -f "$comment_file" ] || continue
+    num=${comment_file##*.}
+    if [ ! -f "$tmp/issue.$num.json" ]; then
+      fetch_board_issue "$tmp" "$num" || return 1
+    fi
+  done
 
   while IFS=$'\x1f' read -r num upd title labels; do
     [ -n "$num" ] || continue
     rc=0
-    cur=$(cursor_issue_get "$num") || rc=$?
+    cur=$(topics_cursor "$num") || rc=$?
+    pages=()
+    if [ -f "$tmp/comments.$num" ]; then pages=("$tmp/comments.$num"); fi
 
-    # Migrate legacy single-issue cursor for BOARD_ISSUE if no per-issue cursor yet.
-    if [ "$rc" -eq 1 ] && [ "$num" = "$BOARD_ISSUE" ] && { [ -e "$CURSOR" ] || [ -L "$CURSOR" ]; }; then
-      rc=0
-      cur=$(cursor_get) || rc=2
-    fi
-
-    if [ "$is_init" -eq 0 ] && [ "$rc" -eq 1 ]; then
-      # Initial baseline of a pre-existing issue: absorb without replay.
-      baseline_issue_at "$tmp" "$num" "$upd" || return 1
-      cursor_issue_cas "$num" '*' '-' "$BASE_TS" "$BASE_SEEN" || true
-      continue
-    fi
-
-    if [ "$rc" -eq 2 ]; then
-      # Saved cursor unreadable: re-baseline this issue and report the gap once.
-      baseline_issue_at "$tmp" "$num" "$upd" || return 1
-      cursor_issue_cas "$num" '*' '-' "$BASE_TS" "$BASE_SEEN" || true
-      GAPS=$((GAPS + 1))
-      notices+="### saved position unreadable (#$num)"$'\n'"The saved board position for #$num could not be read, so #$num was re-baselined at its current state. Earlier comments were not replayed; comments since the last check may have been missed - read #$num directly."$'\n\n'
+    if { [ "$is_init" -eq 0 ] && [ "$rc" -eq 1 ]; } || [ "$rc" -eq 2 ]; then
+      parse_comments "$upd" - 0 baseline "$num" "" "" - - "${pages[@]+"${pages[@]}"}" > "$tmp/parsed" \
+        || poll_fail unexpected-response "the board baseline for #$num could not be parsed" || return 1
+      IFS=$'\t' read -r _ to to_seen _ < "$tmp/parsed"
+      ts_valid "$to" && seen_valid "$to_seen" \
+        || poll_fail unexpected-response "the board baseline for #$num produced no usable cursor" || return 1
+      cursor_issue_cas "$num" '*' '-' "$to" "$to_seen" || true
+      if [ "$rc" -eq 2 ]; then
+        GAPS=$((GAPS + 1))
+        notices+="### saved position unreadable (#$num)"$'\n'"The saved board position for #$num could not be read, so #$num was re-baselined. Earlier comments were not replayed; read #$num directly."$'\n\n'
+      fi
       continue
     fi
 
@@ -812,17 +916,15 @@ $cur
 EOF
     fi
 
-    fetch_issue_comments_since "$tmp" "$num" "$from_ts" || return 1
+    if [ "$issue_json" = - ] && [ ! -f "$tmp/comments.$num" ] && [ "$rc" -eq 0 ]; then
+      continue
+    fi
     parse_comments "$from_ts" "$from_seen" 0 collect "$num" "$title" "$labels" \
-      "$issue_json" "$ndjson" "${PAGES[@]}" > "$tmp/parsed" \
+      "$issue_json" "$ndjson" "${pages[@]+"${pages[@]}"}" > "$tmp/parsed" \
       || poll_fail unexpected-response "the board comments response for #$num was not recognised" || return 1
     IFS=$'\t' read -r _ to to_seen others _ _ < "$tmp/parsed"
     ts_valid "$to" && seen_valid "$to_seen" \
       || poll_fail unexpected-response "the board comments for #$num produced no usable cursor" || return 1
-    if [ "$CAPPED" = 1 ]; then
-      GAPS=$((GAPS + 1))
-      notices+="[more than $((MAX_PAGES * 100)) comments changed on #$num since the last check; only the first $MAX_PAGES pages were read]"$'\n\n'
-    fi
     if [ "$rc" -eq 1 ]; then
       from_ts='*'
     fi
@@ -847,13 +949,17 @@ EOF
       OMITTED=$((total - shown))
       EDITED=$edited
       FOUND=1
-      return 0
     fi
   fi
 
-  if [ "$GAPS" -gt 0 ]; then
+  if [ "$GAPS" -gt 0 ] && [ "$FOUND" -eq 0 ]; then
     BODY=$notices
     FOUND=1
+  fi
+  if [ "$FOUND" -eq 1 ]; then
+    HEADER+="advance-scan	$scan_from	$scan_to"$'\n'
+  else
+    scan_cas "$scan_from" "$scan_to" || true
   fi
   return 0
 }
@@ -958,6 +1064,11 @@ cmd_autohandle() {
         die "agent-board result carries an invalid advance-issue"
       fi
       cursor_issue_cas "$f1" "$f2" "$f3" "$f4" "$f5" || true
+    elif [ "$kind" = advance-scan ]; then
+      if { [ "$f1" != - ] && ! ts_valid "$f1"; } || ! ts_valid "$f2"; then
+        die "agent-board result carries an invalid advance-scan"
+      fi
+      scan_cas "$f1" "$f2" || die "could not save the board scan timestamp"
     fi
   done < <(LC_ALL=C awk '$0 == "" { exit } { print }' "$result")
   if [ "$class" = diagnostic ]; then
