@@ -1,0 +1,141 @@
+### S1: fleet records across kinds
+$ fm-recall.sh query kestrel
+$LAB/data/scout-otter/report.md:4  [report]  Findings
+    ## Findings The [kestrel] cache layer drops writes under load.
+$LAB/data/ship-heron/brief.md:4  [brief]  Goal
+    ## Goal Migrate the [kestrel] cache to the new pelican store.
+[exit 0]
+
+$ fm-recall.sh query wombat
+$LAB/data/learnings.md:3  [learnings]  Learnings
+    # Learnings - Always warm the [wombat] pool before benchmarking.
+$LAB/data/ship-heron/journal.md:4  [journal]  2026-12-01
+    ## 2026-12-01 Tried pelican store; saw [wombat] latency spikes.
+[exit 0]
+
+$ fm-recall.sh query pelican store
+$LAB/data/ship-heron/brief.md:4  [brief]  Goal
+    ## Goal Migrate the kestrel cache to the new [pelican] [store].
+$LAB/data/ship-heron/journal.md:4  [journal]  2026-12-01
+    ## 2026-12-01 Tried [pelican] [store]; saw wombat latency spikes.
+[exit 0]
+
+index file:
+-rw------- $LAB/state/recall-index.sqlite3
+
+### S2: incremental refresh and rebuild
+$ fm-recall.sh query narwhal
+$LAB/data/scout-otter/report.md:10  [report]  Addendum
+    ## Addendum A [narwhal] regression appeared later.
+[exit 0]
+
+$ fm-recall.sh query latency spikes
+[exit 1]
+
+$ fm-recall.sh query kestrel
+$LAB/data/scout-otter/report.md:4  [report]  Findings
+    ## Findings The [kestrel] cache layer drops writes under load.
+$LAB/data/ship-heron/brief.md:4  [brief]  Goal
+    ## Goal Migrate the [kestrel] cache to the new pelican store.
+[exit 0]
+
+### S3: closed decision via real captain-hold writer; open hold excluded
+held design
+$ fm-recall.sh query grouse
+[exit 1]
+
+answered+released design
+$ fm-recall.sh query grouse
+$LAB/data/backlog.md:10  [backlog-done]  Interface choice
+    Use the [grouse] interface. Keep the shoebill exception.
+[exit 0]
+
+$ fm-recall.sh query shoebill
+$LAB/data/backlog.md:12  [backlog-done]  Interface choice
+    Use the grouse interface. Keep the [shoebill] exception.
+[exit 0]
+
+$ fm-recall.sh query chinchilla
+[exit 1]
+
+### S4: usage, no-hit, operator-as-text
+$ fm-recall.sh query zzzunmatched
+[exit 1]
+
+$ fm-recall.sh query kestrel OR nonexistentword
+[exit 1]
+
+$ fm-recall.sh query kestrel" NEAR
+[exit 1]
+
+$ fm-recall.sh 
+fm-recall.sh - zero-LLM full-text recall over this home's private records.
+
+Usage:
+  fm-recall.sh query <words>...
+  fm-recall.sh --help
+
+query incrementally updates the private SQLite FTS5 index at
+  $FM_HOME/state/recall-index.sqlite3, then prints up to 10 BM25-ranked hits:
+    <absolute-path>:<line>  [<kind>]
+        <snippet with matched terms in [brackets]>
+  The locator line ends with the section heading or task title when available.
+  It points to the first body match, or to the heading for a heading-only hit.
+  The ranked snippet can show a different passage in the same chunk.
+  Beads hits use beads:<id>:<line>, counting from line 1 of the decoded
+  body returned by `fm-tasks-axi.sh show <id> --full`.
+  Every word must match in the same indexed chunk (Porter-stemmed, case-insensitive).
+  Punctuation separates words. FTS5 operators are treated as plain text.
+
+Indexed sources under the selected data directory unless noted:
+  <id>/report.md, <id>/brief.md, <id>/journal.md      kinds report, brief, journal
+  learnings.md, captain.md, captain-shared.md         kinds learnings, captain
+  memory-archive.md (the stow cold tier)              kind memory-archive
+  Eligible captain resolutions from the active        kind backlog-done
+    backlog (Markdown or Beads) and the retained Markdown Done archive
+  <vault>/Journal/**/*.md when `fm-vault.sh path`     kind vault
+    resolves a configured Obsidian vault
+Recall reads the configured Markdown Done archive or defaults to
+done-archive.md in the selected data directory, including after a Beads
+migration. Relative archive paths start at the data directory's parent.
+The archive must resolve inside the selected home or that backlog root.
+Recall checks both newer and older recorded resolutions against the task's
+current status. Release and forge-release resolutions require a task with
+no captain hold. Other resolutions require a done task. Decision hits
+display the task title and match only decision text or reconciliation evidence.
+Ordinary Markdown is split at headings. All chunks span at most 60 lines.
+Source records are read-only. Symlinked records and dot-directories are
+skipped. Removing the disposable index triggers a rebuild on the next query.
+
+Exit codes: 0 hits printed or help, 1 no hits, 2 usage or index error.
+Requires Python 3.11+ with SQLite FTS5, plus tasks-axi for a Beads backlog.
+No network or model calls from recall.
+
+Environment: FM_HOME selects the home. Recall uses that home's state/ for
+its index and config/ for its vault setting, regardless of FM_STATE_OVERRIDE
+or FM_CONFIG_OVERRIDE.
+FM_DATA_OVERRIDE can select a relocated data directory, including a directly
+named external directory. Relative overrides start at the caller's working
+directory. An override beneath either spelling of the home (logical or
+resolved) must stay within it after symlink resolution. Unset or rejected
+overrides use FM_HOME/data.
+[exit 2]
+
+$ fm-recall.sh bogus
+fm-recall: unknown command: bogus (see fm-recall.sh --help)
+[exit 2]
+
+### S5: adversarial FM_DATA_OVERRIDE symlink escape
+$ FM_DATA_OVERRIDE=$LAB/bridge/data fm-recall.sh query platypus
+[exit 1]
+$ FM_DATA_OVERRIDE=$LAB/bridge/data fm-recall.sh query kestrel (falls back to home data)
+$LAB/data/scout-otter/report.md:4  [report]  Findings
+    ## Findings The [kestrel] cache layer drops writes under load.
+
+$ FM_DATA_OVERRIDE=$OTHER/data (directly named external dir) query platypus
+$OTHER/data/scout-x/report.md:2  [report]  Secret
+    # Secret The [platypus] secret lives here.
+[exit 0]
+### S6: source records read-only
+sources unchanged by query
+lab removed

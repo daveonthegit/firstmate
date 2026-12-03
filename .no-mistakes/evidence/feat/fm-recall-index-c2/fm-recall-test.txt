@@ -1,0 +1,14 @@
+1..11
+ok - fm-recall: usage errors exit 2 and an empty result exits 1
+ok - fm-recall: interpreter and configuration failures have explicit diagnostics
+ok - fm-recall: every record kind is searchable with path, line, and snippet
+ok - fm-recall: the vault Journal is indexed only when configured, and symlinks are skipped
+ok - fm-recall: queries track new, changed, removed, and unreadable sources
+ok - fm-recall: hits are ranked, bounded, and immune to FTS5 query syntax
+ok - fm-recall: overlapping queries use the same home and repair existing cache permissions
+ok - fm-recall: valid data overrides replace the default corpus
+ok - fm-recall: data overrides cannot escape the home through a parent symlink
+ok - fm-recall: large archives and Beads decisions remain searchable
+ok - fm-recall: real backend transitions determine release eligibility
+FM_TEST_COMPLETE
+[exit 0]
