@@ -50,11 +50,10 @@
 #
 # Modes and cursor semantics:
 #   - Topics mode polls changes to open non-PR issues and the configured index
-#     using a repository-wide incremental comment feed and per-issue cursors. First start baselines without replaying history and
-#     seeds the index from an existing single-issue cursor. After baseline a
-#     newly visible issue contributes an opening only if created since
-#     initialization and comments only from that boundary onward.
-#   - Single mode polls only the configured issue using the legacy cursor.
+#     using a repository-wide incremental comment feed and per-issue cursors.
+#     Newly visible topics surface openings and replies since initialization.
+#     A reopened topic resumes from its saved cursor when available.
+#   - Single mode polls only the configured issue. Both modes share its cursor.
 #   - Each cursor records the latest comment updated_at and IDs at that second.
 #     An unreadable cursor is re-baselined and reported once with gaps=1.
 #     Before changing repo or index issue, retire and clear the watch directory.
@@ -151,7 +150,19 @@ usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' 
 # --- cursor values -------------------------------------------------------------
 
 ts_valid() {  # GitHub's UTC second-resolution timestamp
-  printf '%s' "${1-}" | LC_ALL=C grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+  local value=${1-} month day year last=31
+  local pattern='^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$'
+  [[ "$value" =~ $pattern ]] || return 1
+  month=${value:5:2}
+  day=${value:8:2}
+  case "$month" in
+    04|06|09|11) last=30 ;;
+    02)
+      year=${value:0:4}
+      last=28
+      if (( year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) )); then last=29; fi ;;
+  esac
+  (( 10#$day <= last ))
 }
 
 # Comma-separated comment ids, or '-' for none.
@@ -195,96 +206,83 @@ read_private() {  # <path>
   cat -- "$1"
 }
 
-# Legacy single-issue cursor: prints "<ts><TAB><seen>".
-# Exit 1 means none saved, exit 2 means one is saved but unreadable.
-cursor_get() {
+cursor_read() {  # <path>
   local line ts seen
-  [ -e "$CURSOR" ] || [ -L "$CURSOR" ] || return 1
-  line=$(read_private "$CURSOR" 2>/dev/null | head -1) || return 2
-  IFS=$'\t' read -r ts seen <<EOF
-$line
-EOF
+  [ -e "$1" ] || [ -L "$1" ] || return 1
+  line=$(read_private "$1" 2>/dev/null | head -1) || return 2
+  IFS=$'\t' read -r ts seen _ <<< "$line"
   ts_valid "$ts" && seen_valid "$seen" || return 2
   printf '%s\t%s\n' "$ts" "$seen"
 }
 
-# Compare-and-set the legacy single-issue cursor under the watch lock.
-cursor_cas() {  # <expected-ts> <expected-seen> <to-ts> <to-seen>
-  local current rc=0
-  ensure_watch_dir || return 1
-  fm_lock_acquire_wait "$LOCK"
-  current=$(cursor_get 2>/dev/null) || current='*'
-  if [ "$current" = "$3"$'\t'"$4" ]; then
-    fm_lock_release "$LOCK"; return 0
+cursor_get() {  # <issue>
+  local num=$1 legacy path current rc=0 ts old_ts ids old_ids
+  legacy="$CURSORS_DIR/$num"
+  if [ "$num" != "$BOARD_ISSUE" ]; then
+    cursor_read "$legacy"
+    return $?
   fi
-  if [ "$1" = '*' ]; then
-    [ "$current" = '*' ] || rc=1
-  else
-    [ "$current" = "$1"$'\t'"$2" ] || rc=1
+
+  path=$CURSOR
+  current=$(cursor_read "$path") || rc=$?
+  if [ ! -L "$CURSORS_DIR" ] && legacy=$(cursor_read "$legacy"); then
+    IFS=$'\t' read -r old_ts old_ids <<< "$legacy"
+    IFS=$'\t' read -r ts ids <<< "$current"
+    if [ "$rc" -ne 0 ] || [[ "$old_ts" > "$ts" ]]; then
+      current=$legacy
+    elif [ "$old_ts" = "$ts" ] && [ "$old_ids" != "$ids" ]; then
+      ids=$(LC_ALL=C perl -e '
+        my ($limit, @sets) = @ARGV;
+        my %seen;
+        my @ids = sort { $a <=> $b } grep { $_ ne "-" && !$seen{$_}++ } map { split /,/ } @sets;
+        @ids = @ids[-$limit .. -1] if @ids > $limit;
+        print @ids ? join(",", @ids) : "-";
+      ' "$MAX_SEEN" "$ids" "$old_ids") || return 2
+      current="$ts"$'\t'"$ids"
+    fi
+    rc=0
+  elif [ "$rc" -eq 1 ] && { [ -e "$CURSORS_DIR/$num" ] || [ -L "$CURSORS_DIR/$num" ]; }; then
+    rc=2
   fi
-  [ "$rc" -eq 0 ] && { write_private "$CURSOR" "$3"$'\t'"$4"$'\n' || rc=1; }
-  fm_lock_release "$LOCK"
-  return "$rc"
+  [ "$rc" -eq 0 ] || return "$rc"
+  printf '%s\n' "$current"
 }
 
-# Per-issue cursor: prints "<ts><TAB><seen>".
-# Exit 1 means none saved, exit 2 means saved but unreadable.
-cursor_issue_get() {  # <issue-number>
-  local num=$1 path line ts seen
-  fm_board_issue_valid "$num" || return 2
-  path="$CURSORS_DIR/$num"
-  [ -e "$path" ] || [ -L "$path" ] || return 1
-  line=$(read_private "$path" 2>/dev/null | head -1) || return 2
-  IFS=$'\t' read -r ts seen _ <<EOF
-$line
-EOF
-  ts_valid "$ts" && seen_valid "$seen" || return 2
-  printf '%s\t%s\n' "$ts" "$seen"
-}
-
-# Compare-and-set one per-issue cursor under the watch lock.
-# <expected-ts> '*' matches an absent or unreadable per-issue cursor.
-cursor_issue_cas() {  # <issue> <exp-ts> <exp-seen> <to-ts> <to-seen>
-  local num=$1 exp_ts=$2 exp_seen=$3 to_ts=$4 to_seen=$5
-  local current target rc=0
-  fm_board_issue_valid "$num" || return 1
-  ensure_cursors_dir || return 1
-  target="$to_ts"$'\t'"$to_seen"
-  fm_lock_acquire_wait "$LOCK"
-  if current=$(cursor_issue_get "$num" 2>/dev/null); then
-    if [ "$current" = "$target" ]; then
-      fm_lock_release "$LOCK"; return 0
-    fi
-    if [ "$exp_ts" = '*' ]; then
-      rc=1
-    elif [ "$current" = "$exp_ts"$'\t'"$exp_seen" ]; then
-      rc=0
-    else
-      rc=1
-    fi
+cursor_cas() {  # <issue> <expected-ts> <expected-seen> <target-ts> <target-seen>
+  local num=$1 current path rc=0
+  if [ "$num" = "$BOARD_ISSUE" ]; then
+    path=$CURSOR
+    ensure_watch_dir || return 1
   else
-    if [ "$exp_ts" = '*' ]; then
-      rc=0
-    else
-      # Allow migrating from the legacy cursor file when the per-issue cursor
-      # does not yet exist for BOARD_ISSUE.
-      if [ "$num" = "$BOARD_ISSUE" ] && current=$(cursor_get 2>/dev/null) \
-        && [ "$current" = "$exp_ts"$'\t'"$exp_seen" ]; then
-        rc=0
-      else
-        rc=1
+    path="$CURSORS_DIR/$num"
+    ensure_cursors_dir || return 1
+  fi
+
+  fm_lock_acquire_wait "$LOCK"
+  current=$(cursor_get "$num" 2>/dev/null) || current='*'
+  if [ "$current" = "$2"$'\t'"$3" ] || { [ "$2" = '*' ] && [ "$current" = '*' ]; }; then
+    if write_private "$path" "$4"$'\t'"$5"$'\n'; then
+      if [ "$num" = "$BOARD_ISSUE" ] && [ ! -L "$CURSORS_DIR" ]; then
+        rm -f -- "$CURSORS_DIR/$num" || rc=1
       fi
+    else
+      rc=1
     fi
   fi
-  [ "$rc" -eq 0 ] && { write_private "$CURSORS_DIR/$num" "$target"$'\n' || rc=1; }
   fm_lock_release "$LOCK"
   return "$rc"
+}
+
+read_marker() {  # <path>
+  local value
+  value=$(read_private "$1") && ts_valid "$value" || return 1
+  printf '%s\n' "$value"
 }
 
 scan_cas() {  # <expected timestamp or -> <new timestamp>
   local current rc=0
   fm_lock_acquire_wait "$LOCK"
-  current=$(read_private "$SCAN") || current=-
+  current=$(read_marker "$SCAN") || current=-
   if [ "$current" = "$1" ] && [[ "$2" > "$current" ]]; then
     write_private "$SCAN" "$2"$'\n' || rc=1
   fi
@@ -761,21 +759,12 @@ fetch_board_issue() {  # <tmp> <issue>
   fi
 }
 
-topics_cursor() {  # <issue>
-  local num=$1 rc=0
-  cursor_issue_get "$num" || rc=$?
-  [ "$rc" -ne 0 ] || return 0
-  if [ "$rc" -eq 1 ] && [ "$num" = "$BOARD_ISSUE" ] && { [ -e "$CURSOR" ] || [ -L "$CURSOR" ]; }; then
-    cursor_get || return 2
-    return 0
-  fi
-  return "$rc"
-}
-
 before_second() {
   LC_ALL=C perl -MTime::Piece -e '
-    my $t = Time::Piece->strptime($ARGV[0], "%Y-%m-%dT%H:%M:%SZ");
-    print (($t - 1)->strftime("%Y-%m-%dT%H:%M:%SZ"));
+    my $format = "%Y-%m-%dT%H:%M:%SZ";
+    my $t = Time::Piece->strptime($ARGV[0], $format);
+    exit 1 unless $t->strftime($format) eq $ARGV[0];
+    print (($t - 1)->strftime($format));
   ' "$1"
 }
 
@@ -783,10 +772,10 @@ before_second() {
 poll_round_single() {  # <tmp>
   local tmp=$1 cur rc ts seen to to_seen others shown edited
   rc=0
-  cur=$(cursor_get) || rc=$?
+  cur=$(cursor_get "$BOARD_ISSUE") || rc=$?
   if [ "$rc" -ne 0 ]; then
     baseline_single "$tmp" || return 1
-    cursor_cas '*' '' "$BASE_TS" "$BASE_SEEN" || true
+    cursor_cas "$BOARD_ISSUE" '*' '' "$BASE_TS" "$BASE_SEEN" || true
     if [ "$rc" -eq 2 ]; then
       GAPS=1
       FOUND=1
@@ -816,7 +805,7 @@ EOF
     FOUND=1
   elif [ "$to" != "$ts" ] || [ "$to_seen" != "$seen" ]; then
     # Only this firstmate's own posts moved the cursor; nothing to deliver.
-    cursor_cas "$ts" "$seen" "$to" "$to_seen" || true
+    cursor_cas "$BOARD_ISSUE" "$ts" "$seen" "$to" "$to_seen" || true
     [ "$GAPS" -eq 0 ] || { HEADER+="advance	$ts	$seen	$to	$to_seen"$'\n'; FOUND=1; }
   elif [ "$GAPS" -gt 0 ]; then
     FOUND=1
@@ -827,25 +816,28 @@ EOF
 # One poll in multi-issue topics mode.
 poll_round_topics() {  # <tmp>
   local tmp=$1
-  local is_init=0 ndjson="$tmp/items.ndjson" notices=""
+  local full_scan=0 repair_init=0 catchup ndjson="$tmp/items.ndjson" notices=""
   local num upd title labels cur rc from_ts from_seen issue_json initialized_at
   local to to_seen others total shown edited scan_since="" scan_from scan_to lower comment_file
   local -a pages
   rm -f -- "$ndjson" "$tmp"/comments.*
   scan_to=$(now_iso)
-  [ -f "$INITIALIZED" ] && [ ! -L "$INITIALIZED" ] && is_init=1
-
-  if [ "$is_init" -eq 1 ]; then
-    initialized_at=$(read_private "$INITIALIZED" | head -1)
-    ts_valid "$initialized_at" || poll_fail unexpected-response "the board initialization timestamp is unreadable" || return 1
-  else
+  scan_from=$(read_marker "$SCAN") || scan_from=-
+  if ! initialized_at=$(read_marker "$INITIALIZED"); then
+    full_scan=1
     initialized_at=$scan_to
+    if [ "$scan_from" != - ]; then initialized_at=$scan_from; fi
+    if [ -e "$INITIALIZED" ] || [ -L "$INITIALIZED" ] || [ -e "$SCAN" ] || [ -L "$SCAN" ]; then
+      repair_init=1
+      GAPS=$((GAPS + 1))
+      notices+="[the board initialization timestamp could not be recovered; activity on previously unseen topics may have been missed]"$'\n\n'
+    fi
   fi
-  scan_from=$(read_private "$SCAN") || scan_from=-
   if [ "$scan_from" = - ]; then
-    lower=$initialized_at
-  else
-    ts_valid "$scan_from" || poll_fail unexpected-response "the board scan timestamp is unreadable" || return 1
+    full_scan=1
+  fi
+  lower=$initialized_at
+  if [ "$full_scan" -eq 0 ]; then
     lower=$scan_from
     scan_since=$(before_second "$lower") || poll_fail unexpected-response "invalid board scan timestamp" || return 1
   fi
@@ -856,14 +848,18 @@ poll_round_topics() {  # <tmp>
     notices+="[only the first $MAX_PAGES pages of open issues were read on $BOARD_REPO; some topics may have been missed]"$'\n\n'
   fi
 
-  if [ "$scan_from" = - ]; then
-    while IFS=$'\x1f' read -r num upd _; do
-      if cur=$(topics_cursor "$num"); then
-        upd=${cur%%$'\t'*}
+  if [ "$full_scan" -eq 1 ]; then
+    while IFS=$'\x1f' read -r num _; do
+      if cur=$(cursor_get "$num"); then
+        from_ts=${cur%%$'\t'*}
+        if [[ "$from_ts" < "$lower" ]]; then lower=$from_ts; fi
       fi
-      if [[ "$upd" < "$lower" ]]; then lower=$upd; fi
     done < "$tmp/issues.fields"
     scan_since=$(before_second "$lower") || poll_fail unexpected-response "invalid board comment timestamp" || return 1
+    if [ "$repair_init" -eq 0 ] && [ ! -e "$INITIALIZED" ]; then
+      write_private "$INITIALIZED" "$initialized_at"$'\n' \
+        || poll_fail state-unwritable "cannot save the board initialization timestamp" || return 1
+    fi
   fi
 
   fetch_comments_since "$tmp" - "$scan_since" || return 1
@@ -885,21 +881,19 @@ poll_round_topics() {  # <tmp>
   while IFS=$'\x1f' read -r num upd title labels; do
     [ -n "$num" ] || continue
     rc=0
-    cur=$(topics_cursor "$num") || rc=$?
+    cur=$(cursor_get "$num") || rc=$?
     pages=()
     if [ -f "$tmp/comments.$num" ]; then pages=("$tmp/comments.$num"); fi
 
-    if { [ "$is_init" -eq 0 ] && [ "$rc" -eq 1 ]; } || [ "$rc" -eq 2 ]; then
+    if [ "$rc" -eq 2 ]; then
       parse_comments "$upd" - 0 baseline "$num" "" "" - - "${pages[@]+"${pages[@]}"}" > "$tmp/parsed" \
         || poll_fail unexpected-response "the board baseline for #$num could not be parsed" || return 1
       IFS=$'\t' read -r _ to to_seen _ < "$tmp/parsed"
       ts_valid "$to" && seen_valid "$to_seen" \
         || poll_fail unexpected-response "the board baseline for #$num produced no usable cursor" || return 1
-      cursor_issue_cas "$num" '*' '-' "$to" "$to_seen" || true
-      if [ "$rc" -eq 2 ]; then
-        GAPS=$((GAPS + 1))
-        notices+="### saved position unreadable (#$num)"$'\n'"The saved board position for #$num could not be read, so #$num was re-baselined. Earlier comments were not replayed; read #$num directly."$'\n\n'
-      fi
+      cursor_cas "$num" '*' '-' "$to" "$to_seen" || true
+      GAPS=$((GAPS + 1))
+      notices+="### saved position unreadable (#$num)"$'\n'"The saved board position for #$num could not be read, so #$num was re-baselined. Earlier comments were not replayed; read #$num directly."$'\n\n'
       continue
     fi
 
@@ -916,7 +910,15 @@ $cur
 EOF
     fi
 
-    if [ "$issue_json" = - ] && [ ! -f "$tmp/comments.$num" ] && [ "$rc" -eq 0 ]; then
+    if [[ "$from_ts" < "$lower" ]] && { [[ "$upd" > "$scan_since" ]] || [ -f "$tmp/comments.$num" ]; }; then
+      catchup=$(before_second "$from_ts") || poll_fail unexpected-response "invalid board cursor for #$num" || return 1
+      fetch_comments_since "$tmp" "$num" "$catchup" || return 1
+      pages=("${PAGES[@]}")
+      if [ "$CAPPED" = 1 ]; then
+        GAPS=$((GAPS + 1))
+        notices+="[only the first $MAX_PAGES pages of changed comments were read on #$num; some comments may have been missed]"$'\n\n'
+      fi
+    elif [ "$issue_json" = - ] && [ ! -f "$tmp/comments.$num" ] && [ "$rc" -eq 0 ]; then
       continue
     fi
     parse_comments "$from_ts" "$from_seen" 0 collect "$num" "$title" "$labels" \
@@ -931,13 +933,9 @@ EOF
     if [ "$others" -gt 0 ]; then
       HEADER+="advance-issue	$num	$from_ts	$from_seen	$to	$to_seen"$'\n'
     elif [ "$to" != "$from_ts" ] || [ "$to_seen" != "$from_seen" ]; then
-      cursor_issue_cas "$num" "$from_ts" "$from_seen" "$to" "$to_seen" || true
+      cursor_cas "$num" "$from_ts" "$from_seen" "$to" "$to_seen" || true
     fi
   done < "$tmp/issues.fields"
-
-  if [ "$is_init" -eq 0 ]; then
-    write_private "$INITIALIZED" "$initialized_at"$'\n' || true
-  fi
 
   if [ -f "$ndjson" ]; then
     LC_ALL=C perl -e "$PL_AGGREGATE" "$MAX_MESSAGES" "$ndjson" > "$tmp/agg" \
@@ -952,6 +950,10 @@ EOF
     fi
   fi
 
+  if [ "$repair_init" -eq 1 ]; then
+    write_private "$INITIALIZED" "$initialized_at"$'\n' \
+      || poll_fail state-unwritable "cannot repair the board initialization timestamp" || return 1
+  fi
   if [ "$GAPS" -gt 0 ] && [ "$FOUND" -eq 0 ]; then
     BODY=$notices
     FOUND=1
@@ -1054,7 +1056,7 @@ cmd_autohandle() {
         die "agent-board result carries an invalid advance"
       fi
       # A cursor that moved elsewhere since capture is left alone; never regress.
-      cursor_cas "$f1" "$f2" "$f3" "$f4" || true
+      cursor_cas "$BOARD_ISSUE" "$f1" "$f2" "$f3" "$f4" || true
     elif [ "$kind" = advance-issue ]; then
       if ! fm_board_issue_valid "$f1" \
         || { [ "$f2" != '*' ] && ! ts_valid "$f2"; } \
@@ -1063,7 +1065,7 @@ cmd_autohandle() {
         || ! seen_valid "$f5"; then
         die "agent-board result carries an invalid advance-issue"
       fi
-      cursor_issue_cas "$f1" "$f2" "$f3" "$f4" "$f5" || true
+      cursor_cas "$f1" "$f2" "$f3" "$f4" "$f5" || true
     elif [ "$kind" = advance-scan ]; then
       if { [ "$f1" != - ] && ! ts_valid "$f1"; } || ! ts_valid "$f2"; then
         die "agent-board result carries an invalid advance-scan"

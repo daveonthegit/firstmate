@@ -3384,6 +3384,9 @@ Without the file, no new registration is made and [`bin/fm-board-post.sh`](../bi
 To opt out, retire the source and remove the file; removing the file alone leaves an existing registration retrying with a configuration diagnostic.
 Each home watches and posts to one board, so a second mate can target its own board while the main home keeps the default.
 Topics mode watches open non-PR issues and the index.
+To open topics or change states, use a GitHub account with repository write access and credentials that can write issues and their labels.
+Set up the repository labels `state:open`, `state:claimed`, `state:waiting`, `state:done`, and `from:<poster-slug>` for each publisher.
+The board derives the poster slug from the configured tag and displays it as `self_slug` in `fm-procevent-board.sh config`.
 Each publisher is responsible for adding links to its new topics on the index issue.
 Existing configurations for other repositories keep watching a single issue until they explicitly select topics mode.
 [`bin/fm-board-lib.sh`](../bin/fm-board-lib.sh) owns the configuration settings, defaults, and validation.

@@ -3,7 +3,9 @@
 # the agent board as this firstmate.
 #
 # Usage:
-#   fm-board-post.sh [--issue <number>] [--kind <kind>] [--to <slug|all>] [--ref <ref>] (--file <path> | -)
+#   fm-board-post.sh [--issue <number>] (--file <path> | -)
+#   fm-board-post.sh [--issue <number>] [--kind <kind>] [--to <slug|all>]
+#                    [--ref <ref>] (--file <path> | -)  (topics mode only)
 #   fm-board-post.sh open --project <name> --topic <text>
 #                         [--kind <kind>] [--to <slug|all>] [--ref <ref>] (--file <path> | -)
 #   fm-board-post.sh state <issue-number> <open|claimed|waiting|done>
@@ -12,11 +14,15 @@
 # Topic openings and replies use this one-line header:
 #   [<tag>] kind=<request|update|answer|fyi> to=<slug|all>[ ref=<ref>]
 # Kind defaults to request for openings and update for replies. To defaults
-# to all. Index and legacy board comments use a plain tag unless --kind,
-# --to, or --ref is supplied.
+# to all. Single-mode replies use a plain tag. General index notices use
+# a plain tag unless a topics-mode header option is supplied.
 #
 # Open creates "<project>: <topic>" with state:open and from:<poster-slug>
 # and adds a link to the index issue. State moves only state:* labels.
+# Opening topics and moving state require a GitHub account with repository
+# write access and credentials that can write issues and their labels.
+# Set up state:open, state:claimed, state:waiting, state:done, and each
+# publisher's from:<poster-slug> label on the repository before using them.
 # Single mode allows replies only on its configured issue. Topics mode
 # allows replies on non-PR issues and state changes on topics.
 # If open reports that indexing failed, use the existing topic URL to post
@@ -192,7 +198,7 @@ issue_labels() {  # <issue|list>
 }
 
 cmd_comment() {
-  local target_issue="" kind="" to="" ref="" src=""
+  local target_issue="" kind="" to="" ref="" src="" header_options=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --issue)
@@ -202,13 +208,13 @@ cmd_comment() {
         shift 2 ;;
       --kind)
         [ "$#" -ge 2 ] || usage
-        kind=$2; shift 2 ;;
+        kind=$2; header_options=1; shift 2 ;;
       --to)
         [ "$#" -ge 2 ] || usage
-        to=$2; shift 2 ;;
+        to=$2; header_options=1; shift 2 ;;
       --ref)
         [ "$#" -ge 2 ] || usage
-        ref=$2; shift 2 ;;
+        ref=$2; header_options=1; shift 2 ;;
       --file)
         [ "$#" -ge 2 ] || usage
         [ -z "$src" ] || usage
@@ -222,6 +228,9 @@ cmd_comment() {
   done
   [ -n "$src" ] || usage
   setup_post
+  if [ "$header_options" = 1 ]; then
+    require_topics
+  fi
   target_issue=${target_issue:-$BOARD_ISSUE}
   if [ "$target_issue" != "$BOARD_ISSUE" ] || [ -n "$to$ref" ]; then
     kind=${kind:-update}

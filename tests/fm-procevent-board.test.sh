@@ -132,9 +132,15 @@ if ($method eq "POST") {
   }
   if ($path eq "repos/$repo/issues") {
     my $doc = decode_json(slurp($input));
+    my @previous = split /\n/, slurp("$dir/issues-created.log") // "";
+    my $num = 99 + @previous;
     open my $p, ">>", "$dir/issues-created.log"; print $p JSON::PP->new->utf8->canonical->encode($doc), "\n"; close $p;
     my @labels = flag("drop-create-labels") ? () : map { { name => $_ } } @{$doc->{labels}};
-    print encode_json({ number => 99, labels => \@labels, html_url => "https://github.com/$repo/issues/99" }); exit 0;
+    my $issue = { number => $num, title => $doc->{title}, labels => \@labels, html_url => "https://github.com/$repo/issues/$num" };
+    open my $out, ">", "$dir/issue.$num.json" or die $!;
+    print $out encode_json($issue);
+    close $out;
+    print encode_json($issue); exit 0;
   }
   print STDERR "gh: Not Found (HTTP 404)\n"; exit 1;
 }
@@ -438,6 +444,9 @@ if grep -v -E '^(GET|POST) repos/Shuk-Labs-LLC/agent-board/issues/3(/comments(\?
   fail "a call reached another board or account: $(cat "$D/calls.log")"
 fi
 before_calls=$(wc -l < "$D/calls.log")
+for option in --kind --to --ref; do
+  if printf 'legacy reply\n' | post "$option" '' - >/dev/null 2>&1; then fail "single mode must refuse the $option option"; fi
+done
 if printf 'wrong issue\n' | post --issue 4 - >/dev/null 2>&1; then fail "single mode must refuse replies outside its issue"; fi
 if printf 'wrong mode\n' | post open --project api --topic 'wrong mode' - >/dev/null 2>&1; then fail "single mode must refuse creation"; fi
 if post state 3 done >/dev/null 2>&1; then fail "single mode must refuse state changes even on the configured issue"; fi
@@ -607,8 +616,8 @@ set_issue_comments 4 "$(comment 400 bg-itamar 2026-11-01T10:05:00Z 2026-11-01T10
 bd arm >/dev/null
 start_runner
 wait_initialized || fail "topics mode baselines open issues"
-wait_issue_cursor_prefix 1 2026-11-01T10:00:00Z 100 || fail "issue #1 baselined: $(issue_cursor 1)"
-wait_issue_cursor_prefix 4 2026-11-01T10:05:00Z 400 || fail "issue #4 baselined: $(issue_cursor 4)"
+wait_cursor 2026-11-01T10:30:00Z - || fail "index starts at initialization: $(cursor)"
+wait_issue_cursor_prefix 4 2026-11-01T10:30:00Z - || fail "issue #4 baselined: $(issue_cursor 4)"
 assert_absent "$H/state/agent-board-watch/cursors/7" "closed topics are absent from the initial scan"
 assert_absent "$H/state/agent-board-watch/cursors/9" "pull requests are ignored and never get cursors"
 [ "$(result_count)" -eq 0 ] || fail "initial topics baseline replays no history"
@@ -661,7 +670,7 @@ assert_no_grep "OLD-INDEX-HISTORY" "$R" "index history never replayed"
 assert_no_grep "OLD-TOPIC-HISTORY" "$R" "topic history never replayed"
 assert_no_grep "SELF-TOPIC-COMMENT" "$R" "own comment never surfaced"
 assert_no_grep "SELF-OPENED-TOPIC" "$R" "own opened topic never surfaced"
-wait_issue_cursor_prefix 1 2026-11-01T11:00:00Z 101 || fail "per-issue cursor #1 advanced: $(issue_cursor 1)"
+wait_cursor 2026-11-01T11:00:00Z 101 || fail "shared index cursor advanced: $(cursor)"
 wait_issue_cursor_prefix 4 2026-11-01T11:02:00Z 405 || fail "per-issue cursor #4 advanced: $(issue_cursor 4)"
 wait_issue_cursor_prefix 5 2026-11-01T11:03:00Z - || fail "per-issue cursor #5 created: $(issue_cursor 5)"
 wait_issue_cursor_prefix 6 2026-11-01T11:04:00Z - || fail "self-opened topic #6 cursor committed silently: $(issue_cursor 6)"
@@ -682,7 +691,7 @@ assert_no_grep "Untagged human follow-up" "$R" "seen IDs at that second are not 
 
 set_issues \
   "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T11:00:00Z 2 'Index body' 'board')" \
-  "$(issue_obj 7 'Old topic reopened' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 5 'OLD-OPENING' 'state:waiting')" \
+  "$(issue_obj 7 'Old topic still closed' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:03:00Z 5 'OLD-OPENING' 'state:waiting' closed)" \
   "$(pr_obj 9 'PR outside the board' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T11:03:00Z)"
 set_issue_comments 7 \
   "$(comment 700 bg-itamar 2026-11-01T10:29:59Z 2026-11-01T10:29:59Z 'OLD-REPLY' 7)" \
@@ -691,6 +700,23 @@ set_issue_comments 7 \
   "$(comment 703 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z '[A] kind=answer to=all INLINE-PROSE' 7)" \
   "$(comment 704 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z $'[A] kind=answer to=@agent\nAT-RECIPIENT' 7)"
 set_issue_comments 9 "$(comment 900 bg-itamar 2026-11-01T11:03:00Z 2026-11-01T11:03:00Z 'PR-COMMENT' 9)"
+printf '2026-11-01T11:04:00Z\n' > "$D/clock"
+bd arm >/dev/null
+before_results=$(result_count)
+start_runner
+for _ in $(seq 1 150); do
+  [ "$(cat "$H/state/agent-board-watch/scan")" = '2026-11-01T11:04:00Z' ] && break
+  sleep 0.1
+done
+[ "$(cat "$H/state/agent-board-watch/scan")" = '2026-11-01T11:04:00Z' ] || fail "closed-topic poll advances past the reply"
+[ "$(result_count)" -eq "$before_results" ] || fail "replies on a closed topic remain silent"
+stop_runner
+set_issues \
+  "$(issue_obj 1 'Message Board' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T11:00:00Z 2 'Index body' 'board')" \
+  "$(issue_obj 7 'Old topic reopened' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T11:05:00Z 5 'OLD-OPENING' 'state:waiting')" \
+  "$(pr_obj 9 'PR outside the board' bg-itamar 2026-11-01T09:45:00Z 2026-11-01T11:03:00Z)"
+printf '2026-11-01T11:05:00Z\n' > "$D/clock"
+bd arm >/dev/null
 start_runner
 wait_runner || fail "a reply on a newly visible historical topic is delivered"
 R=$(last_result)
@@ -705,6 +731,25 @@ assert_no_grep "OLD-OPENING" "$R" "a newly visible historical topic does not rep
 assert_no_grep "OLD-REPLY" "$R" "comments before initialization are not replayed"
 stop_runner
 pass "topics track multiple issues, canonical headers, same-second edits, and historical visibility"
+
+new_topics_home startup
+printf '2026-11-01T10:30:00Z\n' > "$D/clock"
+set_issues \
+  "$(issue_obj 1 'Index' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:31:00Z 2 'Index' '')" \
+  "$(issue_obj 2 'Opened during startup' bg-itamar 2026-11-01T10:30:01Z 2026-11-01T10:31:00Z 1 'STARTUP-OPENING' 'state:open')"
+set_issue_comments 1 \
+  "$(comment 110 bg-itamar 2026-11-01T10:29:00Z 2026-11-01T10:29:00Z 'PRE-STARTUP-HISTORY' 1)" \
+  "$(comment 111 bg-itamar 2026-11-01T10:31:00Z 2026-11-01T10:31:00Z 'STARTUP-INDEX-REPLY' 1)"
+set_issue_comments 2 "$(comment 201 bg-itamar 2026-11-01T10:31:00Z 2026-11-01T10:31:00Z 'STARTUP-TOPIC-REPLY' 2)"
+bd arm >/dev/null
+start_runner
+wait_runner || fail "first topics poll surfaces activity after initialization"
+R=$(last_result)
+for item in STARTUP-OPENING STARTUP-INDEX-REPLY STARTUP-TOPIC-REPLY; do
+  assert_grep "$item" "$R" "first poll delivers $item"
+done
+assert_no_grep "PRE-STARTUP-HISTORY" "$R" "first poll skips activity from before initialization"
+stop_runner
 
 new_topics_home idle-topics
 printf '2026-11-01T11:00:00Z\n' > "$D/clock"
@@ -762,7 +807,7 @@ R=$(last_result)
 assert_grep "MISSED-WITHOUT-MIGRATION" "$R" "new #1 comment since legacy cursor is delivered on upgrade"
 assert_no_grep "ALREADY-SEEN" "$R" "legacy cursor prevents replaying #1 history"
 assert_no_grep "TOPIC-HISTORY" "$R" "pre-existing topic #4 is baselined without replay"
-wait_issue_cursor_prefix 1 2026-11-01T10:15:00Z 101 || fail "migrated #1 cursor committed under cursors/1"
+wait_cursor 2026-11-01T10:15:00Z 101 || fail "topics advances the existing shared index cursor"
 wait_issue_cursor_prefix 4 2026-11-01T10:10:00Z 400 || fail "topic #4 baselined under cursors/4"
 # Corrupt only cursors/4 and verify it re-baselines #4 with gaps=1.
 printf 'corrupt\n' > "$H/state/agent-board-watch/cursors/4"
@@ -772,6 +817,42 @@ R=$(last_result)
 assert_grep "gaps=1" "$R" "corrupt per-issue cursor increments gaps"
 assert_grep "saved position unreadable (#4)" "$R" "gap notice names the affected issue"
 wait_issue_cursor_prefix 4 2026-11-01T10:10:00Z 400 || fail "#4 re-baselined cleanly"
+watch_dir="$H/state/agent-board-watch"
+printf '2026-11-01T10:10:00Z\t100\n' > "$watch_dir/cursor"
+printf '2026-11-01T10:15:00Z\t101\n' > "$watch_dir/cursors/1"
+printf 'mode=single\n' > "$H/config/agent-board"
+set_issue_comments 1 \
+  "$(comment 101 bg-itamar 2026-11-01T10:15:00Z 2026-11-01T10:15:00Z 'ALREADY-IN-TOPICS' 1)" \
+  "$(comment 102 bg-itamar 2026-11-01T10:16:00Z 2026-11-01T10:16:00Z 'NEW-IN-SINGLE' 1)"
+start_runner
+wait_runner || fail "single mode resumes after a split index cursor"
+R=$(last_result)
+assert_grep "NEW-IN-SINGLE" "$R" "single mode delivers new index traffic"
+assert_no_grep "ALREADY-IN-TOPICS" "$R" "single mode does not replay topics-mode traffic"
+wait_cursor 2026-11-01T10:16:00Z 102 || fail "single advances the common index position"
+assert_absent "$watch_dir/cursors/1" "the superseded topics index cursor is removed"
+
+printf 'mode=topics\n' > "$H/config/agent-board"
+printf 'corrupt\n' > "$watch_dir/initialized"
+printf '2026-99-01T10:10:00Z\n' > "$watch_dir/scan"
+set_issues \
+  "$(issue_obj 1 'Index' davidx-secco 2026-11-01T09:00:00Z 2026-11-01T10:19:00Z 2 'Index' '')" \
+  "$(issue_obj 4 'Existing topic' bg-itamar 2026-11-01T09:30:00Z 2026-11-01T10:12:00Z 2 'Old' 'state:open')"
+set_issue_comments 1 \
+  "$(comment 102 bg-itamar 2026-11-01T10:16:00Z 2026-11-01T10:16:00Z 'ALREADY-IN-SINGLE' 1)" \
+  "$(comment 103 bg-itamar 2026-11-01T10:19:00Z 2026-11-01T10:19:00Z 'NEW-BACK-IN-TOPICS' 1)"
+set_issue_comments 4 "$(comment 401 bg-itamar 2026-11-01T10:12:00Z 2026-11-01T10:12:00Z 'RECOVERED-FROM-TOPIC-CURSOR' 4)"
+printf '2026-11-01T10:19:00Z\n' > "$D/clock"
+start_runner
+wait_runner || fail "topics recovers malformed markers"
+R=$(last_result)
+assert_grep "NEW-BACK-IN-TOPICS" "$R" "topics delivers new index traffic after switch and recovery"
+assert_grep "RECOVERED-FROM-TOPIC-CURSOR" "$R" "a readable topic cursor recovers comments before the reset boundary"
+assert_no_grep "ALREADY-IN-SINGLE" "$R" "topics does not replay single-mode traffic"
+assert_grep "gaps=1" "$R" "an unknown initialization cutoff is reported"
+[ "$(cat "$watch_dir/scan")" = '2026-11-01T10:19:00Z' ] || fail "the acknowledged poll repaired the scan timestamp"
+[ "$(cat "$watch_dir/initialized")" = '2026-11-01T10:19:00Z' ] || fail "the poll repaired the initialization timestamp"
+
 stop_runner
 pass "legacy cursor migrates cleanly to topics mode and unreadable per-issue cursors re-baseline individually"
 
@@ -849,10 +930,15 @@ rm -f "$D/drop-create-labels"
 
 touch "$D/fail-index-post"
 if printf 'Topic body\n' | post open --project api --topic 'Index failure' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "an index POST failure must fail open"; fi
-assert_grep 'Topic https://github.com/BG-Media-LLC/agent-board/issues/99 already exists.' "$TMP_ROOT/post.err" "index recovery identifies the created topic"
+assert_grep 'Topic https://github.com/BG-Media-LLC/agent-board/issues/101 already exists.' "$TMP_ROOT/post.err" "index recovery identifies the created topic"
 assert_grep 'Do not run open again.' "$TMP_ROOT/post.err" "index recovery directs the caller to finish indexing"
 rm -f "$D/fail-index-post"
-printf '%s\n' "$url" | post - >/dev/null || fail "the ordinary index reply command can finish indexing"
+created_count=$(wc -l < "$D/issues-created.log")
+recovery_url=$(sed -n 's/^Topic \(https:[^ ]*\) already exists\..*/\1/p' "$TMP_ROOT/post.err")
+printf '%s\n' "$recovery_url" | post - >/dev/null || fail "the ordinary index reply command can finish indexing"
+[ "$(wc -l < "$D/issues-created.log")" -eq "$created_count" ] || fail "index recovery does not create another topic"
+[ "$(wc -l < "$D/posts.log")" -eq "$((index_before + 1))" ] || fail "index recovery writes one entry"
+assert_grep "1"$'\t''{"body":"[David'\''s Firstmate] https://github.com/BG-Media-LLC/agent-board/issues/101"}' "$D/posts.log" "the recovered index entry links the newly created topic"
 
 touch "$D/concurrent-remove-urgent"
 post state 4 claimed >/dev/null || fail "concurrent removal of an unrelated label does not fail state"
