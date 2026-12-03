@@ -1,0 +1,25 @@
+1..7
+ok - fm-standing: entries carry captain quote, source digests, and wired status
+ok - fm-brief: ship and scout briefs embed the project's standing file whole, outside the captain's intent
+ok - fm-standing: large ledgers render whole and fenced examples stay inert
+ok - fm-standing: a source that changed, vanished, or has no digest needs rechecking
+ok - fm-standing: partial directory enumeration cannot certify a kit
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  4 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-send: doorbell not typed because the agent in sess:fm-live-ship has exited; the steer is durably recorded at /tmp/fm-standing.cuwFdg/resend/state/live-ship.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in sess:fm-live-ship has exited; the steer is durably recorded at /tmp/fm-standing.cuwFdg/resend/state/live-ship.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in sess:fm-live-ship has exited; the steer is durably recorded at /tmp/fm-standing.cuwFdg/resend/state/live-ship.inbox/003.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+ok - fm-standing: resend scopes its recipients and delivers withdrawal
+ok - parallel approvals, rules, and wiring preserve every successful ledger update
+FM_TEST_COMPLETE
+
+real	0m14.911s
+user	0m4.628s
+sys	0m13.250s

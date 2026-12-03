@@ -1,0 +1,59 @@
+$ fm-standing.sh resend bake-critter   # no change since launch
+current lab-scout
+rc=0
+$ fm-standing.sh rule bake-critter --name "Use the approved map kit" --quote "build the islands from the map kit only"
+recorded: Use the approved map kit in /tmp/fm-lab.KfNyxe/data/projects/bake-critter/standing.md
+rc=0
+$ fm-standing.sh resend bake-critter   # after change
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.KfNyxe
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-send: doorbell not typed because the agent in primary:fm-lab-scout has exited; the steer is durably recorded at /tmp/fm-lab.KfNyxe/state/lab-scout.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+sent lab-scout
+rc=0
+--- receipt now:
+506cc6ab156ac4b4b887ae134dcc903a6999869ef62c40c1056fb137ba61f9d8
+
+--- inbox records:
+001.msg
+handled
+--- state/lab-scout.inbox/001.msg (steer delivered to live task)
+schema=fm-task-inbox.v1
+at=2026-12-03T05:46:51Z
+--
+Firstmate re-sent the project standing knowledge for bake-critter. It replaces the project standing section of your brief. Follow this copy from now on.
+
+# Project standing knowledge
+<!-- fm-standing digest=sha256:506cc6ab156ac4b4b887ae134dcc903a6999869ef62c40c1056fb137ba61f9d8 project=62616b652d63726974746572 -->
+These are the captain's standing directions for bake-critter, recorded in firstmate's home from the captain's own words and delivered whole to every worker on this project.
+This section replaces any earlier copy of the project standing knowledge.
+Follow these directions unless the captain gives a newer explicit instruction that overrides them within its scope.
+Read each entry's cited source files directly, resolving relative paths against your Firstmate home. If your task cannot read a source, report the access problem to Firstmate. For sources marked **needs rechecking**, report what changed before relying on the source.
+Never edit the standing file yourself; report anything wrong or missing in it to firstmate.
+Before your first `done:` line, record one `Sources used:` line naming the standing entries (by title) and the source files you relied on, or `Sources used: none`. End your scout report with it, or for a ship write it to `sources-used.md` beside this task's `brief.md` in your Firstmate home.
+Needs rechecking now: Map kit.
+
+<!-- fm-standing:begin -->
+## Approved designs and assets
+
+### Map kit
+- captain: "yes, that map kit is the one"
+- source: data/plan/map-plan.md @sha256:13b6b7ece6fd1876dfefd040408146820c884e44656026c435b7c9b589637df9
+- source: assets/mapkit @sha256:7ba863953f957bd7abbb2f84bfb24dd6adfec69ace08400ea978c9662cad749a - **needs rechecking**: this source changed after it was recorded
+- wired: in game
+
+## Standing rules
+
+### No built-in terrain
+- captain: "never use Smooth Terrain"
+
+
+### Use the approved map kit
+- captain: "build the islands from the map kit only"
+
+<!-- fm-standing:end -->
