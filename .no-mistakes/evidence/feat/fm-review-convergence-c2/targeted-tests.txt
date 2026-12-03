@@ -1,0 +1,4 @@
+ok - fm-brief.sh: no-mistakes briefs cap review rounds without touching ask-user escalation
+ok - forge=gerrit: yolo is refused with its reason, never silently dropped
+ok - forge=gerrit: no-mistakes runs with its forge steps skipped, recovers its fixes, then publishes one change
+ok - forge=gerrit: direct-PR publishes one squashed change and a stack is refused with its reason

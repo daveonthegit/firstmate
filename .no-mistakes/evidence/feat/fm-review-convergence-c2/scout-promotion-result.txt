@@ -1,0 +1,2 @@
+no-mistakes: convergence lines in ship-instructions=1 brief=1 meta-kind=kind=ship
+direct-PR: convergence lines in ship-instructions=0 brief=0 meta-kind=kind=ship

@@ -1,0 +1,8 @@
+data/t-nm-gerrit/brief.md:129:- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
+data/t-nm-gerrit/brief.md:134:- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+data/t-nm-forgejo/brief.md:127:- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
+data/t-nm-forgejo/brief.md:132:- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+data/t-nm-manual/brief.md:128:- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
+data/t-nm-manual/brief.md:133:- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
+data/t-nm-auto/brief.md:127:- ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
+data/t-nm-auto/brief.md:132:- Review convergence: count each accepted `no-mistakes axi respond --action fix` for the Review step as one fix round, using the recorded Review decisions and excluding refused responses.
