@@ -24,6 +24,7 @@ The 2026-11-13 `tests/fm-pi-bash-timeout.test.sh` serial hint is a provisional l
 Replace it with an Ubuntu timing-artifact maximum at the next CI refresh; this is not whole-shard CI timing evidence.
 
 The fork-only suites that upstream's measured runs never covered carry their earlier provisional hints in the same file, mostly from local macOS samples, until a fork CI refresh replaces them with Ubuntu timing-artifact maxima.
+The `tests/fm-standing.test.sh` hint is the duration measured for that script in its branch's Ubuntu CI run 47029093134, pending the next table refresh.
 
 ## Parallel lanes
 
