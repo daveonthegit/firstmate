@@ -672,47 +672,8 @@ CAPTAIN_MIGRATION_SCAN_LOADED=0
 CAPTAIN_MIGRATION_SCAN_JSON=
 NL_SEP=$'\n'
 
-captain_toml_section_entries() {
-  [ -f "$1" ] || return 0
-  LC_ALL=C awk -v section="[$2]" -v keys="^($3)[[:space:]]*=" '
-    function trim(v) { sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); return v }
-    function archive_uncomment(v, i, c, quote, escaped) {
-      quote = ""; escaped = 0
-      for (i = 1; i <= length(v); i++) {
-        c = substr(v, i, 1)
-        if (escaped) { escaped = 0; continue }
-        if (quote == "\"" && c == "\\") { escaped = 1; continue }
-        if (quote != "") {
-          if (c == quote) quote = ""
-        } else if (c == "\"" || c == "'\''") {
-          quote = c
-        } else if (c == "#") {
-          return substr(v, 1, i - 1)
-        }
-      }
-      return v
-    }
-    BEGIN { insection = 0 }
-    {
-      line = $0
-      if (section == "[markdown]") line = archive_uncomment(line)
-      else sub(/[[:space:]]*#.*/, "", line)
-      line = trim(line)
-      if (line ~ /^\[[^]]+\]$/) { insection = (line == section); next }
-      if (!insection) next
-      if (line ~ keys) {
-        key = line
-        sub(/[[:space:]]*=.*/, "", key)
-        sub(/^[^=]*=[[:space:]]*/, "", line)
-        gsub(/^"|"$/, "", line); gsub(/^'\''|'\''$/, "", line)
-        printf "%s %s\n", key, line
-      }
-    }
-  ' "$1"
-}
-
 captain_beads_toml_entries() {
-  captain_toml_section_entries "$1" beads 'prefix|path|binary'
+  fm_tasks_axi_toml_section_entries "$1" beads 'prefix|path|binary'
 }
 
 captain_beads_setting() {
@@ -1014,20 +975,6 @@ refuse_self_inventory() {
 # archived row is closed, so it can satisfy the gate solely through a recorded
 # resolution, and every mutating path keeps seeing it as absent.
 
-# The [markdown] archive key tasks-axi would honour, resolved with tasks-axi's
-# own source precedence: the backlog root's .tasks.toml first, then the
-# user-level $HOME/.tasks-axi/config.toml. Empty when neither sets it; a relative
-# value resolves against the backlog root wherever it was configured, the way
-# tasks-axi resolves it.
-captain_markdown_archive_setting() {  # <backlog-root>
-  local root=$1 archive
-  archive=$(captain_toml_section_entries "$root/.tasks.toml" markdown archive | sed -n 's/^archive //p' | head -1)
-  if [ -z "$archive" ] && [ -n "${HOME:-}" ]; then
-    archive=$(captain_toml_section_entries "$HOME/.tasks-axi/config.toml" markdown archive | sed -n 's/^archive //p' | head -1)
-  fi
-  printf '%s\n' "$archive"
-}
-
 # The archive tasks-axi writes: the [markdown] archive key resolved against the
 # backlog root, else done-archive.md beside the addressed backlog file. Returns
 # 1 when the configured backend keeps no markdown archive.
@@ -1037,7 +984,7 @@ captain_markdown_archive_path() {
   root=$(fm_backlog_root "$data") || return 1
   backend=$(fm_tasks_axi_backend "$root" 2>/dev/null) || return 1
   [ "$backend" = markdown ] || return 1
-  archive=$(captain_markdown_archive_setting "$root")
+  archive=$(fm_tasks_axi_markdown_archive_setting "$root") || return 1
   case "$archive" in
     '')
       file=$(fm_backlog_file "$data") || return 1

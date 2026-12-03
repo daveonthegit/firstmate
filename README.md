@@ -150,6 +150,11 @@ Pi's `/supervision-model` command pins a cheaper model and a shallower reasoning
 
 Setup guides for tmux (the default) and every other supported backend (herdr, zellij, Orca, cmux, Paseo, Rex, T3 Code, tern, hc) are linked in [Documentation](#documentation) below.
 
+### Search past fleet work
+
+Run `bin/fm-recall.sh query <words>...` to find ranked snippets from past fleet work in the selected home without using a model.
+See [the command reference](bin/fm-recall.sh) for prerequisites, searchable sources, and result locations.
+
 ## How It Works
 
 ```

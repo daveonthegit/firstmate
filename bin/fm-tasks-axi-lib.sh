@@ -238,6 +238,70 @@ fm_tasks_axi_backend() {  # <tasks-axi-working-directory>
   fm_tasks_axi_backend_resolve "$1"
 }
 
+fm_tasks_axi_toml_section_entries() {
+  [ -f "$1" ] || return 0
+  LC_ALL=C awk -v section="[$2]" -v keys="^($3)[[:space:]]*=" '
+    function trim(v) { sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v); return v }
+    function archive_uncomment(v, i, c, quote, escaped) {
+      quote = ""; escaped = 0
+      for (i = 1; i <= length(v); i++) {
+        c = substr(v, i, 1)
+        if (escaped) { escaped = 0; continue }
+        if (quote == "\"" && c == "\\") { escaped = 1; continue }
+        if (quote != "") {
+          if (c == quote) quote = ""
+        } else if (c == "\"" || c == "'\''") {
+          quote = c
+        } else if (c == "#") {
+          return substr(v, 1, i - 1)
+        }
+      }
+      return v
+    }
+    BEGIN { insection = 0 }
+    {
+      line = $0
+      if (section == "[markdown]") line = archive_uncomment(line)
+      else sub(/[[:space:]]*#.*/, "", line)
+      line = trim(line)
+      if (line ~ /^\[[^]]+\]$/) { insection = (line == section); next }
+      if (!insection) next
+      if (line ~ keys) {
+        key = line
+        sub(/[[:space:]]*=.*/, "", key)
+        sub(/^[^=]*=[[:space:]]*/, "", line)
+        gsub(/^"|"$/, "", line); gsub(/^'\''|'\''$/, "", line)
+        printf "%s %s\n", key, line
+      }
+    }
+  ' "$1"
+}
+
+# The [markdown] archive key tasks-axi would honour, resolved with tasks-axi's
+# own source precedence: the backlog root's .tasks.toml first, then the
+# user-level $HOME/.tasks-axi/config.toml. Empty when neither sets it; a relative
+# value resolves against the backlog root wherever it was configured, the way
+# tasks-axi resolves it.
+fm_tasks_axi_markdown_archive_setting() {  # <backlog-root>
+  local root=$1 archive path entries settings
+  local -a paths
+  paths=("$root/.tasks.toml")
+  [ -z "${HOME:-}" ] || paths+=("$HOME/.tasks-axi/config.toml")
+  for path in "${paths[@]}"; do
+    if { [ -e "$path" ] || [ -L "$path" ]; } && { [ ! -f "$path" ] || [ ! -r "$path" ]; }; then
+      printf 'tasks-axi archive configuration cannot be read at %s\n' "$path" >&2
+      return 2
+    fi
+    entries=$(fm_tasks_axi_toml_section_entries "$path" markdown archive) || return 2
+    settings=${entries%%$'\n'*}
+    archive=${settings#archive }
+    if [ -n "$archive" ]; then
+      printf '%s\n' "$archive"
+      return 0
+    fi
+  done
+}
+
 fm_backlog_backend_value() {
   local config_dir=$1 backend_file value
   backend_file="$config_dir/backlog-backend"
