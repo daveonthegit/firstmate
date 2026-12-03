@@ -3,7 +3,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/fm-brief-heading-lib.sh"
 
 FM_STANDING_HEADING='# Project standing knowledge'
+# shellcheck disable=SC2034 # Consumed by bin/fm-standing.sh, which sources this library.
 FM_STANDING_LOCAL_SOURCES="Read each entry's cited source files directly, resolving relative paths against your Firstmate home. If your task cannot read a source, report the access problem to Firstmate. For sources marked **needs rechecking**, report what changed before relying on the source."
+# shellcheck disable=SC2034 # Consumed by bin/fm-standing.sh, which sources this library.
 FM_STANDING_PLACED_SOURCES="The cited paths belong to the initiating Firstmate home. Use this complete, authoritative set of directions on the worker host. The initiating Firstmate home checks source digests and resolves any **needs rechecking** flags. Ask Firstmate about flagged sources before relying on them."
 
 fm_standing_project_valid() {

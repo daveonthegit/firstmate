@@ -16,6 +16,7 @@
 # contract supersede a scout's earlier contract while ignoring fenced examples.
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
+# shellcheck disable=SC2016 # Awk owns every $ in this literal program.
 FM_BRIEF_AWK_SCAN='
     function scan_brief_line(   spaces, marker, marker_len, rest) {
       line = $0

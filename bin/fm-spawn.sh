@@ -8807,6 +8807,7 @@ case "$LAUNCH" in
     { [ -n "${STANDING_DIGEST:-}" ] || [ "$(wc -c < "$BRIEF")" -ge 65536 ]; }; then
     brief_prompt=__BRIEFDOORBELL__
   else
+    # shellcheck disable=SC2016 # Expansion is deliberately deferred to the launch shell.
     brief_prompt='"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
   fi
   LAUNCH=${LAUNCH//__BRIEFPROMPT__/$brief_prompt}

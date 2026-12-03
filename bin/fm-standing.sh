@@ -181,9 +181,9 @@ cmd_render() (
     shift
   done
   case "$kind" in
-    ship) declaration='Write it to `sources-used.md` beside this task’s `brief.md` in your Firstmate home.' ;;
+    ship) declaration="Write it to \`sources-used.md\` beside this task's \`brief.md\` in your Firstmate home." ;;
     scout) declaration='End your scout report with it.' ;;
-    '') declaration='End your scout report with it, or for a ship write it to `sources-used.md` beside this task’s `brief.md` in your Firstmate home.' ;;
+    '') declaration="End your scout report with it, or for a ship write it to \`sources-used.md\` beside this task's \`brief.md\` in your Firstmate home." ;;
     *) die "unknown worker kind '$kind'" ;;
   esac
   fm_standing_project_valid "$project" || return 0

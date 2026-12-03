@@ -82,7 +82,7 @@ test_briefs_embed_the_file_whole() {
     intent=$(fm_brief_task_heading_body "$brief" "## Captain's intent")
     assert_not_contains "$intent" 'fm-standing' "$kind standing section leaked into the captain's intent"
   done
-  assert_grep 'beside this task’s' "$home/data/embed-ship/brief.md" "ship brief did not locate its sources-used file in the receiving home"
+  assert_grep "beside this task's" "$home/data/embed-ship/brief.md" "ship brief did not locate its sources-used file in the receiving home"
   assert_grep 'End your scout report with it.' "$home/data/embed-scout/brief.md" "scout brief did not use the scout report"
   assert_grep 'newer explicit instruction' "$home/data/embed-ship/brief.md" "brief did not restrict overrides to explicit captain instructions"
 
