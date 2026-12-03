@@ -8,7 +8,7 @@
 #   fm-procevent-remote-worker.sh handle <worker-host-id> <sequence> <result-file>
 #   fm-procevent-remote-worker.sh autohandle <source-id> <sequence> <result-file>
 #   fm-procevent-remote-worker.sh members <worker-host-id>
-#   fm-procevent-remote-worker.sh fetch <worker-host-id> <task-id> <report|journal|handoff-notes>
+#   fm-procevent-remote-worker.sh fetch <worker-host-id> <task-id> <report|journal|sources-used|handoff-notes>
 #   fm-procevent-remote-worker.sh retire-task <worker-host-id> <task-id>
 #   fm-procevent-remote-worker.sh retire <worker-host-id>
 #   fm-procevent-remote-worker.sh classify <result-file>
@@ -37,12 +37,12 @@
 #   - content-bearing lines are mirrored once per normalized source line, with
 #     transport normalization of control bytes and no blank separators, the
 #     same contract bin/fm-procevent-remote-reply.sh applies to second mates
-#   - before a `done` line is mirrored, the task's journal - and a scout's
-#     report - are fetched through bin/fm-remote-worker-control.sh `file` into
-#     this home's data/<id>/, so a done line never arrives ahead of its report.
-#     A refused scout report fails open with one unkeyed note; a missing
-#     journal is silent; an unconfirmed transport (exit 255) leaves the whole
-#     capture unhandled for the runner's retry
+#   - before mirroring a `done` line, fetch the task's journal and its scout
+#     report or ship's sources-used declaration into data/<id>/ through
+#     bin/fm-remote-worker-control.sh `file`. A refusal to fetch the scout
+#     report adds one unkeyed note. Refusals for the journal and sources-used
+#     declaration are silent. An unconfirmed transport (exit 255) or a local
+#     storage error leaves the capture unhandled for the runner's retry.
 #   - a continuity break appends one keyed blocked line for that task and
 #     parks only that task (state/remote-workers/<id>/<task>.broken), so the
 #     host's other tasks keep flowing; after inspection, remove both the
@@ -245,7 +245,7 @@ append_once() { # <status-file> <line>: 0 appended, 1 present, 2 failed
 # Fetch one of a task's documents from the host into this home's data/<task>/.
 # 0 stored, 1 refused by the host, 2 local storage failed, 255 transport unknown.
 FETCH_REASON=''
-fetch_doc() { # <host> <task> <report|journal|handoff-notes>
+fetch_doc() { # <host> <task> <report|journal|sources-used|handoff-notes>
   local host=$1 task=$2 which=$3 dir tmp err rc=0
   FETCH_REASON=''
   dir="$DATA/$task"
@@ -343,6 +343,11 @@ ingest_record() { # <host> <task> <record>
         printf 'note: the scout report for %s did not transfer from worker host %s - %s\n' \
           "$task" "$host" "$FETCH_REASON" >> "$additions" || die "cannot stage the report note for $task"
       fi
+    else
+      rc=0
+      fetch_doc "$host" "$task" sources-used || rc=$?
+      [ "$rc" -ne "$SSH_UNAVAILABLE" ] || die "transport to $host was unavailable while fetching sources used for $task"
+      [ "$rc" -ne 2 ] || die "could not store sources used for $task"
     fi
   fi
   cat "$additions" >> "$status_file" || die "cannot append mirrored lines for $task"
@@ -449,9 +454,9 @@ cmd_autohandle() { # <source-id> <seq> <result>
   with_lifecycle_lock "$host" cmd_handle_locked "$host" "$2" "$3"
 }
 
-cmd_fetch_locked() { # <host> <task> <report|journal|handoff-notes>
+cmd_fetch_locked() { # <host> <task> <report|journal|sources-used|handoff-notes>
   local rc=0
-  case "$3" in report|journal|handoff-notes) ;; *) die "a worker document must be report, journal, or handoff-notes, not: $3" ;; esac
+  case "$3" in report|journal|sources-used|handoff-notes) ;; *) die "a worker document must be report, journal, sources-used, or handoff-notes, not: $3" ;; esac
   fetch_doc "$1" "$2" "$3" || rc=$?
   [ "$rc" -ne 1 ] || printf 'not fetched: %s %s from %s - %s\n' "$2" "$3" "$1" "$FETCH_REASON" >&2
   return "$rc"

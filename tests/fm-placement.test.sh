@@ -792,7 +792,26 @@ test_pending_recovery_rechecks_admission() {
   pass "unnamed pending recovery defers when its host filled before launch"
 }
 
-fm_test_run test_remote_dispatch_binding_and_override test_adaptive_machines_rank_by_measured_budget test_share_of_own_cap_wins test_ties_break_on_open_lanes_then_this_machine \
+test_registered_project_name_routes_to_its_host() {
+  local project='# Bake a Critter' out rc=0
+  make_case registered-name
+  fm_git_init_commit "$PARENT/projects/$project"
+  fm_git_init_commit "$HOST_A/projects/$project"
+  set_cap "$PARENT" 1
+  busy "$PARENT" 1
+  set_cap "$HOST_A" 2
+
+  out=$(primary "$PLACEMENT" '../sample' 2>&1) || rc=$?
+  expect_code 2 "$rc" "placement must refuse traversal outside projects"
+  assert_absent "$CASE/ssh.log" "the invalid project name reached the hosts"
+
+  out=$(primary "$PLACEMENT" "$project" 2>&1) || fail "placement rejected a registered name: $out"
+  assert_contains "$out" 'order: mbp' "the host holding the exact clone did not appear in the placement order"
+  pass "automatic placement probes and ranks the host for a registered name with spaces and punctuation"
+}
+
+fm_test_run test_registered_project_name_routes_to_its_host \
+  test_remote_dispatch_binding_and_override test_adaptive_machines_rank_by_measured_budget test_share_of_own_cap_wins test_ties_break_on_open_lanes_then_this_machine \
   test_unreachable_and_uncapped_hosts_are_skipped test_this_machine_needs_its_cap \
   test_placed_tasks_count_on_their_host \
   test_spawn_off_by_default test_spawn_places_on_the_emptier_host \

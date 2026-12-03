@@ -278,7 +278,8 @@ Assistant text follows the [shared per-block preservation rule](#shared-preserva
 
 Claude Code removes the U+2063 that starts those envelopes from every submitted prompt.
 Because of that, Firstmate delivers its away-mode escalations to a Claude Code primary as the record-backed doorbell `bin/fm-operational-input.sh` owns.
-The doorbell is a plain line naming a record under the home's `state/operational-inbox` that holds the envelope.
+The doorbell is a plain line naming the record that holds the envelope.
+For launch record placement, see [harness support](configuration.md#verification-and-primary-supervision).
 
 Calm reads that record through the mod's file API and hides the doorbell row only when the record holds a current envelope.
 A doorbell-shaped line naming no such record therefore stays visible.

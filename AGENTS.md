@@ -151,6 +151,7 @@ Route durable knowledge to its most specific owner:
 - When a worker's harness cannot reach a declared tier, firstmate captures on the worker's behalf from its report.
 - Home-domain captain preferences and working style belong in `data/captain.md` after inspect-then-update.
 - Captain preferences shared across secondmate domains belong in the primary home's `data/captain-shared.md` under the `secondmate-provisioning` contract.
+- The captain's approved designs and assets and standing rules for one project belong in that project's home-local standing file, recorded only from the captain's words through `bin/fm-standing.sh`, which every ship and scout brief for the project embeds whole ([`docs/configuration.md`](docs/configuration.md) "Project standing knowledge" owns when to record and re-send it).
 - Fleet-local operational facts no declared tier owns belong in curated, home-local `data/learnings.md`.
 - Task-scoped notes belong with the backlog item, and investigation findings belong in the scout report.
 - When `config/obsidian-vault` is set, the captain's vault archives finished work, dated decisions, and cross-project knowledge by linking these owners rather than replacing them; `firstmate-vault` owns that contract.
@@ -391,6 +392,7 @@ Preserve durable structured identifiers, dependencies, and completion artifact l
 `bin/fm-brief.sh` and its help own scaffold syntax, generated variants, status protocol, delivery-mode definitions of done, and exact safety mechanics.
 Use its scaffold as the contract, then fill `## Captain's intent` (`{TASK}`) with the captain's own ask and any boundary the captain stated, plus the context needed to read it, including the substance of any report, decision, or PR the ask refers to; never widen the ask there into a general goal or an enumerated coverage list, because the reviewer treats that subsection as acceptance criteria.
 Fill `## Firstmate spec` (`{FIRSTMATE_SPEC}`) with only the build instructions that ask requires, naming what stays out of scope when the ask is narrow; a generalization, consistency sweep, or extra hardening the captain did not ask for is follow-up work to note, not scope to add.
+The scaffold already embeds the project's standing knowledge (section 6), so do not restate those entries in either subsection.
 `bin/fm-dod-lib.sh` owns intent authoring without added speaker labels or direct address, its provenance markers, what a no-mistakes worker may pass as `--intent`, and the string's self-sufficiency rule.
 Keep additions task-specific rather than repeating lifecycle instructions, and alter generated sections only when the task genuinely differs from the standard shape.
 

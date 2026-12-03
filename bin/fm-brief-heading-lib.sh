@@ -16,19 +16,9 @@
 # contract supersede a scout's earlier contract while ignoring fenced examples.
 # Fence-close mode emits the closing marker needed before appending a section
 # to a brief with an open fence.
-fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close> [prefix]
-  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
-  if [ "$file" = - ]; then
-    input=/dev/stdin
-  else
-    [ -f "$file" ] || { [ "$mode" != present ]; return; }
-  fi
-  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" '
-    BEGIN {
-      target_level = 0
-      while (substr(heading, target_level + 1, 1) == "#") target_level++
-    }
-    {
+# shellcheck disable=SC2016 # Awk owns every $ in this literal program.
+FM_BRIEF_AWK_SCAN='
+    function scan_brief_line(   spaces, marker, marker_len, rest) {
       line = $0
       scan = line
       spaces = 0
@@ -55,6 +45,50 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
         }
       }
 
+      level = 0
+      while (substr(scan, level + 1, 1) == "#") level++
+      if (substr(scan, level + 1, 1) !~ /^[[:space:]]?$/) level = 0
+    }
+'
+
+fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|fence-close|indexed|without-marked> [prefix-or-marker-pattern]
+  local file=$1 heading=$2 mode=$3 input=$1 prefix=${4:-}
+  if [ "$file" = - ]; then
+    input=/dev/stdin
+  else
+    [ -f "$file" ] || { [ "$mode" != present ]; return; }
+  fi
+  awk -v heading="$heading" -v mode="$mode" -v prefix="$prefix" "$FM_BRIEF_AWK_SCAN"'
+    BEGIN {
+      target_level = 0
+      while (substr(heading, target_level + 1, 1) == "#") target_level++
+    }
+    {
+      scan_brief_line()
+      if (mode == "indexed") {
+        printf "%d\t%s\n", is_fence || was_fenced ? -1 : level, line
+        next
+      }
+      if (mode == "without-marked") {
+        if (!is_fence && !was_fenced && level && level <= target_level) {
+          printf "%s", pending
+          pending = ""
+          grab = 0
+          if (line == heading) { pending = line ORS; next }
+        }
+        if (pending != "") {
+          if (line !~ /[^[:space:]]/) { pending = pending line ORS; next }
+          if (!is_fence && !was_fenced && line ~ prefix) {
+            pending = ""
+            grab = 1
+            next
+          }
+          printf "%s", pending
+          pending = ""
+        }
+        if (!grab) print line
+        next
+      }
       if (mode == "fence-close") next
       if ((!found || mode == "last-first-line") && !was_fenced && line == heading) {
         found = 1
@@ -72,9 +106,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
         next
       }
 
-      level = 0
-      while (substr(scan, level + 1, 1) == "#") level++
-      if (level > 0 && level <= target_level && substr(scan, level + 1, 1) ~ /^[[:space:]]?$/) {
+      if (level && level <= target_level) {
         if (mode != "last-first-line") exit
         grab = 0
         next
@@ -87,6 +119,7 @@ fm_brief_heading_parse() {  # <file|-> <heading> <body|present|last-first-line|f
       } else print line
     }
     END {
+      if (mode == "without-marked") printf "%s", pending
       if (mode == "fence-close" && fenced) {
         for (i = 0; i < fence_len; i++) printf "%s", fence_marker
         printf "\n"

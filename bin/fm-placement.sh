@@ -69,13 +69,20 @@ case "$PROBE_TIMEOUT" in ''|*[!0-9]*|0) PROBE_TIMEOUT=30 ;; esac
 
 # shellcheck source=bin/fm-worker-host-lib.sh
 . "$SCRIPT_DIR/fm-worker-host-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 usage() { echo "usage: fm-placement.sh <project> [--local-dir <dir>]" >&2; exit 2; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+  -h|--help)
+    if [ "$#" -eq 1 ]; then
+      sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'
+      exit 0
+    fi
+    ;;
 esac
 [ "$#" -ge 1 ] || usage
 PROJECT=$1
@@ -87,12 +94,10 @@ while [ "$#" -gt 0 ]; do
     *) usage ;;
   esac
 done
-case "$PROJECT" in
-  ''|-*|.*|*[!A-Za-z0-9._-]*)
-    echo "error: fm-placement.sh needs a project clone directory name (got '$PROJECT')" >&2
-    exit 2
-    ;;
-esac
+if ! fm_standing_project_valid "$PROJECT"; then
+  echo "error: fm-placement.sh needs a project clone directory name (got '$PROJECT')" >&2
+  exit 2
+fi
 [ -n "$LOCAL_DIR" ] || LOCAL_DIR="$PROJECTS/$PROJECT"
 
 # report_field <report-line> <key>

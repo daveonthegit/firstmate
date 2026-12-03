@@ -368,25 +368,34 @@ test_promote_refuses_a_symlinked_task_record() {
 # prints against a capturing fm-send.sh, and asserts on the message the worker would
 # actually receive - for every supported mode.
 test_promotion_delivers_the_real_definition_of_done() {
-  local home meta out sendroot payload mode id brief_dod delivered_dod contract
+  local home meta out sendroot payload mode id brief_dod delivered_dod contract tools previous delivered command stale
   home="$TMP_ROOT/promote-dod/home"
   sendroot="$TMP_ROOT/promote-dod/sendroot"
   mkdir -p "$home/state" "$sendroot/bin"
   cat > "$sendroot/bin/fm-send.sh" <<'STUB'
 #!/usr/bin/env bash
 # Capture the message a promoted worker would receive, instead of steering one.
-printf '%s' "$2" > "$FM_TEST_CAPTURE"
+[ "$2" = --stdin ] || exit 1
+cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
+  fm_git_init_commit "$home/projects/fixture-project"
+  tools=$(fm_fakebin "$home")
+  fm_fake_exit0 "$tools" tmux
+  FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule fixture-project --name 'Terrain' --quote 'use the approved terrain' >/dev/null \
+    || fail "could not record the project's standing rule"
 
   for mode in no-mistakes direct-PR local-only; do
     id="promote-dod-$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
     meta="$home/state/$id.meta"
-    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+    printf 'window=sess:fm-%s\nkind=scout\nharness=claude\nworktree=/tmp/wt\nproject=%s/projects/fixture-project\n' "$id" "$home" > "$meta"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
       || fail "$mode: scout brief generation should succeed"
     fill_brief_subsections "$home/data/$id/brief.md" \
       "Ship the delivery-contract change." "Preserve the selected delivery mode."
+    printf '\n%s\n\n%s\n' '# Project standing knowledge' 'Preserve these authored notes.' >> "$home/data/$id/brief.md"
+    previous=$(printf '%064d' 1)
+    printf '%s\n' "$previous" > "$home/data/$id/standing.delivered"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1) \
       || fail "$mode: promotion should succeed"
 
@@ -398,6 +407,28 @@ STUB
          eval "$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')" ) \
       || fail "$mode: promotion's delivery command did not run"
     assert_present "$payload" "$mode: promotion delivered no message to the worker"
+    if [ "$mode" = local-only ]; then
+      assert_equals "$previous" "$(cat "$home/data/$id/standing.delivered")" "preparing promotion changed its receipt"
+      (cd "$ROOT" && PATH="$tools:$PATH" eval "$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')") \
+        || fail "promotion steer did not reach the real task inbox"
+      delivered=$(cat "$home/data/$id/standing.delivered")
+      assert_not_equals "$previous" "$delivered" "promotion delivery kept the scout's old receipt"
+      assert_grep "digest=sha256:$delivered " "$home/state/$id.inbox/001.msg" "promotion receipt does not match the inbox snapshot"
+      assert_grep 'Preserve these authored notes.' "$home/data/$id/brief.md" "promotion deleted an authored section"
+      FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule fixture-project --name 'New rule' --quote 'current promotion direction' >/dev/null \
+        || fail "could not update standing knowledge"
+      PATH="$tools:$PATH" FM_HOME="$home" "$ROOT/bin/fm-standing.sh" resend fixture-project "$id" >/dev/null \
+        || fail "could not deliver the changed set"
+      assert_grep 'current promotion direction' "$home/state/$id.inbox/002.msg" "changed set did not reach the worker"
+      delivered=$(cat "$home/data/$id/standing.delivered")
+      command=$(printf '%s\n' "$out" | sed -n 's/^next: //p' | grep 'fm-send\.sh')
+      if stale=$(cd "$ROOT" && PATH="$tools:$PATH" eval "$command" 2>&1); then
+        fail "a delayed promotion replaced the current set"
+      fi
+      assert_contains "$stale" 'standing knowledge changed before delivery' "the stale promotion was refused for the wrong reason"
+      assert_absent "$home/state/$id.inbox/003.msg" "the stale promotion was enqueued"
+      assert_equals "$delivered" "$(cat "$home/data/$id/standing.delivered")" "the stale promotion modified the delivery receipt"
+    fi
 
     grep -qx "Delivery contract: mode=$mode" "$payload" \
       || fail "$mode: promoted worker did not receive the machine-readable delivery contract"
@@ -418,6 +449,9 @@ STUB
 
     # Both the delivered prompt and persisted relaunch brief are public outputs.
     for contract in "$payload" "$home/data/$id/brief.md"; do
+      assert_grep 'use the approved terrain' "$contract" "$mode: promoted worker lost the standing rule"
+      assert_grep 'sources-used.md' "$contract" "$mode: promoted worker was not given the ship declaration"
+      assert_no_grep 'End your scout report with it.' "$contract" "$mode: promotion retained the scout declaration"
       assert_grep "This replaces the scout rule limiting outside-worktree writes to the report and status file." "$contract" \
         "$mode: $contract retained the scout-only write restriction"
       assert_grep "Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$home/data/$id/\` or a temporary directory." "$contract" \
@@ -764,7 +798,8 @@ test_promotion_carries_the_pr_text_binding() {
   printf '%s\n' '- proj [no-mistakes pr=manual] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   cat > "$sendroot/bin/fm-send.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s' "$2" > "$FM_TEST_CAPTURE"
+[ "$2" = --stdin ] || exit 1
+cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
 
@@ -1784,7 +1819,8 @@ test_promotion_carries_the_forge_binding() {
   printf '%s\n' '- proj [no-mistakes forge=gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   cat > "$sendroot/bin/fm-send.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s' "$2" > "$FM_TEST_CAPTURE"
+[ "$2" = --stdin ] || exit 1
+cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
 
@@ -1856,7 +1892,8 @@ EOF
   mkdir -p "$sendroot/bin"
   cat > "$sendroot/bin/fm-send.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s' "$2" > "$FM_TEST_CAPTURE"
+[ "$2" = --stdin ] || exit 1
+cat > "$FM_TEST_CAPTURE"
 STUB
   chmod +x "$sendroot/bin/fm-send.sh"
   id="forge-forgejo-p1"

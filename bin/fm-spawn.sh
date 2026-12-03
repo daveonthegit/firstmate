@@ -90,8 +90,8 @@
 #   plants the copy at the carried commit (bin/fm-remote-worker-control.sh).
 #   --host <worker-host-id> places a fresh ship or scout on a worker host named
 #   in data/worker-hosts.md instead of launching it here (docs/remote-workers.md).
-#   Only the brief's `# Task` body crosses over, with the flags that shape the
-#   host's scaffold: the delivery flags above, the brief's recorded forge,
+#   The Task body and current project standing section cross over on stdin.
+#   Flags shape the host's scaffold: the delivery flags above, the recorded forge,
 #   shape, and pr tokens, --herdr-lab when the brief carries the Herdr
 #   isolation contract, --journal when it has a Work journal section, and any
 #   explicit harness, model, effort, and backend. The host's own fm-spawn
@@ -688,8 +688,11 @@
 #                  this -e and still does not name its auto-discovered primary extensions)
 #     __OMPWORKERCFG__ absolute path to the tracked .omp/fm-worker-overlay.yml posture overlay
 #     __OPINPUT__   absolute path to the canonical operational-input encoder
-#     __BRIEFDOORBELL__ quoted printable doorbell naming the launch-brief record this
-#                  script published into the receiving home's operational inbox
+#     __BRIEFPROMPT__ positional brief carrier; outside T3 Code it uses a
+#                  record for standing sections or briefs of at least 64 KiB
+#     __BRIEFDOORBELL__ quoted printable doorbell naming the launch record in
+#                  data/<task-id>/operational-inbox when it carries standing
+#                  knowledge, or the receiving home's state/operational-inbox
 #     __WORKTREE__  absolute path to the task worktree
 #     __CURSORBIN__ resolved, cursor-verified executable for a cursor launch
 #     __GEMINISETTINGS__ firstmate-owned per-task gemini settings file (busy-state hooks)
@@ -1088,6 +1091,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-standing-lib.sh
+. "$SCRIPT_DIR/fm-standing-lib.sh"
 # shellcheck source=bin/fm-continuation-lib.sh
 . "$SCRIPT_DIR/fm-continuation-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
@@ -2002,7 +2007,7 @@ spawn_worker_host() {
   local proj_name harness brief body_file err_file out rc=0 meta tmp existing_target
   local brief_contract brief_mode brief_branch brief_consent brief_forge brief_shape brief_pr address_line
   local route_kind route_backend route_target route_worktree route_project route_harness
-  local route_model route_effort route_branch route_base value key commit_rc placement_marker placement_tmp
+  local route_model route_effort route_branch route_base route_standing standing value key commit_rc placement_marker placement_tmp
   local -a host_args
   [ "${#POS[@]}" -ge 2 ] && [ "${#POS[@]}" -le 3 ] || {
     echo "error: --host takes <task-id> <project> [harness]" >&2
@@ -2010,12 +2015,23 @@ spawn_worker_host() {
   }
   proj_name=${POS[1]%/}
   proj_name=${proj_name##*/}
-  case "$proj_name" in
-  '' | -* | .* | *[!A-Za-z0-9._-]*)
+  if ! fm_standing_project_valid "$proj_name"; then
     echo "error: --host needs a project named by its registered clone directory (got '${POS[1]}')" >&2
     exit 1
-    ;;
+  fi
+  case "${POS[1]%/}" in
+    "$proj_name"|projects/"$proj_name"|"${PROJECTS%/}/$proj_name") ;;
+    *)
+      if ! fm_standing_registered_checkout "$PROJECTS" "$proj_name" "${POS[1]}" >/dev/null; then
+        echo "error: --host project path is outside the registered clone: ${POS[1]}" >&2
+        exit 1
+      fi
+      ;;
   esac
+  if [ -L "$PROJECTS/$proj_name" ]; then
+    echo "error: --host project registration is a symlink: $PROJECTS/$proj_name" >&2
+    exit 1
+  fi
   harness=${HARNESS_ARG:-${POS[2]:-}}
   if [ -z "$harness" ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
     echo "error: config/crew-dispatch.json is active - pass an explicit harness resolved from the dispatch rules (the consultation backstop, so the rules are never silently skipped)." >&2
@@ -2174,7 +2190,8 @@ spawn_worker_host() {
     existing_target=$(fm_meta_get "$meta" remote_target)
     if [ -z "$existing_target" ] ||
       [ "$(fm_meta_get "$meta" remote_root)" != "$WORKER_HOST_ROOT" ] ||
-      [ "$(fm_meta_get "$meta" remote_home)" != "$WORKER_HOST_HOME" ]; then
+      [ "$(fm_meta_get "$meta" remote_home)" != "$WORKER_HOST_HOME" ] ||
+      [ "$(fm_meta_get "$meta" remote_project)" != "${WORKER_HOST_HOME%/}/projects/$proj_name" ]; then
       echo "error: task $ID has an incomplete or changed worker host route; refusing placement recovery" >&2
       exit 1
     fi
@@ -2206,12 +2223,17 @@ spawn_worker_host() {
     [ "$KIND" != scout ] || spawn_worker_host_stage report "$DATA/$CONTINUE_FROM/report.md"
   fi
 
+  standing=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+    "$SCRIPT_DIR/fm-standing.sh" render "$proj_name" --kind "$KIND" --placed) || exit 1
   body_file=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-host-task.XXXXXX") || exit 1
   err_file=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-host-err.XXXXXX") || {
     rm -f -- "$body_file"
     exit 1
   }
-  if ! fm_brief_heading_body "$brief" "# Task" > "$body_file"; then
+  if [ -n "$standing" ]; then
+    host_args+=(--standing-stdin)
+  fi
+  if ! { { [ -z "$standing" ] || printf '%s\0' "$standing"; } && fm_brief_heading_body "$brief" "# Task"; } > "$body_file"; then
     rm -f -- "$body_file" "$err_file"
     echo "error: could not read the # Task section of $brief" >&2
     exit 1
@@ -2246,10 +2268,13 @@ spawn_worker_host() {
   route_effort=$(worker_host_route_value "$out" effort)
   route_branch=$(worker_host_route_value "$out" branch)
   route_base=$(worker_host_route_value "$out" base_branch)
+  route_standing=$(worker_host_route_value "$out" standing_digest)
   value=ok
   [ "$(worker_host_route_value "$out" schema)" = fm-remote-worker-control.v1 ] || value="schema"
   [ "$(worker_host_route_value "$out" task)" = "$ID" ] || value="task"
   [ "$route_kind" = "$KIND" ] || value="kind"
+  [ "$route_project" = "${WORKER_HOST_HOME%/}/projects/$proj_name" ] || value="project"
+  [ -z "$route_standing" ] || [[ $route_standing =~ ^[0-9a-f]{64}$ ]] || value="standing digest"
   [ -n "$route_backend" ] && [ -n "$route_target" ] && [ -n "$route_worktree" ] || value="endpoint"
   [ "$BACKEND_SET" -eq 0 ] || [ "$route_backend" = "$BACKEND_ARG" ] || value="backend"
   [ -z "$harness" ] || [ "$route_harness" = "$harness" ] || value="harness"
@@ -2301,6 +2326,12 @@ spawn_worker_host() {
       exit 1
     fi
   fi
+  if [ -n "$route_standing" ] && [ ! -s "$DATA/$ID/standing.delivered" ]; then
+    fm_standing_receipt "$DATA/$ID" "$route_standing" || {
+      echo "error: could not record standing knowledge delivered to $ID; re-run this placement" >&2
+      exit 1
+    }
+  fi
   if [ "$BACKLOG_TRANSITION" = 1 ]; then
     commit_rc=0
     FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} \
@@ -2321,6 +2352,11 @@ spawn_worker_host() {
   fi
   SPAWN_META_LOCK_HELD=0
   fm_lock_release "$SPAWN_META_LOCK" || true
+  if ! FM_HOME="$FM_HOME" \
+    "$SCRIPT_DIR/fm-standing.sh" resend "$proj_name" "$ID" >/dev/null; then
+    echo "error: $ID is recorded on worker host $HOST_ARG, but its standing knowledge could not be reconciled; re-run this placement" >&2
+    exit 1
+  fi
   SPAWN_TASK_LOCK_HELD=0
   fm_lock_release "$SPAWN_TASK_LOCK" || true
   "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
@@ -3865,7 +3901,8 @@ launch_template() {
     # Claude Code strips invisible characters, U+2063 included, from the
     # launch-prompt argument, so the brief rides the operational-input owner's
     # record-backed doorbell: the full envelope is published into the receiving
-    # home's state/operational-inbox before launch and only a printable doorbell
+    # home's operational inbox or the task's private brief directory before
+    # launch, and only a printable doorbell
     # naming it is passed. A record that cannot be published stops the spawn.
     printf '%s' '__MODELFLAG____EFFORTFLAG____BRIEFDOORBELL__'
     ;;
@@ -3900,21 +3937,21 @@ launch_template() {
   # secondmate launch deliberately keeps hooks on but shares this approval posture.
   codex)
     if [ "$kind" = secondmate ]; then
-      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ __BRIEFPROMPT__'
     else
-      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ --disable hooks -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ --disable hooks -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" __BRIEFPROMPT__'
     fi
     ;;
-  opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}__EFFORTFLAG__}'\'' __OPENCODEBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}__EFFORTFLAG__}'\'' __OPENCODEBIN__ __MODELFLAG__--prompt __BRIEFPROMPT__' ;;
   pi | pi-signed)
     printf '%s' '__PIBIN____PITUIMODE____PIAPPROVE____PIEXCLUDE____PIRESUME__'
     if [ "$kind" = secondmate ]; then
       # The two primary extensions supervise the mate's own home. __PIEXT__ is
       # the parent-home busy contract, loaded from outside the home so Pi's
       # project-trust gate does not fire on it.
-      printf '%s' ' __MODELFLAG____EFFORTFLAG__-e __PITURNEND__ -e __PIWATCH__ -e __PIEXT__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' ' __MODELFLAG____EFFORTFLAG__-e __PITURNEND__ -e __PIWATCH__ -e __PIEXT__ __BRIEFPROMPT__'
     else
-      printf '%s' ' __MODELFLAG____EFFORTFLAG__-e __PIEXT__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' ' __MODELFLAG____EFFORTFLAG__-e __PIEXT__ __BRIEFPROMPT__'
     fi
     ;;
   # omp (Oh My Pi), a Pi fork. Same one-positional-brief, --model, --thinking,
@@ -3931,7 +3968,7 @@ launch_template() {
   # session_stop continuation. The busy extension is the exception: it lives
   # outside the home, so discovery never sees it, and -e is the only load.
   omp)
-    printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS FM_OMP_HARNESS=omp OMP_SKIP_SETUP=1 __OMPBIN____OMPPROFILE__ --config __OMPWORKERCFG__ --auto-approve --cwd __WORKTREE__ __MODELFLAG____EFFORTFLAG__-e __OMPEXT__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+    printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS FM_OMP_HARNESS=omp OMP_SKIP_SETUP=1 __OMPBIN____OMPPROFILE__ --config __OMPWORKERCFG__ --auto-approve --cwd __WORKTREE__ __MODELFLAG____EFFORTFLAG__-e __OMPEXT__ __BRIEFPROMPT__'
     ;;
   # agy (Antigravity CLI): --prompt-interactive "<brief>" starts the supervised
   # interactive session and auto-submits it, so the brief rides the launch
@@ -3956,7 +3993,7 @@ launch_template() {
   # TUI), so bin/fm-harness.sh must not read an agy worker as its launcher.
   # agy exposes no hook surface, so busy state is a rendered-tail fallback
   # (bin/fm-busy-lib.sh) and nothing is armed below.
-  agy) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS __AGYBIN__ --prompt-interactive "$(__OPINPUT__ encode launch-brief < __BRIEF__)" __MODELFLAG____EFFORTFLAG__--dangerously-skip-permissions' ;;
+  agy) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS __AGYBIN__ --prompt-interactive __BRIEFPROMPT__ __MODELFLAG____EFFORTFLAG__--dangerously-skip-permissions' ;;
   # kiro (Kiro CLI, V2 engine): a positional prompt starts the supervised
   # interactive session and auto-submits the brief (verified: a positional
   # brief submitted itself with no extra Enter, kiro-cli 2.21.4). --agent-engine
@@ -3974,7 +4011,7 @@ launch_template() {
   # inherited CLAUDECODE, so bin/fm-harness.sh must not read a kiro worker as its
   # launcher. The V2 stop hook is a real turn-end pair, so busy state is armed
   # below (unlike agy's screen-scrape-only fallback).
-  kiro) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS KIRO_HOME=__KIROHOME__ __KIROBIN__ chat --agent-engine v2 --agent firstmate __MODELFLAG____EFFORTFLAG__--trust-all-tools "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  kiro) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS KIRO_HOME=__KIROHOME__ __KIROBIN__ chat --agent-engine v2 --agent firstmate __MODELFLAG____EFFORTFLAG__--trust-all-tools __BRIEFPROMPT__' ;;
   # grok (Grok Build TUI): a positional prompt starts the supervised interactive
   # session. --always-approve auto-approves every tool execution (verified: the
   # crewmate runs fully autonomously, no permission gate), which an unattended
@@ -3982,7 +4019,7 @@ launch_template() {
   # --dangerously-skip-permissions. grok's turn-end signal does NOT ride the
   # launch command - it is a Stop-event hook installed below (global hook +
   # per-task pointer), so the template is identical for ship/scout/secondmate.
-  grok) printf '%s' 'grok --always-approve __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  grok) printf '%s' 'grok --always-approve __MODELFLAG____EFFORTFLAG____BRIEFPROMPT__' ;;
   # Cursor Agent CLI. --trust suppresses the workspace-trust prompt, which
   # --yolo does NOT cover and which would otherwise block every spawn, since
   # each task gets a fresh worktree path cursor has never seen. --yolo is the
@@ -3995,7 +4032,7 @@ launch_template() {
   # inherited CLAUDECODE cannot outrank cursor's own marker in a process that
   # only reads the environment. Cursor exposes no effort flag, so the shared
   # effort axis is deliberately omitted and stays in task metadata only.
-  cursor) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_INVOKED_AS __CURSORBIN__ --trust --yolo __MODELFLAG__--workspace __WORKTREE__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  cursor) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u GEMINI_CLI -u CURSOR_INVOKED_AS __CURSORBIN__ --trust --yolo __MODELFLAG__--workspace __WORKTREE__ __BRIEFPROMPT__' ;;
   # gemini (Google Gemini CLI): a positional query starts the supervised
   # interactive session and auto-submits it, so the brief rides the launch
   # command exactly as it does for claude and grok (verified: a multi-line
@@ -4030,11 +4067,11 @@ launch_template() {
   # stays in task metadata only, per the record-and-omit contract.
   # Its turn-end and busy-state signals do NOT ride the launch command:
   # they are project hooks written into the worktree below.
-  gemini) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_SYSTEM_SETTINGS_PATH=__GEMINISETTINGS__ gemini -y __MODELFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  gemini) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_SYSTEM_SETTINGS_PATH=__GEMINISETTINGS__ gemini -y __MODELFLAG____BRIEFPROMPT__' ;;
   # Devin receives the typed launch envelope after --. Its private config
   # appends native worker lifecycle hooks. Clear NO_COLOR so the shared
   # composer guard can distinguish the dim placeholder from a real draft.
-  devin) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u NO_COLOR __DEVINBIN__ --permission-mode dangerous --respect-workspace-trust false --config __DEVINCONFIG__ __MODELFLAG__-- "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  devin) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u NO_COLOR __DEVINBIN__ --permission-mode dangerous --respect-workspace-trust false --config __DEVINCONFIG__ __MODELFLAG__-- __BRIEFPROMPT__' ;;
   # polytoken (Polytoken CLI): a pane-attached TUI worker whose control verbs
   # ride the daemon REST API (the captain-approved hybrid). The launch runs in
   # the task worktree so the worktree's `.polytoken/` is the project hook and
@@ -4064,23 +4101,23 @@ launch_template() {
   # effort inside the model reference as `<model>(<effort>)`, so the effort
   # axis rides `__MODELFLAG__` after mapping to the nearest compatible
   # level in the installed model's selectable set.
-  polytoken) printf '%s' 'for _fmv in $(env | cut -d= -f1 | grep -E '\''^(ORCA_|FM_)'\''); do case $_fmv in FM_TASK_ID|FM_TASK_INBOX|FM_ZELLIJ_SESSION) ;; *) unset $_fmv ;; esac; done; env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u AGENT __POLYTOKENBIN__ --config-dir __POLYTOKENCONFIG__ new --sessions-dir __POLYTOKENSESSIONS__ --facet firstmate-worker --facets-dir __POLYTOKENFACETS__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  polytoken) printf '%s' 'for _fmv in $(env | cut -d= -f1 | grep -E '\''^(ORCA_|FM_)'\''); do case $_fmv in FM_TASK_ID|FM_TASK_INBOX|FM_ZELLIJ_SESSION) ;; *) unset $_fmv ;; esac; done; env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u AGENT __POLYTOKENBIN__ --config-dir __POLYTOKENCONFIG__ new --sessions-dir __POLYTOKENSESSIONS__ --facet firstmate-worker --facets-dir __POLYTOKENFACETS__ __MODELFLAG__--prompt __BRIEFPROMPT__' ;;
   # Command Code receives the typed launch envelope after -- as its initial
   # message. --yolo bypasses permission prompts, --trust skips the folder-trust
   # prompt of a fresh worktree, and --skip-onboarding skips taste onboarding.
   # __COMMANDCODEMOD__ loads the tracked busy-state mod for this process only.
   # NO_COLOR is cleared and COLORTERM pinned so the composer placeholder keeps
   # the truecolor styling the shared composer guard reads.
-  commandcode) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u NO_COLOR COLORTERM=truecolor __COMMANDCODEBIN__ --yolo --trust --skip-onboarding --no-auto-update __MODELFLAG____EFFORTFLAG____COMMANDCODEMOD__-- "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  commandcode) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI -u NO_COLOR COLORTERM=truecolor __COMMANDCODEBIN__ --yolo --trust --skip-onboarding --no-auto-update __MODELFLAG____EFFORTFLAG____COMMANDCODEMOD__-- __BRIEFPROMPT__' ;;
   # Cortex Code receives the typed launch envelope as its positional prompt
   # after --. --dangerously-allow-all-tool-calls approves tool calls and skips
   # the project-trust dialog (verified, cortex 1.1.104); --plugin-dir loads the
   # private per-task plugin with the lifecycle hooks. CLAUDECODE is cleared
   # because Cortex loads Claude-compatible hooks, and Herdr's claude integration
   # hook claims a pane as a claude session whenever that variable is set.
-  cortex) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI __CORTEXBIN__ --dangerously-allow-all-tool-calls --plugin-dir __CORTEXPLUGIN__ __MODELFLAG____EFFORTFLAG__-- "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  cortex) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI __CORTEXBIN__ --dangerously-allow-all-tool-calls --plugin-dir __CORTEXPLUGIN__ __MODELFLAG____EFFORTFLAG__-- __BRIEFPROMPT__' ;;
   # Hermes's native interactive query starts a visible TUI, never one-shot.
-  hermes) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI FM_HERMES_HARNESS=hermes HERMES_HOME=__HERMESHOME__ HERMES_MANAGED_DIR=__HERMESHOOKS__ __HERMESBIN__ __HERMESPROFILE__chat --tui --yolo --accept-hooks -q "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  hermes) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u ATLASSIAN_AGENT_TYPE -u ROVODEV_CLI FM_HERMES_HARNESS=hermes HERMES_HOME=__HERMESHOME__ HERMES_MANAGED_DIR=__HERMESHOOKS__ __HERMESBIN__ __HERMESPROFILE__chat --tui --yolo --accept-hooks -q __BRIEFPROMPT__' ;;
   # Kimi Code rejects a positional prompt, so it launches bare and receives
   # only an absolute brief pointer after the TUI readiness gate below.
   # Its turn-end signal is a globally configured Stop hook plus a guarded
@@ -4112,7 +4149,7 @@ launch_template() {
   # inherited marker. The clearing stays on the cursor and muse templates as the
   # verified launch behavior their evidence records, not as the only thing
   # standing between a retained marker and a misidentified worker.
-  muse) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS XDG_CONFIG_HOME=__MUSECONFIG__ XDG_DATA_HOME=__MUSEDATA__ MUSE_EXPERIMENTAL_FOREIGN_PERSONAL_CONTEXT_KILL=on __MUSEBIN__ --yolo __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+  muse) printf '%s' 'env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS XDG_CONFIG_HOME=__MUSECONFIG__ XDG_DATA_HOME=__MUSEDATA__ MUSE_EXPERIMENTAL_FOREIGN_PERSONAL_CONTEXT_KILL=on __MUSEBIN__ --yolo __MODELFLAG____EFFORTFLAG____BRIEFPROMPT__' ;;
   # rovo (Atlassian Rovo CLI): a positional brief is dead-on-arrival - rovo
   # loads, never enters a working state, and drops back to an idle shell within
   # about 10-15 seconds (confirmed live four times over a raw PTY and once under
@@ -4970,9 +5007,9 @@ rovo_config_override_flag() {
 # permissions.blockReadsOutsideWorkingDirectories in user settings, which
 # then refuses the same reads under --dangerously-skip-permissions too. A
 # Firstmate worker always reads outside its cwd - a secondmate's steers live
-# in the PARENT home's state/<id>.inbox, and a ship or scout worker's launch
-# record, steers, and brief live in this home's state/operational-inbox,
-# state/<id>.inbox, and data/<id>, plus the code root's .agents/skills so the
+# in the PARENT home's state/<id>.inbox, and a ship or scout worker's channels
+# use this home's state/operational-inbox, state/<id>.inbox, and data/<id>
+# (including task-scoped launch records), plus the code root's .agents/skills so the
 # worker can read the skill file the launch role names as the fallback for a
 # session where the skill name does not resolve - so every Claude launch,
 # fresh spawn and relaunch, in both permission modes, grants exactly those
@@ -5378,11 +5415,32 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # pre-scope briefs and relaunches. Charters never enter this worker path.
   SOURCE_BRIEF=$BRIEF
   BRIEF="$DATA/$ID/launch-brief.md"
-  BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  STANDING_SECTION=
+  STANDING_DIGEST=
+  standing_project=${PROJ_ABS##*/}
+  if fm_standing_registered_checkout "$PROJECTS" "$standing_project" "$PROJ_ABS" >/dev/null; then
+    if [ -n "${FM_PLACED_STANDING_FILE:-}" ]; then
+      STANDING_SECTION=$(cat "$FM_PLACED_STANDING_FILE") || exit 1
+    else
+      STANDING_SECTION=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+        "$SCRIPT_DIR/fm-standing.sh" render "$standing_project" --kind "$KIND") || exit 1
+    fi
+    if [ -z "$STANDING_SECTION" ] && [ "$RELAUNCH" -eq 1 ] && [ -s "$DATA/$ID/standing.delivered" ]; then
+      STANDING_SECTION=$(fm_standing_empty_section "$standing_project")
+    fi
+    if [ -n "$STANDING_SECTION" ]; then
+      STANDING_DIGEST=$(fm_standing_section_digest "$standing_project" <<< "$STANDING_SECTION") || {
+        echo "error: carried standing knowledge does not match project $standing_project" >&2
+        exit 1
+      }
+    fi
+  fi
+  BRIEF_TMP=$(mktemp "$DATA/$ID/.launch-brief.md.XXXXXX") || exit 1
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
-      cat "$SOURCE_BRIEF" &&
+      { [ -z "$STANDING_SECTION" ] || printf '%s\n\n' "$STANDING_SECTION"; } &&
+      fm_standing_without_generated "$SOURCE_BRIEF" &&
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
       fi
@@ -8743,6 +8801,18 @@ if [ "$HARNESS" = rovo ]; then
   }
   LAUNCH=${LAUNCH//__ROVOCONFIGOVERRIDE__/$ROVOCONFIGOVERRIDE}
 fi
+case "$LAUNCH" in
+*__BRIEFPROMPT__*)
+  if [ "$BACKEND" != t3code ] &&
+    { [ -n "${STANDING_DIGEST:-}" ] || [ "$(wc -c < "$BRIEF")" -ge 65536 ]; }; then
+    brief_prompt=__BRIEFDOORBELL__
+  else
+    # shellcheck disable=SC2016 # Expansion is deliberately deferred to the launch shell.
+    brief_prompt='"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+  fi
+  LAUNCH=${LAUNCH//__BRIEFPROMPT__/$brief_prompt}
+  ;;
+esac
 LAUNCH=${LAUNCH//__BRIEF__/$sq_brief}
 LAUNCH=${LAUNCH//__TURNEND__/$sq_turnend}
 LAUNCH=${LAUNCH//__PIEXT__/$sq_piext}
@@ -8818,16 +8888,19 @@ kiro)
   ;;
 esac
 LAUNCH=${LAUNCH//__WORKTREE__/$sq_worktree}
-# A record-backed launch brief is published into the state dir of the pane
-# receiving it, which for a secondmate is its own home, not this primary's.
+# Record-backed launch briefs with standing knowledge live in the task's
+# brief directory. Other records use the receiving home's state directory.
 case "$LAUNCH" in
 *__BRIEFDOORBELL__*)
-  case "$KIND" in
-    secondmate) brief_opstate="$PROJ_ABS/state" ;;
-    *) brief_opstate=$STATE ;;
-  esac
+  if [ -n "${STANDING_DIGEST:-}" ]; then
+    brief_opstate=$BRIEF_DIR_REAL
+  elif [ "$KIND" = secondmate ]; then
+    brief_opstate="$PROJ_ABS/state"
+  else
+    brief_opstate=$STATE
+  fi
   brief_doorbell=$(FM_STATE_OVERRIDE="$brief_opstate" "$FM_ROOT/bin/fm-operational-input.sh" record launch-brief <"$BRIEF") || {
-    echo "error: could not publish the launch brief for $ID as an operational-inbox record under $brief_opstate; $HARNESS strips the typed operational marker, so the worker was not launched" >&2
+    echo "error: could not publish the launch brief for $ID as an operational-inbox record under $brief_opstate; the worker was not launched" >&2
     exit 1
   }
   LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
@@ -9456,6 +9529,10 @@ if [ -n "$SPAWN_DEFERRED_SIGNAL" ]; then
   trap - HUP INT TERM
   echo "error: spawn of $ID was interrupted after launch delivery began; $SPAWN_PRESERVED_CLAIM" >&2
   exit "$SPAWN_DEFERRED_SIGNAL_STATUS"
+fi
+if [ "$KIND" != secondmate ] && [ "$T3CODE_LAUNCH_UNCONFIRMED" = 0 ]; then
+  fm_standing_receipt "$DATA/$ID" "$STANDING_DIGEST" || \
+    echo "warning: could not record standing knowledge delivered to $ID" >&2
 fi
 fm_lock_release "$SPAWN_META_LOCK"
 SPAWN_META_LOCK_HELD=0

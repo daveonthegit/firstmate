@@ -300,7 +300,7 @@ case "${1:-}" in
       printf '%s\n' "$payload" >> "$D/literal"
       case "$payload" in
         /exit|/quit) printf 'zsh' > "$D/command" ;;
-        *'encode launch-brief'*) printf 'codex' > "$D/command" ;;
+        *'encode launch-brief'*|*'Firstmate operational input waiting: read'*) printf 'codex' > "$D/command" ;;
       esac
     else
       printf '%s\n' "$payload" >> "$D/keys"
@@ -329,12 +329,12 @@ SH
 }
 
 test_relaunch_rebuilds_the_switch() {
-  local setting dir home proj wt id out status seen launch preamble
+  local setting dir home proj wt id out status seen launch preamble records shared_record
   for setting in absent enabled; do
     id="relaunch-$setting-a1"
     dir="$TMP_ROOT/relaunch-$setting"
     home="$dir/home"
-    proj="$dir/proj"
+    proj="$home/projects/proj"
     wt="$dir/wt"
     mkdir -p "$home/state" "$home/data" "$home/config" "$home/projects" "$dir/fake"
     touch "$home/state/.last-watcher-beat"
@@ -342,6 +342,17 @@ test_relaunch_rebuilds_the_switch() {
     make_relaunch_stub "$dir"
     fm_git_worktree "$proj" "$wt" "wt-relaunch-$setting"
     fm_test_spawn_brief "$home" "$id"
+    FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule proj --name 'Earlier rule' --quote 'earlier project direction' >/dev/null \
+      || fail "could not record the earlier direction"
+    FM_HOME="$home" "$ROOT/bin/fm-standing.sh" render proj --kind ship >> "$home/data/$id/brief.md"
+    printf '\n%s\n\n%s\n' '# Project standing knowledge' 'Keep these hand-authored notes.' >> "$home/data/$id/brief.md"
+    printf '%064d\n' 1 > "$home/data/$id/standing.delivered"
+    rm "$home/data/projects/proj/standing.md"
+    if [ "$setting" = enabled ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-standing.sh" rule proj --name 'Current rule' --quote 'current project direction' >/dev/null \
+        || fail "could not record the current direction"
+      awk 'BEGIN { for (i = 0; i < 10000; i++) print "Full ledger line." }' >> "$home/data/projects/proj/standing.md"
+    fi
     : > "$dir/fake/literal"
     : > "$dir/fake/keys"
     printf 'codex' > "$dir/fake/command"
@@ -369,10 +380,29 @@ test_relaunch_rebuilds_the_switch() {
     status=$?
     expect_code 0 "$status" "relaunch with allowlist=$setting should succeed: $out"
 
+    assert_grep 'Keep these hand-authored notes.' "$home/data/$id/launch-brief.md" "relaunch removed the authored section"
+    assert_no_grep 'earlier project direction' "$home/data/$id/launch-brief.md" "relaunch repeated a withdrawn direction"
+    if [ "$setting" = enabled ]; then
+      assert_grep 'current project direction' "$home/data/$id/launch-brief.md" "relaunch did not deliver the current direction"
+      records=("$home/data/$id/operational-inbox/"*.msg)
+      assert_present "${records[0]}" "the launch has no task-scoped record"
+      assert_equals 10000 "$(grep -cFx 'Full ledger line.' "${records[0]}")" "the launch record truncated the ledger"
+    else
+      assert_grep 'There are no standing entries for this project now.' "$home/data/$id/launch-brief.md" \
+        "relaunch did not replace the withdrawn set"
+      assert_equals empty "$(cat "$home/data/$id/standing.delivered")" "relaunch left the receipt for the withdrawn set"
+    fi
+
     grep -qx 'export COMPACT_ADVISER_DISABLE=1' "$dir/fake/keys" \
       || fail "relaunch with allowlist=$setting did not re-export the compact-adviser switch into the pane"
     launch=$(cat "$dir/fake/launch" 2>/dev/null)
     [ -n "$launch" ] || fail "relaunch with allowlist=$setting sent no replacement launch command"
+    assert_not_contains "$launch" 'current project direction' "private directions reached the launch command"
+    assert_contains "$launch" "$home/data/$id/operational-inbox/" "launch did not point to the task-scoped record"
+    for shared_record in "$home/state/operational-inbox/"*.msg; do
+      [ -f "$shared_record" ] || continue
+      assert_no_grep 'current project direction' "$shared_record" "private directions reached the shared inbox"
+    done
     install_env_probe "$dir/fakebin" codex
     preamble=$(grep '^export ' "$dir/fake/keys")
     seen=$(env -i HOME="$dir/user-home" PATH="$dir/fakebin:$PATH" TERM=xterm \

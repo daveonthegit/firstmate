@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [project standing knowledge](#project-standing-knowledge-dataprojectsstandingmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Sharing one fleet's records between machines | [Supervisor lease](#supervisor-lease-datasupervisorlease) and [supervising from another machine](supervisor-takeover.md) |
@@ -103,6 +103,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Project and secondmate registries.
 - Captain preferences and optional shared captain preferences.
+- Optional per-project [standing knowledge](#project-standing-knowledge-dataprojectsstandingmd) under `data/projects/<project>/`.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 - The optional [supervisor lease](#supervisor-lease-datasupervisorlease), only when `data/` is a git repository with a remote.
@@ -1392,6 +1393,41 @@ Before changing it, inspect the current file and curate the matching bullet in p
 Shared captain preferences that apply across secondmate domains live only in the primary home's optional `data/captain-shared.md`.
 `secondmate-provisioning` owns its propagation contract, including the required header, read-only secondmate copies, quarantine diagnostics, and the rollout rule that existing homes trim `data/captain.md` by hand after first propagation rather than deleting private content automatically.
 
+## Project standing knowledge (data/projects/.../standing.md)
+
+The optional local, gitignored `data/projects/<project>/standing.md` holds the captain's standing directions for one project: the designs and assets the captain approved, each with its source files and whether it is wired into the product yet, and the captain's standing rules for that project.
+`<project>` is the project's registered clone directory name.
+Every entry quotes the captain's own words.
+This is a captain-private firstmate-home surface, not project memory: a project's committed `AGENTS.md` stays human-extended only.
+
+When a standing set exists, Firstmate gives ships and scouts working from the registered checkout the whole set in a generated `# Project standing knowledge` section, separate from the task and the captain's intent.
+The initiating home refreshes the generated section at launch, relaunch, and local scout promotion, preserving any hand-authored section with the same heading.
+Only a newer explicit captain instruction can override a standing direction within its scope.
+A file that would break the brief's structure stops briefing.
+
+Firstmate flags a cited source as `needs rechecking` when its recorded digest is missing or the source has changed, disappeared, or become unreadable.
+Workers report recheck flags before relying on the source.
+For [placed workers](remote-workers.md#how-it-works), the initiating home supplies the authoritative directions and handles source access and rechecks.
+Before their first `done:` line, workers name the standing entries and source files they relied on in a `Sources used:` line, or write `Sources used: none`.
+Scouts put the line at the end of their report, and ships write it to `sources-used.md` beside the task brief.
+
+Firstmate records entries through `bin/fm-standing.sh`:
+
+- When firstmate records a captain approval of a design or asset set, through a captain-hold answer or directly from chat, run `bin/fm-standing.sh approve` with the captain's words and the approved source files, which records wired status `not yet`, then file the backlog task that wires the set in.
+  Run `bin/fm-standing.sh wired` when that work lands.
+- Record a standing rule the captain states for one project with `bin/fm-standing.sh rule`; preferences that are not project-scoped stay in `data/captain.md`.
+- After any change to the file, run `bin/fm-standing.sh resend <project>` to deliver the current set through the steering inbox to project tasks without a matching delivery receipt.
+- After a worker reports a context compaction or restart, force a resend to that task even if its receipt matches.
+
+Resending after the last entry is removed sends an empty replacement to recipients with a recorded delivery.
+If a placed worker's standing delivery is unconfirmed, follow the printed command to force a resend of the current set to that task.
+
+Each secondmate home keeps its own files under its own `data/projects/`, and nothing propagates them between homes.
+To adopt this in a home that already keeps an approved-canon ledger, such as a table of approved sets plus a list of design rules read before every brief, record each approved set with `approve` using its sources and the captain’s words, set its current status with `wired`, and record each rule the captain stated with `rule`, then retire the ledger and any captain-preference rule telling firstmate to read it.
+A ledger row or rule whose captain words cannot be found stays out until the captain confirms it.
+
+The [`fm-standing.sh` header](../bin/fm-standing.sh) owns the file format, digests, render refusals, and resend mechanics.
+
 ## Operational learnings (data/learnings.md)
 
 Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
@@ -1662,8 +1698,10 @@ The verified adapter evidence - each harness's busy-state source, interrupt and 
 
 The executable interrupt and exit mechanics live in [`bin/fm-control-lib.sh`](../bin/fm-control-lib.sh), and [`docs/agent-control.md`](agent-control.md) owns their lifecycle-control architecture.
 Launch mechanics, including the verified command templates, live in [`bin/fm-spawn.sh`](../bin/fm-spawn.sh).
-A Claude worker's launch brief is published as an operational record in the receiving home's state and delivered as a printable doorbell; if publication fails, the spawn reports the failure and launches nothing rather than sending a marker that Claude Code would strip.
-Other harnesses retain the typed operational-marker launch path.
+Claude Code CLI launches use a printable doorbell because Claude Code strips the typed operational marker.
+Other positional launches outside T3 Code use a doorbell when the brief contains project standing knowledge or reaches the size limit in the spawn header.
+Launch records carrying standing knowledge stay in the task's brief directory.
+A failed record write stops the launch and reports the failure.
 
 Pi-family launches adapt the regular-TUI safeguard to the installed CLI's capabilities; [`fm-spawn.sh --help`](../bin/fm-spawn.sh) owns the exact version-safe launch mechanics.
 Enabled primary-session turn-end guard integrations are tracked as repo-level hook files and documented in [`docs/turnend-guard.md`](turnend-guard.md).
@@ -1791,7 +1829,9 @@ It is selected by an explicit setting or the firstmate-invoked failover below.
 Only the permission flag changes between the two modes.
 The environment prefix, session settings, model, effort flags, and the task-channel `--add-dir` grant below stay the same in both.
 
-Every Firstmate-built Claude command line, in both modes, also passes `--add-dir` for exactly this task's Firstmate channel directories, resolved to real paths: a secondmate gets the parent home's `state/<id>.inbox` it reads its steers from; a ship or scout worker gets this home's `state/operational-inbox` (its launch record), `state/<id>.inbox` (its steers), `data/<id>` (its brief and report), and the code root's `.agents/skills`.
+Every Firstmate-built Claude command line, in both modes, passes `--add-dir` for its Firstmate channels, resolved to real paths.
+A secondmate gets the parent home's `state/<id>.inbox` for steers.
+A ship or scout gets this home's `state/operational-inbox` for shared operational records, `state/<id>.inbox` for steers, `data/<id>` for its brief and report, and the code root's `.agents/skills`.
 The grant exists because Claude Code path-checks the Read/Glob/Grep file tools against cwd plus `--add-dir`, and since 2.1.257 the first outside read in `auto` mode parks the pane on a one-time interactive question, while a "Block" answer there writes `permissions.blockReadsOutsideWorkingDirectories` into user settings and then refuses the same reads under bypass too.
 It never covers the whole `state/` or anything wider.
 
