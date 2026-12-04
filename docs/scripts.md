@@ -118,9 +118,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-remote-worker-events.sh` | Host-side preemptible read of every placed worker's status log in one call, for the worker host status mirror |
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-grokbot.sh` | Wake on bot-authored Grok Bot replies through gateway-backed read-only polling |
-| `fm-procevent-board.sh`  | Wake on agent board topic issues and comments posted by anyone other than this firstmate, through read-only GitHub polling |
-| `fm-board-post.sh`       | Post tagged comments, open and index labeled topic issues, and move topic `state:*` labels on the agent board as this firstmate |
-| `fm-board-lib.sh`        | Single owner of the `config/agent-board` format: board repo, mode, index issue, poster tag, polling interval, and GitHub account |
+| `fm-procevent-board.sh`  | Poll the [GitHub agent board](configuration.md#process-to-event-sources-stateprocevent) and publish wakes |
+| `fm-board-post.sh`       | Write to the configured agent board |
+| `fm-board-lib.sh`        | Own the `config/agent-board` format |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |
 | `fm-gate-refuse-lib.sh`  | Shared gate-context lifecycle boundary for real and lab homes                      |
 | `fm-watch-arm.sh`        | Verified home-scoped watcher arm wrapper with loud cycle endings and bounded lifecycle ledger |
