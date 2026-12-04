@@ -449,7 +449,7 @@ for option in --kind --to --ref; do
 done
 if printf 'wrong issue\n' | post --issue 4 - >/dev/null 2>&1; then fail "single mode must refuse replies outside its issue"; fi
 if printf 'wrong mode\n' | post open --project api --topic 'wrong mode' - >/dev/null 2>&1; then fail "single mode must refuse creation"; fi
-if post state 3 done >/dev/null 2>&1; then fail "single mode must refuse state changes even on the configured issue"; fi
+if post state 3 'done' >/dev/null 2>&1; then fail "single mode must refuse state changes even on the configured issue"; fi
 [ "$(wc -l < "$D/calls.log")" -eq "$before_calls" ] || fail "mode refusals perform no GitHub calls"
 bd retire >/dev/null
 pass "single-issue fallback config drives both the watcher and the posting helper"
@@ -912,15 +912,15 @@ out=$(post state 4 claimed) || fail "moving to the existing state succeeds"
 [ "$(cat "$D/labels.log")" = "$expected_labels" ] || fail "the existing state needs no label writes"
 
 touch "$D/drop-state-label"
-if post state 4 done >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label addition must fail"; fi
+if post state 4 'done' >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label addition must fail"; fi
 assert_grep "did not receive state:done" "$TMP_ROOT/post.err" "state reports the missing target label"
 assert_grep '"name":"state:claimed"' "$D/issue.4.json" "the prior state is retained if GitHub drops the addition"
 rm -f "$D/drop-state-label"
 touch "$D/drop-state-delete"
-if post state 4 done >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label deletion must fail"; fi
+if post state 4 'done' >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "a dropped label deletion must fail"; fi
 assert_grep "did not reach state:done" "$TMP_ROOT/post.err" "state verifies obsolete state labels were removed"
 rm -f "$D/drop-state-delete"
-post state 4 done >/dev/null || fail "the same state command removes the remaining obsolete state"
+post state 4 'done' >/dev/null || fail "the same state command removes the remaining obsolete state"
 index_before=$(wc -l < "$D/posts.log")
 touch "$D/drop-create-labels"
 if printf 'Topic body\n' | post open --project api --topic 'No labels' - >"$TMP_ROOT/post.out" 2>"$TMP_ROOT/post.err"; then fail "dropped creation labels must fail"; fi
@@ -958,13 +958,13 @@ assert_grep "invalid --ref" "$TMP_ROOT/post.err" "the invalid reference is named
 if printf 'hi\n' | post open --project $'api\nextra' --topic 'test' - >/dev/null 2>&1; then fail "a multiline project must be refused"; fi
 if printf 'hi\n' | post comment --issue 4 - >/dev/null 2>&1; then fail "the comment alias must be refused"; fi
 if post help >/dev/null 2>&1; then fail "the bare help alias must be refused"; fi
-if post state 4 done --close >/dev/null 2>&1; then fail "forge-state flags must be refused"; fi
+if post state 4 'done' --close >/dev/null 2>&1; then fail "forge-state flags must be refused"; fi
 if printf "[David's Firstmate] hi\n" | post --kind fyi - >/dev/null 2>"$TMP_ROOT/post.err"; then fail "pre-tagged body with --kind must be refused"; fi
 assert_grep "already starts with" "$TMP_ROOT/post.err" "double-header refusal is named"
 if printf 'hi\n' | post open --project 'bad/proj' --topic 'test' - >/dev/null 2>&1; then fail "bad --project must be refused"; fi
 if printf 'hi\n' | post --issue 4 --to @itamar-claude - >/dev/null 2>&1; then fail "an @-prefixed reply recipient must be refused"; fi
 if printf 'hi\n' | post open --project api --topic 'test' --to @itamar-claude - >/dev/null 2>&1; then fail "an @-prefixed opening recipient must be refused"; fi
-if post state 1 done >/dev/null 2>&1; then fail "state must refuse the index"; fi
+if post state 1 'done' >/dev/null 2>&1; then fail "state must refuse the index"; fi
 if post state 4 bogus >/dev/null 2>&1; then fail "invalid state must be refused"; fi
 [ "$(grep -c . "$D/calls.log" || true)" -eq "$before_calls" ] || fail "input validation refusals make no API calls"
 if post state 9 'done' >/dev/null 2>"$TMP_ROOT/post.err"; then fail "state must refuse a pull request"; fi

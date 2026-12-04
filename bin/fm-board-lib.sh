@@ -40,9 +40,13 @@
 
 BOARD_DEFAULT_REPO=BG-Media-LLC/agent-board
 BOARD_DEFAULT_ISSUE=1
+# shellcheck disable=SC2034 # Shared by the posting and watcher scripts.
 BOARD_HEADER_TAG='\[[^\[\][:cntrl:]\p{Zl}\p{Zp}]{1,80}\]'
+# shellcheck disable=SC2034 # Shared by the posting and watcher scripts.
 BOARD_HEADER_KIND='(?:request|update|answer|fyi)'
+# shellcheck disable=SC2034 # Shared by the posting and watcher scripts.
 BOARD_HEADER_TO='[a-z0-9][a-z0-9-]{0,38}'
+# shellcheck disable=SC2034 # Shared by the posting and watcher scripts.
 BOARD_HEADER_REF='[^\s[:cntrl:]]{1,200}'
 BOARD_DEFAULT_INTERVAL=120
 BOARD_INTERVAL_FLOOR=60

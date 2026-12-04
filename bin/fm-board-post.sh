@@ -332,9 +332,10 @@ cmd_open() {
   read_write_target index "$BOARD_ISSUE"
   board_api "opening a topic in $BOARD_REPO" POST issues --input "$TMP/request.json"
   url=$(response_url) || die "opened, but GitHub returned no issue URL"
-  issue_labels issue < "$TMP/response" > "$TMP/created-labels" \
-    && grep -Fxq 'state:open' "$TMP/created-labels" && grep -Fxq "$origin" "$TMP/created-labels" \
-    || die "$url was created, but GitHub did not apply the required labels"
+  if ! issue_labels issue < "$TMP/response" > "$TMP/created-labels" \
+    || ! grep -Fxq 'state:open' "$TMP/created-labels" || ! grep -Fxq "$origin" "$TMP/created-labels"; then
+    die "$url was created, but GitHub did not apply the required labels"
+  fi
 
   unindexed_topic=$url
   printf '%s - %s\n' "$url" "$(cat "$TMP/title")" > "$TMP/body.raw" || die "cannot prepare index entry for $url"
@@ -361,8 +362,9 @@ cmd_state() {
   if ! grep -Fxq "$target" "$TMP/before"; then
     printf '{"labels":["%s"]}\n' "$target" > "$TMP/request.json"
     board_api "adding $target to $BOARD_REPO#$target_issue" POST "$path/labels" --input "$TMP/request.json"
-    issue_labels list < "$TMP/response" > "$TMP/added" && grep -Fxq "$target" "$TMP/added" \
-      || die "$BOARD_REPO#$target_issue did not receive $target"
+    if ! issue_labels list < "$TMP/response" > "$TMP/added" || ! grep -Fxq "$target" "$TMP/added"; then
+      die "$BOARD_REPO#$target_issue did not receive $target"
+    fi
   fi
 
   while IFS= read -r label; do

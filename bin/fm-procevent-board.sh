@@ -218,6 +218,12 @@ cursor_read() {  # <path>
   printf '%s\t%s\n' "$ts" "$seen"
 }
 
+# Fixed-width UTC timestamps sort chronologically, with the missing marker first.
+ts_before() {
+  local LC_ALL=C
+  [[ "$1" < "$2" ]]
+}
+
 cursor_get() {  # <issue>
   local num=$1 legacy path current rc=0 ts old_ts ids old_ids
   legacy="$CURSORS_DIR/$num"
@@ -231,7 +237,7 @@ cursor_get() {  # <issue>
   if [ ! -L "$CURSORS_DIR" ] && legacy=$(cursor_read "$legacy"); then
     IFS=$'\t' read -r old_ts old_ids <<< "$legacy"
     IFS=$'\t' read -r ts ids <<< "$current"
-    if [ "$rc" -ne 0 ] || [[ "$old_ts" > "$ts" ]]; then
+    if [ "$rc" -ne 0 ] || ts_before "$ts" "$old_ts"; then
       current=$legacy
     elif [ "$old_ts" = "$ts" ] && [ "$old_ids" != "$ids" ]; then
       ids=$(LC_ALL=C perl -e '
@@ -286,7 +292,7 @@ scan_cas() {  # <expected timestamp or -> <new timestamp>
   local current rc=0
   fm_lock_acquire_wait "$LOCK"
   current=$(read_marker "$SCAN") || current=-
-  if [ "$current" = "$1" ] && [[ "$2" > "$current" ]]; then
+  if [ "$current" = "$1" ] && ts_before "$current" "$2"; then
     write_private "$SCAN" "$2"$'\n' || rc=1
   fi
   fm_lock_release "$LOCK"
@@ -855,7 +861,7 @@ poll_round_topics() {  # <tmp>
     while IFS=$'\x1f' read -r num _; do
       if cur=$(cursor_get "$num"); then
         from_ts=${cur%%$'\t'*}
-        if [[ "$from_ts" < "$lower" ]]; then lower=$from_ts; fi
+        if ts_before "$from_ts" "$lower"; then lower=$from_ts; fi
       fi
     done < "$tmp/issues.fields"
     scan_since=$(before_second "$lower") || poll_fail unexpected-response "invalid board comment timestamp" || return 1
@@ -913,7 +919,7 @@ $cur
 EOF
     fi
 
-    if [[ "$from_ts" < "$lower" ]] && { [[ "$upd" > "$scan_since" ]] || [ -f "$tmp/comments.$num" ]; }; then
+    if ts_before "$from_ts" "$lower" && { ts_before "$scan_since" "$upd" || [ -f "$tmp/comments.$num" ]; }; then
       catchup=$(before_second "$from_ts") || poll_fail unexpected-response "invalid board cursor for #$num" || return 1
       fetch_comments_since "$tmp" "$num" "$catchup" || return 1
       pages=("${PAGES[@]}")
